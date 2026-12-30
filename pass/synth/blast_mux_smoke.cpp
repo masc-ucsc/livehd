@@ -23,7 +23,7 @@ struct Bit_ops {
   Bit mux(Bit s, Bit t, Bit f) { return s ? t : f; }
 };
 
-void check_mux(std::vector<int> indices, int selector_bits, bool constant_selector) {
+void check_mux(std::vector<uint64_t> indices, int selector_bits, bool constant_selector) {
   hhds::GraphLibrary library;
   auto io = library.create_io("mux");
   io->add_input("sel", 1);
@@ -70,7 +70,7 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
         }
         for (size_t i = 0; i < data.size(); ++i) {
           if (pin == data[i]) {
-            const bool reachable = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : (indices[i] & mask) == selector;
+            const bool reachable = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : indices[i] == selector;
             if (constant_selector) {
               EXPECT_TRUE(reachable) << "unreachable constant arm was demanded";
             }
@@ -82,7 +82,7 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
       };
       bool expected = false;
       for (size_t i = 0; i < indices.size(); ++i) {
-        const bool selected = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : (indices[i] & mask) == selector;
+        const bool selected = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : indices[i] == selector;
         expected |= selected && ((values >> i) & 1U);
       }
       {
@@ -101,11 +101,11 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
   }
 }
 
-TEST(BlastMux, PreservesDenseSparseAliasedAndWidePredicateSemantics) {
+TEST(BlastMux, PreservesDenseSparseUnreachableAndWidePredicateSemantics) {
   for (bool constant : {false, true}) {
     check_mux({0, 1, 2, 3}, 2, constant);
     check_mux({0, 2, 5, 7}, 3, constant);
-    check_mux({0, 1, 4, 5}, 2, constant);
+    check_mux({0, 1, 4, 5}, 2, constant);  // two bits never select the last two: the case item 4 or 5 matches none of their values
     check_mux({0, 1}, 4, constant);
     check_mux({0, 1, 2}, 40, constant);
   }

@@ -15,7 +15,7 @@ namespace rt = livehd::aegraph::rt;
 // Simplify rules whose result is one statement over named operands and whose
 // guards follow from constants, operation semantics and the 0/1 domain of a
 // declared Bool input. Integer input widths and inferred ranges are not seeded.
-constexpr std::array<std::string_view, 55> kAllowed = {
+constexpr std::array<std::string_view, 56> kAllowed = {
     // generic natives
     "const_fold_bank",
     "annihilate",
@@ -23,6 +23,7 @@ constexpr std::array<std::string_view, 55> kAllowed = {
     "single_operand",
     "idempotent",
     "sum_cancel",
+    "sum_cancel_offset",
     "xor_pair_cancel",
     "flatten",
     "and_absorb",

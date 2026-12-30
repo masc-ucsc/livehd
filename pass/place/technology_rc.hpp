@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -96,4 +97,28 @@ physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std:
                             bool* approximate = nullptr);
 // Put the pins of cells below their access stacks, even the ones at a junction of the tree: each pin has a leaf edge of its own.
 void add_pin_access(physical::Rc_net& tree, const Pin_access& access);
+// Where the pins of a frame are, in DBU. The cells of the frame can move meanwhile, but none can come or go.
+class Floorplan_pins {
+public:
+  Floorplan_pins(const physical::Floorplan& frame, const physical::Technology& tech);
+  struct Pose {
+    double x = 0, y = 0;
+    bool drives = false;
+  };
+  // Empty: the cell or the port has no place yet.
+  [[nodiscard]] std::optional<Pose> pose(const physical::Connection& pin) const;
+  [[nodiscard]] const physical::Component& cell(const Name& instance) const { return *instances_.at(instance); }
+  // A net as steiner_rc takes it. Throws std::invalid_argument for a pin without a place, and unless one pin drives the net.
+  struct Placed_net {
+    std::string driver;
+    std::vector<std::pair<std::string, std::pair<double, double>>> pins;
+  };
+  [[nodiscard]] Placed_net net(const physical::Net& net) const;
+
+private:
+  const physical::Floorplan& frame_;
+  const physical::Technology& tech_;
+  std::unordered_map<Name, const physical::Component*, Name::Identity_hash> instances_;
+  std::unordered_map<std::string_view, const physical::Terminal*> ports_;
+};
 }  // namespace livehd::placement

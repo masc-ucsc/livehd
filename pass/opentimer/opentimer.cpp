@@ -2775,7 +2775,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
           j += ",";
         }
         comma = true;
-        j += std::format("{{\"pin\":\"{}\",\"timer_pin\":\"{}\"", jesc(physical), jesc(name));
+        j += std::format("{{\"pin\":\"{}\",\"timer_pin\":\"{}\"", jesc(physical.str()), jesc(name));
         if (value.violations) {
           j += std::format(",\"violations\":{},\"electrical_excess\":{:.9g}", value.violations, value.electrical_excess);
         }
@@ -2803,7 +2803,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     // path and immutable physical map instead of copying the whole design.
     // The first physical spelling still wins when several aliases map to one
     // timer pin, matching the previous ordered-map emplace behavior.
-    std::map<std::string_view, const std::string*> physical;
+    std::map<std::string_view, const livehd::Pin_label*> physical;
     for (const auto& point : path_pts) {
       physical.try_emplace(point.pin, nullptr);
     }
@@ -2819,7 +2819,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     }
     for (const auto& point : path_pts) {
       const auto* name = physical.at(point.pin);
-      feedback_->path.push_back(name ? *name : point.pin);
+      feedback_->path.push_back(name ? name->str() : point.pin);
     }
   }
   if (!render) {

@@ -414,8 +414,10 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     cone.push_back(c);
     outputs.push_back(nl_.pin(c, cells.cells().type(gate).output));
   }
-  // The signals the plan reads: the leaves, then the cone gates it may reuse.
+  // The signals the plan reads: the leaves, then the cone gates it may reuse. A new gate that reads one of them takes the place of a gate
+  // of the cone. If that one stays on the driver of a tree, the new one does (see install).
   std::vector<uint32_t> values(variables, none);
+  std::vector<uint8_t> direct(variables + cone.size());
   for (size_t i = 0; i < cone.size(); ++i) {
     const auto& names = cells.cells().type(edit.cone[i].gate).inputs;
     for (size_t j = 0; j < names.size(); ++j) {
@@ -424,6 +426,7 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
       if (d == none || (v >= variables && d != outputs[v - variables])) {
         return false;  // an earlier member of this trial changed the cone
       }
+      direct[v] |= engine_.chosen_root_sink(nl_.pin(cone[i], names[j]));
       if (v < variables) {
         if (values[v] != none && values[v] != d) {
           return false;
@@ -460,6 +463,12 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     added_.push_back({c, context, root, revision, std::format("bs{}_{}", revision, id)});
     return c;
   };
+  const auto read = [&](unsigned value, uint32_t sink) {
+    join(values.at(value)).sinks.push_back(sink);
+    if (value < edit.request.available.size() && direct[value]) {
+      engine_.keep_on_driver(sink);
+    }
+  };
   const auto readers = [&](uint32_t output) {
     const auto net = nl_.net_of(output);
     const auto sinks = net == none ? std::span<const uint32_t>{} : nl_.sinks_of(net);
@@ -484,11 +493,10 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
       return false;
     }
     unsigned id = 0;
-    const auto invert = [&](uint32_t from) {
+    const auto invert = [&] {
       const auto& stage = cells.cells().type(edit.inverter);
       const auto inverter = add(type_[edit.inverter], id++);
-      join(from).sinks.push_back(nl_.pin(inverter, stage.inputs[0]));
-      return nl_.pin(inverter, stage.output);
+      return std::pair{nl_.pin(inverter, stage.inputs[0]), nl_.pin(inverter, stage.output)};
     };
     const auto c = add(type, id++);
     for (size_t k = 0; k < pair.inputs.size(); ++k) {
@@ -496,8 +504,13 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
       if (p == none) {
         return false;
       }
-      const auto from = values[edit.binding.inputs[k]];
-      join((edit.binding.negated >> k) & 1U ? invert(from) : from).sinks.push_back(p);
+      if ((edit.binding.negated >> k) & 1U) {
+        const auto [input, output] = invert();
+        read(edit.binding.inputs[k], input);
+        join(output).sinks.push_back(p);
+      } else {
+        read(edit.binding.inputs[k], p);
+      }
     }
     for (unsigned l = 0; l < 2; ++l) {
       const auto from = outputs[cone.size() - 1 - (l ^ edit.binding.first)];
@@ -506,7 +519,9 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
         return false;
       }
       if ((edit.binding.flipped >> l) & 1U) {
-        p = invert(p);
+        const auto [input, output] = invert();
+        join(p).sinks.push_back(input);
+        p = output;
       }
       auto& to = join(p);
       to.sinks = readers(from);
@@ -563,7 +578,7 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
       }
       const auto c = add(type_[step.gate], at);
       for (size_t k = 0; k < step.inputs.size(); ++k) {
-        join(values.at(step.inputs[k])).sinks.push_back(nl_.pin(c, type.inputs[k]));
+        read(step.inputs[k], nl_.pin(c, type.inputs[k]));
       }
       values.push_back(nl_.pin(c, type.output));
       join(values.back());
@@ -582,7 +597,8 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     sinks.insert(sinks.end(), j.sinks.begin(), j.sinks.end());
     connect(j.driver, std::move(sinks));
     if (fresh) {
-      engine_.inherit_tree(nl_.net_of(j.driver), j.tree_of != none ? j.tree_of : nl_.net_of(outputs.back()));
+      const bool replaces = j.tree_of != none;
+      engine_.inherit_tree(nl_.net_of(j.driver), replaces ? j.tree_of : nl_.net_of(outputs.back()), replaces);
     }
   }
   // Release the cone cells that lost their last reader. The edit moves every reader of the gates it replaces, or the

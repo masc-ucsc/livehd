@@ -1,10 +1,10 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# synth.state_sweep with synth.flat_sweep off (the default): constant bits cross instance boundaries
-# (pass.specialize's per-bit join, run again on the mapper's copy after the state proof). `stage` instances register a flit whose upper 30 bits are 0, `thru` passes it
-# on, `wmux` selects between two. With the propagation the design maps to fewer gates than with it disabled
-# (LHD_NO_CONST_BITS), and the graph-native LEC proves the netlist against the compiled source without a bound.
+# synth.state_sweep (synth.flat_sweep off, the default): constant register bits, and what follows from them, cross instance
+# boundaries. `stage` instances register a flit whose upper 30 bits are 0, `thru` passes it on, `wmux` selects between two.
+# With the sweep the design maps to fewer gates than without it, and the graph-native LEC proves the netlist against the
+# compiled source without a bound.
 set -u
 
 LHD="${LHD:-lhd/lhd}"
@@ -18,15 +18,13 @@ fail() {
   exit 1
 }
 
-synth() {  # synth <dir> [env ...]
-  local d=$1
-  shift
-  env "$@" "$LHD" synth --result-json "$W/$d.json" --reader slang --top synth_const_bits --workdir "$W/$d" \
-    --emit-dir lg:"$W/$d.net" --emit-dir verilog:"$W/$d.netv" --set synth.mapper=abc --set synth.liberty="$LIB" \
-    -- "$SRC" > "$W/$d.log" 2>&1 || fail "synth $d -> $(cat "$W/$d.json" 2>/dev/null)"
+synth() {  # synth <dir> <state_sweep>
+  "$LHD" synth --result-json "$W/$1.json" --reader slang --top synth_const_bits --workdir "$W/$1" \
+    --emit-dir lg:"$W/$1.net" --emit-dir verilog:"$W/$1.netv" --set synth.mapper=abc --set synth.liberty="$LIB" \
+    --set synth.state_sweep="$2" -- "$SRC" > "$W/$1.log" 2>&1 || fail "synth $1 -> $(cat "$W/$1.json" 2>/dev/null)"
 }
-synth on
-synth off LHD_NO_CONST_BITS=1
+synth on true
+synth off false
 
 python3 - "$W/on.json" "$W/off.json" <<'CHECK' || exit 1
 import json, sys
@@ -35,7 +33,7 @@ def gates(path):
     return total.get('gates', total.get('cells'))
 on, off = gates(sys.argv[1]), gates(sys.argv[2])
 if on is None or off is None or not on < off:
-    raise SystemExit('FAIL: expected fewer gates with constant-bit propagation, got on={} off={}'.format(on, off))
+    raise SystemExit('FAIL: expected fewer gates with the state sweep, got on={} off={}'.format(on, off))
 print('gates on={} off={}'.format(on, off))
 CHECK
 

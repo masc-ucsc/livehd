@@ -30,6 +30,8 @@ struct Clock_schedule {
   unsigned port_source_stages = 0;
   // Unless timing accepts the balanced tree, pad the leaves that share the slack of slow paths with their neighbours.
   bool windows = false;
+  bool signed_arrivals = false;
+  std::map<std::string, std::string> gate_sizes;  // same-site source gate masters by instance
   // How much worse than the worst hold path of the tree without them these pads may make a hold path, as a share of the shortest period.
   double window_hold_loss = 0;
   // Above zero: twice that share, and so on, as long as a tree costs less by it. Its cost is (the area of the cells + this much for each ps
@@ -39,6 +41,10 @@ struct Clock_schedule {
   bool split_windows = false;
   // With either of the two a second search lets a leaf wait longer than the arrivals differ.
   std::map<uint64_t, uint64_t> leaf_part;
+  // A trunk that is chosen for the arrivals at all pins (pcrs::Clock_limits::fast_trunk) saves its buffers where it has few pins. In it the pins
+  // that launch a path which limits the period count as much as a whole leaf, where that pays: these.
+  bool weigh_launches = false;
+  std::set<uint64_t> early;
   // synth.place.pcrs.reset_follow_sinks: reset-pipeline flops take their own leaves (Clock_sink::leaf_class).
   bool split_reset = false;
   auto operator<=>(const Clock_schedule&) const = default;
@@ -126,7 +132,11 @@ struct Clock_clone_trial {
   std::optional<Clock_score> score;
 };
 struct Clock_gate_search {
-  bool check_pulses = false;
+  std::map<Pin_label, double> credits;
+  std::map<uint64_t, uint64_t> credit_part;  // Clock_schedule::leaf_part for them: pins with the same credit share leaves, apart from the others
+  bool check_pulses = false;                 // an edit may not take the check of a clock pulse away or make one fall below its limit
+  bool every_pulse = false;                  // and each pulse needs a check, and has to meet it, whatever the tree is like before the edit
+  std::function<void(Clock_schedule&, const std::map<Pin_label, double>&)> size_sources;
   std::function<std::vector<Clock_clone_leaf>(const Endpoint_hold&, const Endpoint_hold&)> clone_candidates;
   std::function<bool(const physical::Floorplan&, const Clock_clone&)> external_clock_legal;
   unsigned clone_budget = 0;
@@ -193,6 +203,18 @@ struct Clock_schedule_result : Clock_trial_counts {
   std::vector<std::string> unsupported_checks;
   size_t half_cycle_endpoints = 0;  // endpoints left out of every score
   size_t timed_inverted_captures = 0;
+  struct Request {
+    double requested_ps, earlier_ps, later_ps;
+    std::optional<double> built_ps;
+  };
+  std::map<Pin_label, Request> requests;
+  struct Output_check {
+    Pin_label port, launch;
+    double slack_ps, insertion_ps;
+  };
+  std::vector<Output_check> failing_outputs;
+  std::string schedule_decision;               // the signed schedule (Clock_schedule::signed_arrivals)
+  std::optional<Clock_score> scheduled_score;  // the tree after it
   std::string window_decision;  // arrival windows (Clock_schedule::windows)
   std::optional<Clock_score> window_score;
   size_t window_leaves = 0, window_edges = 0, window_rounds = 0;  // padded leaves, the leaf pairs they were solved for, timed trees

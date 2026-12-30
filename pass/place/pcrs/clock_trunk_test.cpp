@@ -606,3 +606,68 @@ TEST(ClockTrunk, TheNumberOfPlansOfANetHasALimit) {
   EXPECT_TRUE(result.legal);
   EXPECT_LT(result.area, 1.001 * least);
 }
+
+TEST(ClockTrunk, TheSourceGetsTheSizeThatPaysForWhatIsBehindIt) {
+  // Three sizes of a gate in front of two arms. A larger one is faster and dearer, for its area and for its input.
+  auto ways = line(12);
+  ways[0].leaves = {0};
+  ways[6].leaves = {1};
+  std::vector<Trunk_pin> pins{pin_at(120, 0, 2), pin_at(60, 0, 2)};
+  const auto size = [](const char* name, double ohm, double um2, double price_ps) {
+    auto driver = gate(ohm);
+    driver.master = name;
+    driver.area_um2 = um2;
+    return Clock_source::Size{driver, price_ps};
+  };
+  const std::vector sizes{size("medium", 900, 2, 20), size("strong", 300, 4, 60)};
+  auto model = trunk_model();
+  model.source = gate(3000);
+  model.area_price = 5;
+  model.source_inputs = model.fanout;
+  const auto chosen = [&]() -> std::string {
+    model.source_sizes = sizes;
+    const auto trunk = plan_trunk(ways, pins, model);
+    EXPECT_TRUE(trunk);
+    // The best trunk behind each size alone.
+    model.source_sizes = {};
+    std::string best = model.source.master;
+    double least = plan_trunk(ways, pins, model)->cost;
+    for (const auto& other : sizes) {
+      auto alone = model;
+      alone.source = other.driver;
+      const auto behind = plan_trunk(ways, pins, alone);
+      EXPECT_NEAR(behind->cost, cost(follow(*behind, ways, pins, alone), pins, alone), 1e-6);
+      if (const double sum = behind->cost + other.price_ps + model.area_price * (other.driver.area_um2 - model.source.area_um2); sum < least) {
+        least = sum;
+        best = other.driver.master;
+      }
+    }
+    EXPECT_NEAR(trunk->cost, least, 1e-6);
+    EXPECT_EQ(trunk->source_size ? sizes[*trunk->source_size].driver.master : model.source.master, best);
+    return best;
+  };
+  EXPECT_EQ(chosen(), "gate");
+  pins[0].weight = pins[1].weight = 4;
+  EXPECT_EQ(chosen(), "medium");
+  pins[0].weight = pins[1].weight = 60;
+  EXPECT_EQ(chosen(), "strong");
+}
+
+TEST(ClockTrunk, ASourceThatIsTooWeakGetsAStrongerCell) {
+  auto ways = line(4);
+  ways[0].leaves = {0};
+  const std::vector<Trunk_pin> pins{pin_at(40, 0, 1)};
+  auto weak = gate(3000), strong = gate(1000);
+  weak.max_load_ff = .5;  // less than any input
+  const std::vector sizes{
+      Clock_source::Size{strong, 1e6}
+  };
+  auto model = trunk_model();
+  model.source = weak;
+  const auto alone = plan_trunk(ways, pins, model);
+  ASSERT_TRUE(alone);  // the planner has to help it
+  model.source_sizes = sizes;
+  const auto trunk = plan_trunk(ways, pins, model);
+  ASSERT_TRUE(trunk);
+  EXPECT_EQ(trunk->source_size, 0u);
+}

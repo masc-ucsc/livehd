@@ -61,6 +61,7 @@ run("reference", "ref", "compile", source.name, "--top", "top", "--emit-dir", "l
 work = root / "physical"
 options = [
     "synth.mapper=bsyn",
+    "synth.place.gp_seed=2",  # Keep the two proposed sites distinct.
     "synth.covers=false",
     *CLOCK_PLACEMENT,
     "synth.clock.report=true",
@@ -68,6 +69,11 @@ options = [
     "synth.clock.gate_min_bits=4",
     "synth.clock.gate=true",
     "synth.clock.tree=true",
+    # The tree this test is about: the choices that are on by default now are tested in lhd_route_defaults_smoke.
+    "synth.clock.tree.bypass_buffers=false",
+    "synth.clock.tree.window_split=false",
+    "synth.clock.tree.fast_trunk=false",
+    "synth.clock.tree.cells=",
     "synth.clock.tree.balance=verified",
     f"synth.liberty={lib}",
     f"synth.sdc={sdc}",

@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 #include <tuple>
+#include <utility>
 
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
@@ -185,6 +186,74 @@ TEST(CgenVerilog, StructuralConstantShiftsAreWiring) {
   // u << 2 into 6 bits: {u[3],u[2],u[1],u[0],0,0}; s >>> 1 (signed): {s[3],s[3],s[2],s[1]}.
   EXPECT_NE(verilog.find("{u[3],u[2],u[1],u[0],1'b0,1'b0}"), std::string::npos) << verilog;
   EXPECT_NE(verilog.find("{s[3],s[3],s[2],s[1]}"), std::string::npos) << verilog;
+}
+
+// Other drivers for some bits of a bus, as a buffer tree on these bits leaves them, are wiring too. The updates that only the next
+// one reads are one assignment.
+TEST(CgenVerilog, StructuralBusUpdatesAreWiring) {
+  const std::string name = "structural_update";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  int port = 1;
+  for (const auto& [input, bits] : {
+           std::pair{   "bus", 4},
+           std::pair{   "low", 1},
+           std::pair{  "high", 2},
+           std::pair{"narrow", 2}
+  }) {
+    io->add_input(input, port++);
+    io->set_bits(input, bits);
+    io->set_unsign(input, true);
+  }
+  io->add_input("s", port++);
+  io->set_bits("s", 2);
+  for (const auto& [output, bits] : {
+           std::pair{ "both", 4},
+           std::pair{"first", 4},
+           std::pair{ "wide", 6},
+           std::pair{ "sign", 4}
+  }) {
+    io->add_output(output, port++);
+    io->set_bits(output, bits);
+    io->set_unsign(output, true);
+  }
+  auto graph = io->create_graph();
+  for (const auto& [input, bits] : {
+           std::pair{   "bus", 4},
+           std::pair{   "low", 1},
+           std::pair{  "high", 2},
+           std::pair{"narrow", 2}
+  }) {
+    gu::set_ubits(graph->get_input_pin(input), bits);
+  }
+  gu::set_sbits(graph->get_input_pin("s"), 2);
+  const auto update = [&](const hhds::Pin_class& bus, const char* value, int lo, int hi, int bits) {
+    auto pin = gu::create_set_mask(*graph, bus, graph->get_input_pin(value), lo, hi).create_driver_pin(0);
+    gu::set_ubits(pin, bits);
+    return pin;
+  };
+  // Three updates in a row, the last one over a bit of the first. Then one that has a reader of its own before the next.
+  auto bus = update(update(update(graph->get_input_pin("bus"), "low", 0, 1, 4), "high", 1, 3, 4), "high", 0, 1, 4);
+  bus.connect_sink(graph->get_output_pin("both"));
+  auto first = update(graph->get_input_pin("bus"), "low", 3, 4, 4);
+  first.connect_sink(graph->get_output_pin("first"));
+  // The base is narrower than the result, and a signed value fills its range with its sign.
+  auto wide = update(update(graph->get_input_pin("narrow"), "low", 1, 2, 2), "low", 4, 5, 6);
+  wide.connect_sink(graph->get_output_pin("wide"));
+  update(first, "s", 0, 3, 4).connect_sink(graph->get_output_pin("sign"));
+  update(first, "low", 0, 1, 4);  // nothing reads this one
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  for (const char* syntax : {"always", "reg ", "signed"}) {
+    EXPECT_EQ(verilog.find(syntax), std::string::npos) << syntax << "\n" << verilog;
+  }
+  for (const char* value :
+       {"= {bus[3],high[1],high[0],high[0]};", "= {low,bus[2],bus[1],bus[0]};", "= {1'b0,low,1'b0,1'b0,low,narrow[0]};", ",s[1],s[1],s[0]};"}) {
+    EXPECT_NE(verilog.find(value), std::string::npos) << value << "\n" << verilog;
+  }
+  EXPECT_EQ(std::ranges::count(verilog, '{'), 4) << verilog;
 }
 
 // STA does not apply Verilog's implicit extension at Liberty instance ports.

@@ -33,7 +33,7 @@ sdc.write_text(
     # Early enough that the buffered bank needs hold buffers.
     "set_input_delay -clock clk 0.058 [get_ports {advance d rst}]\n"
     # A private copy costs the enable about 9 ps, which its bank must have to spare.
-    f"set_input_delay -clock clk {0.26 if placing else 0.261} [get_ports valid_in]\n"
+    f"set_input_delay -clock clk {0.2592 if placing else 0.261} [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
@@ -42,8 +42,9 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    "synth.timing.local_sizing=false",  # Hold data sizing fixed while changing the clock banks.
     # The placement case measures the two private copies on a fixed data path and layout.
-    *(["pass.bsyn.topology=mixed", "synth.place.cell_repulsion.weight=1"] if placing else []),
+    *(["pass.bsyn.topology=mixed", "synth.fanout.deadline=false", "synth.place.cell_repulsion.weight=1"] if placing else []),
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
     # With few loads a gate, the enable of the ungated bank needs one more level
@@ -55,7 +56,7 @@ options = [
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
-    "synth.dr.hold_target_ps=22",  # more than the winner has: its hold buffers are part of the check
+    "synth.dr.hold_target_percent=10",  # more than the winner has: its hold buffers are part of the check
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
 
@@ -150,13 +151,13 @@ def check_placement():
         for edge in edges:
             moved = copy.deepcopy(single)
             moved["gate_arrivals"][gate][corner][edge] += 151
-            driver["qualify"](moved, arrivals, single, arrivals, 0.05, 10)
+            driver["qualify"](moved, arrivals, single, arrivals, 0.05, "10")
             assert moved["reject"] == ["arrival"]
             assert moved["shift_at"] == (gate, corner, edge, gate)
             assert abs(moved["shift_ps"] - 151) < 1e-8
     for before, after, reason in ((1, 0, "reference_rc_loop_nets"), (0, 1, "rc_loop_nets")):
         candidate = dict(ref, loop_nets=after, reject=[])
-        driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, 10)
+        driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, "10")
         assert candidate["reject"] == [reason]
     qor["place"]["route"]["rc_extracted_nets"] -= 1
     try:

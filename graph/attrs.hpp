@@ -268,6 +268,33 @@ struct timed_buffers_t {
 };
 inline constexpr timed_buffers_t timed_buffers{};
 
+// The buffer trees that a mapped netlist does not hold yet (pass/timing/tree_plan.hpp). Every timing of the netlist has these trees until
+// somebody plans them again or builds them.
+// On the input node of the top: the netlist has such a plan. Without the marker every timing plans the trees anew.
+struct trees_planned_t {
+  struct value_type {
+    uint8_t marker = 1;
+  };
+  using storage = hhds::flat_storage;
+};
+inline constexpr trees_planned_t trees_planned{};
+// On a driver, by bit: what was decided about its tree (timing::fast::Tree_choice). Without it the tree is as the fanout cap has it.
+struct planned_tree_t {
+  struct Choice {
+    uint8_t root = 0, width = 0;
+    float spare_ps = 0;
+  };
+  using value_type = std::vector<Choice>;
+  using storage = hhds::flat_storage;
+};
+inline constexpr planned_tree_t planned_tree{};
+// On a load: it stays on the driver, not behind the tree.
+struct tree_direct_t {
+  using value_type = hhds::flag;
+  using storage = hhds::flat_storage;
+};
+inline constexpr tree_direct_t tree_direct{};
+
 // On a repeater, a buffer in a wire that is long because a macro or a port of the design is at one end of it
 // (pass/tmap/design_repeaters.hpp): the metal in front of its input and behind its output, in um. Without places nothing else
 // tells the timer that the cells of such a chain share one wire.
@@ -724,6 +751,9 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, user_cell, node, always)                  \
   APPLY(X, timed_buffers, node, always)              \
   APPLY(X, wire_span, node, always)                  \
+  APPLY(X, trees_planned, node, always)              \
+  APPLY(X, planned_tree, driver_pin, always)         \
+  APPLY(X, tree_direct, any_pin, always)             \
   APPLY(X, hier_color, node, always)                 \
   APPLY(X, coloring_info, node, analysis)            \
   APPLY(X, region_nesting, node, analysis)           \

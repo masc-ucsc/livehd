@@ -76,7 +76,7 @@ Timing closure is a separate check.
 
 Generated SRAMs get their own LEF in the work directory. By default the
 area estimate uses eleven minimum inverters per bit. For a compact synthetic
-array the smoke test uses `--set synth.memory.um2_per_bit=0.012096`, or
+array the smoke test uses `--set synth.memory.inverters_per_bit=0.75`, or
 one and a half placement sites per bit before rounding and pin clearance.
 
 ## Detailed rule fixtures

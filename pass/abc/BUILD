@@ -225,6 +225,7 @@ cc_test(
         "//pass/lec:lec_query",
         "//pass/liberty:pass_liberty",
         "//pass/partition:pass_partition",
+        "//pass/synth:affine_amount",
         "@googletest//:gtest_main",
     ],
 )

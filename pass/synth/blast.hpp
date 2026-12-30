@@ -9,6 +9,7 @@
 #include <climits>
 #include <format>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <print>
 #include <span>
@@ -97,6 +98,8 @@ struct Blast_options {
       {false, false, false}
   };
   bool verbose = false;
+  // From this width on, cells that only move bits are buses of their own (Region_blast::bboxes).
+  int native_wiring_bits = 4096;
   // Targeted CLI choices beat source hints; global defaults do not.
   bool source_adder = true, source_multiplier = true, source_barrel = true, source_block = true;
   // Freeze inherited concrete defaults while a local explicit auto is tuned.
@@ -365,10 +368,11 @@ struct Region_view {
   }
 };
 
+// `first_bit`: And, Or, Xor, Not, Mux and Get_mask can leave out the bits below it (bit_order.hpp).
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
 void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
                 const livehd::partition::Region_body& rb, const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse,
-                const RefuseShift& refuse_shift_amount, bool preserve_output = false, Region_view<decltype(ops.zero())>* view = nullptr) {
+                const RefuseShift& refuse_shift_amount, bool preserve_output = false, Region_view<decltype(ops.zero())>* view = nullptr, int first_bit = 0) {
   // Resolve optional choices from the original options: copying disengaged
   // optional payloads before value_or triggers GCC's uninitialized analysis.
   auto sum_adder = defaults.sum_adder.value_or(defaults.adder);
@@ -442,7 +446,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       const auto in_drv = in_pin.get_driver_pin();
       a = in_drv;
     }
-    for (int b = 0; b < out_bits; ++b) {
+    for (int b = first_bit; b < out_bits; ++b) {
       slots[b] = abc_not(abc_bit(a, b));
     }
   } else if (op == Ntype_op::Rxor || op == Ntype_op::Popcount) {
@@ -494,7 +498,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       const auto in_drv = in_pin.get_driver_pin();
       ins.push_back(in_drv);
     }
-    for (int b = 0; b < out_bits; ++b) {
+    for (int b = first_bit; b < out_bits; ++b) {
       std::vector<Bit> level;
       level.reserve(ins.size());
       for (const auto& d : ins) {
@@ -631,7 +635,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
       }
       if (arms.empty()) {
-        for (int b = 0; b < out_bits; ++b) {
+        for (int b = first_bit; b < out_bits; ++b) {
           slots[b] = condition == abc_const0()   ? abc_bit(in.data.at(0), b)
                      : condition == abc_const1() ? abc_bit(in.data.at(1), b)
                                                  : abc_mux(condition, abc_bit(in.data.at(1), b), abc_bit(in.data.at(0), b));
@@ -639,19 +643,29 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         return;
       }
     } else {
+      const int width = eff_width(in.sel);
       for (const auto& [v, drv] : in.data) {
-        When when;
+        // Arm numbers are zero-extended to the selector width.
         auto index = static_cast<unsigned>(v);
-        for (int sb = 0; sb < std::max(1, static_cast<int>(gu::bits_of(in.sel))); ++sb) {
-          // Arm numbers are zero-extended to the selector width.
-          when.emplace_back(abc_bit(in.sel, sb), (index & 1U) != 0);
+        When when;
+        bool never = width < std::numeric_limits<unsigned>::digits && index >> width != 0;  // a number that the selector cannot have
+        for (int sb = 0; sb < width && !never; ++sb) {
+          const bool value = (index & 1U) != 0;
           index >>= 1;
+          const auto bit = abc_bit(in.sel, sb);
+          if (bit == abc_const0() || bit == abc_const1()) {
+            never = value != (bit == abc_const1());
+          } else {
+            when.emplace_back(bit, value);
+          }
         }
-        arms.emplace_back(drv, std::move(when));
+        if (!never) {
+          arms.emplace_back(drv, std::move(when));
+        }
       }
     }
     std::vector<std::optional<Bit>> hits(arms.size());  // all conditions of an arm hold
-    for (int b = 0; b < out_bits; ++b) {
+    for (int b = first_bit; b < out_bits; ++b) {
       std::vector<Bit> products;
       products.reserve(arms.size());
       for (size_t i = 0; i < arms.size(); ++i) {
@@ -682,7 +696,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     } else {
       const auto [lo, hi] = *m_drv;
       const int span = hi - lo;
-      for (int b = 0; b < out_bits; ++b) {
+      for (int b = first_bit; b < out_bits; ++b) {
         slots[b] = b < span ? abc_bit(a_drv, lo + b) : abc_const_bit(false);
       }
     }

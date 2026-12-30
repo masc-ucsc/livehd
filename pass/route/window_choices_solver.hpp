@@ -23,24 +23,26 @@ struct Window_nogood {
   std::vector<size_t> options;
 };
 
-// Timing priority for a net in whole picoseconds. Keep clocks prioritized even
-// when the placer reports nonnegative slack; for data nets, use the worst setup
-// or hold deficit among their pins. This ranks urgency, not candidate wire delay.
+// Timing priority for a net in thousandths of the worst deficit, so that it does
+// not depend on how fast the design is. Keep clocks prioritized even when the
+// placer reports nonnegative slack; for data nets, use the worst setup or hold
+// deficit among their pins. This ranks urgency, not candidate wire delay.
 template <typename Slacks>
 std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks) {
-  // Each selected option consumes a transition, so even a sum of maximum risks fits the score.
-  constexpr auto max_risk = std::numeric_limits<int64_t>::max() / static_cast<int64_t>(window_choice_state_limit);
+  // Negative for a pin that passes. An unbounded deficit counts as the largest number.
+  const auto deficit = [](const auto& pin) {
+    return std::min(-std::min(pin.slack_ps, pin.hold_slack_ps.value_or(pin.slack_ps)), std::numeric_limits<double>::max());
+  };
+  double worst = 0;
+  for (const auto& pin : slacks) {
+    worst = std::max(worst, deficit(pin));
+  }
   std::map<std::string, int64_t> risks;
-  for (const auto& slack : slacks) {
-    double risk = std::max(0.0, -slack.slack_ps);
-    if (slack.hold_slack_ps) {
-      risk = std::max(risk, -*slack.hold_slack_ps);
-    }
-    if (slack.slack_ps <= 0 || (slack.hold_slack_ps && *slack.hold_slack_ps <= 0)) {
-      risk = std::max(risk, 1.0);
-    }
-    auto& pin_risk = risks[slack.pin];
-    pin_risk = std::max(pin_risk, static_cast<int64_t>(std::min(std::ceil(risk), static_cast<double>(max_risk))));
+  for (const auto& pin : slacks) {
+    const double late = deficit(pin);
+    const auto share = late > 0 ? static_cast<int64_t>(std::ceil(late / worst * 1000)) : 0;
+    auto& risk = risks[pin.pin];
+    risk = std::max({risk, share, int64_t{late >= 0}});
   }
   return risks;
 }
@@ -61,9 +63,10 @@ struct Window_timing_urgency {
 };
 
 // Rank endpoints in a configurable band above the worst observed setup and hold
-// slack. This also gives useful priorities when every endpoint currently passes.
+// slack: 100 at the worst one and 0 at the end of the band. This also gives useful
+// priorities when every endpoint currently passes.
 template <typename Slacks>
-std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(const Slacks& slacks, double margin_ps = 100) {
+std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(const Slacks& slacks, double margin_ps) {
   std::map<std::string, Window_timing_urgency> urgency;
   if (!std::isfinite(margin_ps) || margin_ps <= 0) {
     return urgency;
@@ -82,7 +85,7 @@ std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(co
     if (!std::isfinite(worst) || !std::isfinite(slack)) {
       return 0;
     }
-    return static_cast<int64_t>(std::ceil(std::clamp(worst + margin_ps - slack, 0.0, margin_ps)));
+    return static_cast<int64_t>(std::ceil(100 * std::clamp(1 - (slack - worst) / margin_ps, 0.0, 1.0)));
   };
   for (const auto& slack : slacks) {
     auto& pin = urgency[slack.pin];

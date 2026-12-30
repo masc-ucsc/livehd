@@ -19,6 +19,22 @@ ph::Unplaced_wire wire_of(const bsyn::Wire_fit& fit) {
 }
 }  // namespace
 
+TEST(Rcx, RepairRetainsUnchangedLandingsAndRestoresOnlyTheLastTrial) {
+  Access access{
+      {  "kept", {{"a:Y", "M1", 1, 2}}},
+      { "first", {{"b:Y", "M1", 3, 4}}},
+      {"second", {{"c:Y", "M2", 5, 6}}}
+  };
+  auto accepted = take_changed_access(access, {"first", "new"});
+  EXPECT_EQ(accepted.size(), 1u);
+  auto rejected = take_changed_access(access, {"first", "second"});
+  ASSERT_EQ(access.size(), 1u);
+  EXPECT_EQ(access.at("kept").front().x, 1);
+  access.merge(rejected);
+  EXPECT_FALSE(access.contains("first"));
+  EXPECT_EQ(access.at("second").front().y, 6);
+}
+
 TEST(Rcx, UnequalPinLoadsMatchPrediction) {
   const bsyn::Wire_fit fit{.5, 1, 4, 2, 3};
   const std::vector<std::string> sinks{"q:A", "r:B"};
@@ -230,16 +246,17 @@ TEST(Rcx, LayerCapacityAndReversedGuides) {
   Parallel p;
   p.add("a", 500, 500);
   auto one = p.global();
-  ASSERT_TRUE(one.nets.at(0).coupling.empty());
+  ASSERT_TRUE(one.couplings(0).empty());
   EXPECT_DOUBLE_EQ(capacitance(one.nets.at(0).tree), 2);
   p.add("b", 500, 500, true);
   const auto two = p.global();
   ASSERT_TRUE(two.fallback.empty());
   // Four tracks, two on each H metal. Of the 12 ordered track pairs
   // two are neighbours on M1, two on M3. Expected Cc = (2*4+2*8)/12.
-  for (const auto& n : two.nets) {
-    ASSERT_EQ(n.coupling.size(), 2);
-    for (const auto& c : n.coupling) {
+  for (size_t i = 0; i < two.nets.size(); ++i) {
+    const auto couplings = two.couplings(i);
+    ASSERT_EQ(couplings.size(), 2);
+    for (const auto& c : couplings) {
       EXPECT_NE(c.node, c.other_node);
       EXPECT_DOUBLE_EQ(c.ff, 1);
     }
@@ -251,11 +268,43 @@ TEST(Rcx, LayerCapacityAndReversedGuides) {
   p.grid.layers.back().tracks[1] = 0;
   const auto blocked = p.global();
   EXPECT_DOUBLE_EQ(capacitance(blocked.nets[0].tree), 1);
-  EXPECT_DOUBLE_EQ(blocked.nets[0].coupling.at(0).ff, 2);
+  EXPECT_DOUBLE_EQ(blocked.couplings(0).at(0).ff, 2);
   // Overflow cannot supply more neighbours than a full layer.
   p.add("c", 500, 500);
   p.global().apply(timed, ph::Parasitics::Stage::global_route);
   EXPECT_DOUBLE_EQ(capacitance(timed.nets[0]), 5);
+}
+
+// The pairs on a full edge grow with the square of its wires. The snapshot keeps the wires, and gives the pairs on request.
+TEST(Rcx, FullEdgeKeepsItsWiresNotTheirPairs) {
+  Parallel p;
+  p.grid.layers = {
+      {"M1", true, {100, 100}}
+  };
+  constexpr size_t kNets = 40;
+  for (size_t i = 0; i < kNets; ++i) {
+    p.add("n" + std::to_string(i), 500, 500, i % 2 == 1);
+  }
+  const auto snap = p.global();
+  ASSERT_TRUE(snap.fallback.empty());
+  ASSERT_EQ(snap.bundles.size(), 1U);
+  EXPECT_EQ(snap.bundles[0].wires.size(), kNets);
+  auto timed = p.rc;
+  snap.apply(timed, ph::Parasitics::Stage::global_route);
+  for (size_t i = 0; i < kNets; ++i) {
+    EXPECT_TRUE(snap.nets[i].pairs.empty());
+    std::vector<unsigned> ends(kNets);  // both ends of the wire to every other net, once each
+    double total = 0;
+    for (const auto& c : snap.couplings(i)) {
+      ends.at(c.other_net) += c.node == 0 ? 1 : 2;
+      total += c.ff;
+    }
+    for (size_t j = 0; j < kNets; ++j) {
+      EXPECT_EQ(ends[j], i == j ? 0 : 3);
+    }
+    EXPECT_GT(total, 0);
+    EXPECT_NEAR(capacitance(timed.nets[i]), capacitance(snap.nets[i].tree) + total, 1e-12);
+  }
 }
 
 TEST(Rcx, PinAccessChargesGroundWithoutInventingNeighbors) {
@@ -281,7 +330,7 @@ TEST(Rcx, PlacementOnlyChargesLocalParallelDemand) {
   EXPECT_DOUBLE_EQ(capacitance(busy.nets[0].tree), 4);
   EXPECT_DOUBLE_EQ(capacitance(busy.nets[1].tree), 2);
   EXPECT_DOUBLE_EQ(capacitance(busy.nets[2].tree), 4);
-  EXPECT_TRUE(busy.nets[0].coupling.empty());
+  EXPECT_TRUE(busy.couplings(0).empty());
   EXPECT_EQ(busy.nets[0].tree.edges, p.rc.nets[0].edges);
 }
 
@@ -366,7 +415,7 @@ END DensityModel 0
   extract_metal(out, rules, metal, 1000);
   double pairs[4][4] = {};
   for (size_t i = 0; i < out.nets.size(); ++i) {
-    for (const auto& cc : out.nets[i].coupling) {
+    for (const auto& cc : out.couplings(i)) {
       pairs[i][cc.other_net] += cc.ff;
     }
   }
@@ -380,12 +429,107 @@ END DensityModel 0
   EXPECT_DOUBLE_EQ(capacitance(out.nets[2].tree), 1);
   // The distant segment attaches to the near end with 75% weight.
   double first = 0;
-  for (const auto& cc : out.nets[0].coupling) {
+  for (const auto& cc : out.couplings(0)) {
     if (!cc.node && cc.other_net == 1) {
       first += cc.ff;
     }
   }
   EXPECT_DOUBLE_EQ(first, .75);
+}
+
+// Both nets list the same capacitors, on the nodes at the ends of their own wire. What the snapshot keeps is one record.
+TEST(Rcx, APairOfWiresIsKeptOnce) {
+  Rules rules;
+  auto& layer = rules.layers["m"];
+  layer.metal = 1;
+  layer.width = .02;
+  layer.substrate = {
+      {.08, 4, 0},
+      {.18, 0, 0}
+  };
+  Snapshot out;
+  out.nets.resize(3);
+  for (auto& net : out.nets) {
+    net.tree.nodes.resize(6);
+  }
+  // Side by side from 250 to 1000: that is centered at 5/8 of the first wire and at 3/8 of the second.
+  std::vector<Metal> metal{
+      {0,     {"m", true, 0, 0, 1000, 0, 1, 20}},
+      {2, {"m", true, 100, 250, 1250, 4, 5, 20}},
+  };
+  extract_metal(out, rules, metal, 1000);
+  ASSERT_EQ(out.pairs.size(), 2U);  // each wire gives its half
+  EXPECT_TRUE(out.nets[1].pairs.empty());
+  const auto first = out.couplings(0), second = out.couplings(2);
+  ASSERT_EQ(first.size(), 8U);
+  ASSERT_EQ(second.size(), 8U);
+  for (size_t k = 0; k < first.size(); ++k) {
+    EXPECT_EQ(first[k].other_net, 2U);
+    EXPECT_EQ(second[k].other_net, 0U);
+    EXPECT_EQ(first[k].node, second[k].other_node);
+    EXPECT_EQ(first[k].other_node, second[k].node);
+    EXPECT_EQ(first[k].ff, second[k].ff);
+    const double on_first = first[k].node == 0 ? .375 : .625, on_second = first[k].other_node == 4 ? .625 : .375;
+    EXPECT_DOUBLE_EQ(first[k].ff, .75 * 4 / 2 * on_first * on_second);
+  }
+  // A charge at the very end of a wire has no part on the other end.
+  Snapshot corner;
+  corner.nets.resize(2);
+  corner.add({
+      {0,  1},
+      {2,  3},
+      {4,  5},
+      {0, .5},
+      8
+  });
+  ASSERT_EQ(corner.couplings(0).size(), 2U);
+  for (const auto& c : corner.couplings(0)) {
+    EXPECT_EQ(c.node, 2U);
+    EXPECT_EQ(c.ff, 4);
+  }
+}
+
+TEST(Rcx, ASnapshotThatIsDoneKeepsNamesAndReports) {
+  Snapshot out;
+  out.nets.resize(2);
+  for (auto& net : out.nets) {
+    net.name = "n" + std::to_string(&net - out.nets.data());
+    net.tree.nodes.resize(6);
+    net.tree.edges.resize(5);
+    net.parallel.resize(1);
+  }
+  out.add({
+      {0, 1},
+      {2, 3},
+      {4, 5},
+      {0, 1},
+      8
+  });
+  out.bundles.push_back({
+      {{0, 0, 1, 1}, {1, 0, 1, 1}},
+      2
+  });
+  out.nets[0].bundled = {
+      {0, 0}
+  };
+  out.nets[1].bundled = {
+      {0, 1}
+  };
+  out.fallback["unrouted"] = 1;
+  out.failed.emplace_back("n1", "open");
+  ASSERT_EQ(out.couplings(0).size(), 3U);
+  out.drop_rc();
+  EXPECT_EQ(out.pairs.capacity(), 0U);
+  EXPECT_EQ(out.bundles.capacity(), 0U);
+  ASSERT_EQ(out.nets.size(), 2U);
+  for (const auto& net : out.nets) {
+    EXPECT_EQ(net.tree.nodes.capacity() + net.tree.edges.capacity() + net.parallel.capacity(), 0U);
+    EXPECT_EQ(net.pairs.capacity() + net.bundled.capacity(), 0U);
+  }
+  EXPECT_TRUE(out.couplings(0).empty());
+  EXPECT_EQ(out.nets[1].name, "n1");
+  EXPECT_EQ(out.fallback.at("unrouted"), 1U);
+  ASSERT_EQ(out.failed.size(), 1U);
 }
 
 TEST(Rcx, ExpectedNearestTrack) {
@@ -409,11 +553,11 @@ TEST(Rcx, ExpectedNearestTrack) {
   auto two = p.global();
   // Of six ordered pairs four are one pitch apart and two are two pitches apart.
   EXPECT_NEAR(capacitance(two.nets[0].tree), 3 + 4. / 3, 1e-12);
-  EXPECT_NEAR(two.nets[0].coupling.at(0).ff, 5. / 3, 1e-12);
+  EXPECT_NEAR(two.couplings(0).at(0).ff, 5. / 3, 1e-12);
   p.add("c", 500, 500);
   auto full = p.global();
   EXPECT_NEAR(capacitance(full.nets[0].tree), 10. / 3, 1e-12);
-  EXPECT_NEAR(full.nets[0].coupling.at(0).ff, 4. / 3, 1e-12);
+  EXPECT_NEAR(full.couplings(0).at(0).ff, 4. / 3, 1e-12);
 }
 
 TEST(Rcx, CellAccessIsChargedOnceAtBothEnds) {
@@ -470,11 +614,12 @@ TEST(Rcx, ShortGuideUsesPinSpanAndKeepsSymmetricCoupling) {
   const double span = .2 + (1.8 - .2) * .2 / 4.2;
   EXPECT_NEAR(a.tree.wire_length_um, span, 1e-12);
   EXPECT_DOUBLE_EQ(b.tree.wire_length_um, 1);
-  ASSERT_EQ(a.coupling.size(), 2U);
-  ASSERT_EQ(b.coupling.size(), 2U);
-  EXPECT_GT(a.coupling[0].ff, 0);
-  EXPECT_DOUBLE_EQ(a.coupling[0].ff, b.coupling[0].ff);
-  EXPECT_NEAR(capacitance(b.tree) + 2 * b.coupling[0].ff, 4, 1e-12);
+  const auto to_b = snap.couplings(0), to_a = snap.couplings(1);
+  ASSERT_EQ(to_b.size(), 2U);
+  ASSERT_EQ(to_a.size(), 2U);
+  EXPECT_GT(to_b[0].ff, 0);
+  EXPECT_DOUBLE_EQ(to_b[0].ff, to_a[0].ff);
+  EXPECT_NEAR(capacitance(b.tree) + 2 * to_a[0].ff, 4, 1e-12);
 }
 
 TEST(Rcx, ReflectedDiagonalAndCrossing) {
@@ -507,7 +652,7 @@ TEST(Rcx, ReflectedDiagonalAndCrossing) {
     }
     extract_metal(out, rules, metal, 1000);
     double cc[4] = {};
-    for (const auto& cap : out.nets[0].coupling) {
+    for (const auto& cap : out.couplings(0)) {
       cc[cap.other_net] += cap.ff;
     }
     EXPECT_DOUBLE_EQ(cc[1], 1);
@@ -533,7 +678,7 @@ Snapshot extract(const Rules& rules, std::vector<Metal> metal) {
 }
 double coupling(const Snapshot& out, size_t net, size_t other) {
   double total = 0;
-  for (const auto& c : out.nets[net].coupling) {
+  for (const auto& c : out.couplings(net)) {
     total += c.other_net == other ? c.ff : 0;
   }
   return total;
@@ -684,7 +829,7 @@ TEST(Rcx, SupplyWiresAboveAndBelowAddTheSame) {
           Metal::supply, {supply, true, off, 0, 1000, 0, 0, 20}
       });
       const auto out = extract(rules, metal);
-      EXPECT_TRUE(out.nets[0].coupling.empty());
+      EXPECT_TRUE(out.couplings(0).empty());
       return capacitance(out.nets[0].tree);
     };
     EXPECT_NEAR(ground(0), 2 + 4, 1e-12) << signal;
@@ -758,7 +903,7 @@ TEST(Rcx, WideWireBehindANeighborCanBeCloser) {
   }
   extract_metal(out, rules, metal, 1000);
   double pair = 0;
-  for (const auto& c : out.nets[0].coupling) {
+  for (const auto& c : out.couplings(0)) {
     EXPECT_EQ(c.other_net, 1U);
     pair += c.ff;
   }
@@ -806,7 +951,7 @@ TEST(Rcx, PowerWiresAreNeighborsAndLayers) {
     };
     const auto out = detailed_route(fp, tech, rc, {}, {}, &rules);
     EXPECT_TRUE(out.fallback.empty());
-    EXPECT_TRUE(out.nets.at(0).coupling.empty());
+    EXPECT_TRUE(out.couplings(0).empty());
     return capacitance(out.nets.at(0).tree);
   };
   EXPECT_NEAR(extract(), 3 + 3, 1e-12);
@@ -878,7 +1023,7 @@ TEST(Rcx, AdjacentMetalPartialOverlap) {
     for (const auto& node : n.tree.nodes) {
       ground += node.capacitance_ff;
     }
-    for (const auto& c : n.coupling) {
+    for (const auto& c : result.couplings(i)) {
       cc += c.ff;
       EXPECT_EQ(c.other_net, 1 - i);
     }
@@ -905,6 +1050,62 @@ TEST(Rcx, AdjacentMetalPartialOverlap) {
   partial = result;
   partial.nets.back().parallel.push_back({0, 1, 5});
   check_estimated(partial);
+  auto loop_rc = rc;
+  const auto routed = ph::Parasitics::Stage::detailed_route;
+  ASSERT_FALSE(partial.apply(loop_rc, routed));
+  const auto trial_ok = [&](const Snapshot& trial) {
+    auto copy = loop_rc;
+    const bool ok = trial.apply(copy, routed, &partial);
+    EXPECT_TRUE(copy.approximate);
+    return ok;
+  };
+  EXPECT_TRUE(trial_ok(partial));
+  auto trial = partial;
+  trial.nets.front().tree.edges.front().resistance_ohm += 1;
+  EXPECT_TRUE(trial_ok(trial));
+  trial.nets.back().parallel.front().resistance_ohm += 1;
+  EXPECT_FALSE(trial_ok(trial));
+  trial = partial;
+  trial.nets.front().parallel.push_back({0, 1, 5});
+  EXPECT_FALSE(trial_ok(trial));
+  trial = partial;
+  trial.add({
+      {2, 0},
+      {0, 0},
+      {1, 1},
+      {0, 0},
+      1
+  });
+  EXPECT_FALSE(trial_ok(trial));
+  std::set<std::string> conflicts;
+  auto added = loop_rc;
+  EXPECT_FALSE(trial.apply(added, routed, &partial, &conflicts));
+  const std::set<std::string> affected{trial.nets.front().name, trial.nets.back().name};
+  EXPECT_EQ(conflicts, affected);
+  // On removal the partner has to be looked up in the prior snapshot.
+  auto uncoupled = partial;
+  std::swap(uncoupled.nets[0], uncoupled.nets[1]);
+  for (auto& pair : uncoupled.pairs) {
+    for (auto& net : pair.net) {
+      if (net < 2) {
+        net = 1 - net;
+      }
+    }
+  }
+  EXPECT_FALSE(uncoupled.apply(added, routed, &trial, &conflicts));
+  EXPECT_EQ(conflicts, affected);
+  EXPECT_TRUE(partial.apply(added, routed, &partial, &conflicts));
+  EXPECT_TRUE(conflicts.empty());
+  trial = partial;
+  trial.failed.emplace_back(trial.nets[1].name, "missing pin");
+  EXPECT_FALSE(trial.apply(added, routed, &partial, &conflicts));
+  EXPECT_EQ(conflicts, (std::set<std::string>{trial.nets[1].name}));
+  trial = partial;
+  trial.fallback["unrouted"] = 1;
+  EXPECT_FALSE(trial_ok(trial));
+  trial = partial;
+  trial.nets.erase(trial.nets.begin());
+  EXPECT_FALSE(trial_ok(trial));
   result.apply(rc, ph::Parasitics::Stage::detailed_route);
   const auto replay = ph::deserialize_parasitics_exact(ph::serialize_parasitics(rc));
   EXPECT_EQ(replay.stage, ph::Parasitics::Stage::detailed_route);

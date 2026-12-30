@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iosfwd>
 #include <limits>
 #include <memory>
@@ -19,6 +20,7 @@
 #include "gcell_hints.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/tech_profile.hpp"
+#include "pass/timing/window.hpp"
 
 namespace livehd::placement {
 namespace lr {
@@ -32,6 +34,7 @@ struct Plan_revision {
   // false: a net that misses its time is planned again and takes the new tree when that is faster; only the critical ones also search for
   // the places and strengths that leave the most slack. true: a net off the critical paths gives slack for room.
   bool narrow = false;
+  bool joint = false;  // choose speed or room per net in a single revision
 };
 // legroute: the routability step at the end of placement. What exists today is its
 // minimal core: a tile grid with per-layer track capacity, a clock charge, a negotiated global router with optional
@@ -58,6 +61,7 @@ struct Legroute_options {
       std::string master;
       double input_ff, intrinsic_ps, resistance_ohm, area, max_cap_ff;
       unsigned fanout;
+      double max_transition_ps = 0;
       bool isolates(double source_ohm, double load_ff, size_t sinks, double minimum_gain_ps = 0) const {
         return fanout >= sinks && (max_cap_ff <= 0 || load_ff <= max_cap_ff)
                && (source_ohm - resistance_ohm) * load_ff > 1000 * (intrinsic_ps + minimum_gain_ps) + source_ohm * input_ff;
@@ -66,7 +70,7 @@ struct Legroute_options {
     std::vector<Strength> strengths;
     struct Pin_models {
       std::map<std::pair<Name, Name>, double> output_ohm, input_ff;
-      std::map<std::pair<Name, Name>, double> output_max_ff;  // the liberty max_capacitance of an output, where it has one
+      std::map<std::pair<Name, Name>, double> output_max_ff;  // load limit from Liberty capacitance and slew tables
       std::map<std::pair<Name, Name>, double> output_max_ps;  // its max_transition
     };
     std::shared_ptr<const Pin_models> pins;
@@ -76,10 +80,11 @@ struct Legroute_options {
     bool critical_sinks = true;
     // Also try the tree that places and sizes its buffers by each sink's slack (wire RC included), and keep it when the modeled
     // worst slack of the net improves. It is searched for a critical net, however short, and for one that the counted tree
-    // would make critical. A buffer must gain timed_buffer_cost_ps to be used. A sink may arrive timed_sink_margin_ps later
-    // than in the counted tree, or as late as leaves it more slack than any critical net has.
+    // would make critical. A buffer must gain timed_buffer_cost to be used, and another tree than the best so far least_gain. A sink may
+    // arrive timed_sink_margin later than in the counted tree, or as late as leaves it more slack than any critical net has. All three
+    // are shares of the critical path delay path_ps, which the planner fills in (0: no net has a slack).
     bool timed_trees = true;
-    double timed_buffer_cost_ps = 2, timed_sink_margin_ps = 5;
+    double timed_buffer_cost = .002, timed_sink_margin = .005, least_gain = .001, path_ps = 0;
     // The part of its slack that a net off the critical paths gives for room: it takes fewer and smaller repeaters. Only the slack beyond
     // that of the critical nets counts.
     double slack_share = .25;
@@ -91,6 +96,9 @@ struct Legroute_options {
     // first. Set when a previous pass left one of them without a tree. The others, and nets of the same size, keep
     // their order (most critical first).
     size_t largest_first_over = 0;
+    // The nets (places in the floorplan) that choose their trees before all others, in this order. Set for a plan that has to fit every
+    // stage to the room around it: there counts what a net misses without a tree, and its slack assumes that it has one.
+    std::shared_ptr<const std::vector<size_t>> served_first;
     std::shared_ptr<const std::map<std::string, unsigned, std::less<>>> owner_limits;
     struct Fork {
       std::string master, input, output0, output1;
@@ -148,6 +156,9 @@ struct Legroute_options {
   // Nothing is moved here; 0: no proposal (the gate's rounds; only the verdict plan asks for one).
   unsigned repair_moves = 0, repair_reach = 8;
   bool extend_repair = false;  // Last resort for a trapped cell: search out to eight times the local radius.
+  // May the lower left corner of this component stand at (x, y)? Unset: everywhere. A proposed move that the caller must drop, because it
+  // leads across a wall, leaves its gcell full while there is room on this side.
+  std::function<bool(size_t component, int64_t x, int64_t y)> move_allowed;
   // The final rescue of the global route (lr::global_route rescue_pops): a net still without a route because its maze
   // ran out of the per-net pops is searched once more with this many pops. 0: none (the gate's rounds; the verdict
   // plan asks for it, place.legroute.rescue_pops).
@@ -159,11 +170,12 @@ struct Legroute_options {
   // of each clock net where it takes more.
   bool clock_charge = true;
   unsigned rib_tiles = 4;
-  double crit_window_ps = 200;  // nets this close to WNS route first (criticality 1 at WNS, 0 at WNS + window)
+  // Nets this close to WNS route first (criticality 1 at WNS, 0 at WNS + window). A share of the critical path delay.
+  double crit_window = .2;
   // At most this percent of the timed nets is critical: under a clock the design cannot meet, the window is narrowed to
   // the slack of the most critical crit_max_percent of the nets, and fewer are critical when fewer are in the window.
   // The rest is not timing's to spend area on (synth.timing.max_cell_percent; 100: the window alone).
-  double crit_max_percent = 10;
+  double crit_max_percent = timing::kDefaultMaxCellPercent;
   // What the detailed router could not do, per gcell: gcell index (row * cols + col)
   // and the tracks to take out of that gcell's capacity in both directions, so the next global route sends fewer nets
   // through it. From the router's gcell report (route/gcell_fail.tsv).
@@ -182,9 +194,17 @@ struct Legroute_options {
   unsigned global_rip_window = 0;
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
   gcell::Macro_halos macro_halos;  // staged automatic clearance, oriented for each fixed macro
-  // Repeaters may stand in the outer part of the macro margins (gcell::repeater_margin). Only when the detailed router
-  // gives the cells their sites: the terminal legalizer keeps every cell out of the margins.
+  // Repeaters and the clock tree may stand in the macro margins, right up to the macro: a channel between two macros is often all margin,
+  // and has to carry their wires. Only when the detailed router gives the cells their sites: the terminal legalizer keeps every cell out.
   bool margin_repeaters = false;
+  // Every cell may. The margins are only a guess of the space that the wires to the macro pins need. So the first plan that is short of
+  // tracks, pins or sites opens them (legroute_open_margins), and the later plans and steps follow it.
+  bool open_margins = false;
+  // For a plan of the same placement after an edit: the grid of the plan it had, and the same use of the margins.
+  void follow(const gcell::Hints& plan) {
+    retained_tile_width = plan.tile_w;
+    open_margins = plan.open_margins;
+  }
   // Count the first via-connected metal above the cell pins as through-wire capacity. Two-metal stacks use both layers.
   bool route_escape = false;
   std::string route_layers;  // inclusive LEF LOW:HIGH limits for signal wires
@@ -317,8 +337,10 @@ struct Legroute_plan_report {
     int col = 0, row = 0;
     double x_um = 0, y_um = 0;  // the gcell's centre
     double value = 0;           // the ratio to the real capacity
+    double need = 0, have = 0;  // the same in tracks, sites or pins
   };
   size_t density_full_gcells = 0, pin_full_gcells = 0, hard_pin_full_gcells = 0, route_full_gcells = 0;
+  size_t occupied_gcells = 0;  // gcells with cells in them
   double density_peak = 0, pin_peak = 0, hard_pin_peak = 0, route_peak = 0;
   // reported only, beside the 5 x 5 measure that is the real capacity: one gcell alone, and 3 x 3 gcells
   double density_gcell_peak = 0, density_near_peak = 0;
@@ -333,6 +355,7 @@ struct Legroute_plan_report {
   size_t rescue_attempts = 0, rescue_connected = 0;
   std::vector<Gcell_over> full_gcells;  // every one over 1.0, worst first
   struct Buffer_demand {
+    size_t planned = 0;  // buffers and repeaters that the plan puts into its gcells
     size_t worst_root = 0;
     size_t largest_deferred = 0;
     std::optional<size_t> deferred_net;
@@ -340,7 +363,13 @@ struct Legroute_plan_report {
     // budget, or no tree within the rest of it), largest first. A large one costs more than all the small trees
     // that took its cells: an unbuffered 512-sink net is a path of several clock periods.
     std::vector<size_t> starved_nets;
+    // The nets that asked for a tree, with the worst slack in ps that each has when its source drives it alone.
+    std::vector<std::pair<double, size_t>> bare;
+    size_t bare_long_nets = 0;  // nets longer than a repeater drives that keep their bare wire because no place suits one
   } buffer_demand;
+  bool closed_margins = false;   // macro margins in this frame that the plan kept its cells out of
+  bool margin_shortage = false;  // a full gcell would have more room with them
+  bool open_margins = false;     // Legroute_options::open_margins
   // The aggregate search counter also includes nets that later connected.
   bool only_search_cutoffs() const {
     return unrouted && failures.size() == unrouted && std::ranges::all_of(failures, [](const auto& f) { return f.search_limited && !f.topology_disconnected; });
@@ -415,10 +444,17 @@ Legroute_plan_report legroute_plan(const physical::Technology&, physical::Floorp
 // the new plan. Moving cells away for these buffers costs far more, and the new places may be short of room again.
 bool legroute_fit_buffers(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&, const Legroute_power&,
                           const physical::Tech_profile*, size_t net_pops, Legroute_plan_report& report, Legroute_congestion* congestion = nullptr,
-                          Legroute_cut_check* cut = nullptr);
-// On pin or density shortages, try repartitioning the buffered data nets with hard
-// local reservations. Both attempts use the same real-capacity checks and pin timing.
+                          Legroute_cut_check* cut = nullptr, gcell::Hints* hints = nullptr);
+// For a plan that is short of tracks or has full gcells: every cell of the later steps may use the macro margins (Legroute_options::open_margins,
+// also in the report and the hints). Where a full gcell reaches into a margin the plan is made again with that room, and the options, the
+// report, the congestion, the cut check and the hints are the ones of the new plan. False when the margins stay as they are, as for a
+// revision (Buffer_drive::revision): the plan that it revises has its room.
+bool legroute_open_margins(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, Legroute_options&, const Legroute_power&,
+                           const physical::Tech_profile*, size_t net_pops, Legroute_plan_report& report, Legroute_congestion* congestion = nullptr,
+                           Legroute_cut_check* cut = nullptr, gcell::Hints* hints = nullptr);
 bool legroute_plan_has_clock(const gcell::Buffer_assignments&, const timing::Feedback&);
+// On pin or density shortages, try repartitioning the buffered data nets with hard
+// local reservations, and then with the macro margins open. All attempts use the same real-capacity checks and pin timing.
 Legroute_plan_report legroute_buffer_verdict(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&,
                                              const Legroute_power&, const physical::Tech_profile*, size_t net_pops, gcell::Hints*);
 void write_legroute_plan_failures(const Legroute_plan_report&, const std::string& path);
@@ -464,6 +500,8 @@ public:
   // Whether no gcell gets over the limit when the cell `was` becomes `now`. One that is over it already may not get fuller.
   [[nodiscard]] bool fits(const physical::Component& was, const physical::Component& now);
   void change(const physical::Component& was, const physical::Component& now);
+  // How full the gcells around a point are, 1 at the limit. Empty where its gcell has no site.
+  [[nodiscard]] std::optional<double> fill(double x, double y) const;
 
 private:
   struct State;

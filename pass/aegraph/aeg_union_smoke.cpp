@@ -197,11 +197,11 @@ TEST(AegUnion, RegistryIsSortedAndDispatchesByRootOp) {
   EXPECT_FALSE(reg.has_group("nonesuch"));
   EXPECT_FALSE(reg.find("nonesuch").has_value());
   // Every hand rule of the parity-gap list is there.
-  for (const char* name :
-       {"const_fold_bank", "annihilate",   "ident_drop",        "single_operand",      "idempotent",    "xor_pair_cancel", "sum_cancel",
-        "flatten",         "or_absorb",    "and_absorb",        "bool_complement",     "xor_bool_one",  "mult_pow2_shl",   "not_not",
-        "not_xor_alt",     "cmp_same",     "eq_bool_chain",     "shift_zero",          "shift_compose", "shl_shl",         "sra_sra",
-        "sext_sext",       "sext_getmask", "and_mask_get_mask", "mux_bool_const_arms", "mux_sel_arm",   "mux_sel_not",     "mux_const_arm_logic"}) {
+  for (const char* name : {"const_fold_bank",   "annihilate",          "ident_drop",  "single_operand", "idempotent",         "xor_pair_cancel",
+                           "sum_cancel",        "sum_cancel_offset",   "flatten",     "or_absorb",      "and_absorb",         "bool_complement",
+                           "xor_bool_one",      "mult_pow2_shl",       "not_not",     "not_xor_alt",    "cmp_same",           "eq_bool_chain",
+                           "shift_zero",        "shift_compose",       "shl_shl",     "sra_sra",        "sext_sext",          "sext_getmask",
+                           "and_mask_get_mask", "mux_bool_const_arms", "mux_sel_arm", "mux_sel_not",    "mux_const_arm_logic"}) {
     EXPECT_TRUE(reg.find(name).has_value()) << name;
   }
 }
@@ -632,6 +632,25 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
                         return n.create_driver_pin(0);
                       },
                       [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 1)); }});
+  examples.push_back({"sum_cancel_offset",  // (x + 9) - (x + 1) + y, and x + 1 has another reader
+                      [&](auto g) {
+                        const auto plus = [&](int c) { return nary(g, Ntype_op::Sum, {i(g, 0), konst(g, c)}); };
+                        const auto shared = plus(1);
+                        auto n = gu::create_typed_node(*g, Ntype_op::Sum);
+                        plus(9).connect_sink(gu::setup_sink_by_name(n, "as"));
+                        i(g, 1).connect_sink(gu::setup_sink_by_name(n, "as"));
+                        shared.connect_sink(gu::setup_sink_by_name(n, "bs"));
+                        shared.connect_sink(g->get_output_pin("o1"));
+                        return n.create_driver_pin(0);
+                      },
+                      [&](auto p, auto g) {
+                        ASSERT_EQ(op_of(p), Ntype_op::Sum);
+                        const auto in = gu::inp_drivers_of(p.get_master_node(), "as");
+                        EXPECT_EQ(in.size(), 2u) << "y + 9 - 1, before the constants fold";
+                        EXPECT_EQ(gu::inp_drivers_of(p.get_master_node(), "bs").size(), 1u);
+                        EXPECT_EQ(std::ranges::count(in, i(g, 0)), 0);
+                        EXPECT_EQ(op_of(out_driver(g, "o1")), Ntype_op::Sum);
+                      }});
   examples.push_back({"flatten", [&](auto g) { return nary(g, Ntype_op::Xor, {nary(g, Ntype_op::Xor, {i(g, 0), i(g, 1)}), i(g, 2)}); },
                       [&](auto p, auto g) {
                         EXPECT_EQ(op_of(p), Ntype_op::Xor);
@@ -728,7 +747,7 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
   for (const auto& ex : examples) {
     SCOPED_TRACE(ex.rule);
     hhds::GraphLibrary lib;
-    auto g = io_graph(lib, ex.rule, 3, 1);
+    auto g = io_graph(lib, ex.rule, 3, 2);
     ex.build(g).connect_sink(g->get_output_pin("o0"));
     Options o;
     o.check = Options::Check::full;

@@ -1,10 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "gate_waveform.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "pass/timing/pi_response.hpp"
 
 namespace late = livehd::placement::late;
 namespace model = livehd::liberty::timing;
@@ -91,6 +93,40 @@ TEST(GateWaveform, ChargeFitSatisfiesNldmCrossingsAndKeepsCapacitanceBounded) {
   const auto wire = fit.wire(15, thresholds, thresholds, 0);
   EXPECT_GT(wire.delay_ps, 0);
   EXPECT_GE(wire.slew_ps, fit.slew_ps);
+}
+// The timer solves the same model on grids of ratios, once for all cells and wires (pass/timing/pi_response.hpp). Its slew at the gate
+// starts from the one of the table, and the one of the fit is its waveform alone: a few percent apart also without a wire. Its readers
+// are those of a typical gate, which matters most behind a wire that is several times slower than the edge.
+TEST(GateWaveform, TheGridsOfTheTimerFollowTheFit) {
+  const model::Thresholds thresholds;
+  const auto& grids = livehd::timing::fast::Pi_response::of(.2, .5, .8, 1);
+  double hidden = 0;
+  for (const double per_ff : {.5, 1., 2., 4.}) {
+    for (const double near : {.5, 2., 5.}) {
+      for (const double kohm : {.3, 1., 3., 8.}) {
+        const auto delay = linear(10, per_ff), slew = linear(4, 1.6 * per_ff);
+        const double far = 10 - near, elmore = kohm * far;
+        const late::Pi_model pi{near, far, 1000 * kohm};
+        const auto fit = late::fit_driver(delay, slew, 0, 10, thresholds, 0, &pi);
+        ASSERT_EQ(fit.mode, late::Driver_mode::distributed);
+        const auto table
+            = [](const model::Table& values) { return [&values](float load) { return static_cast<float>(values.lookup({.output_load_ff = load})); }; };
+        const livehd::timing::fast::Pi_load load{10, static_cast<float>(near), static_cast<float>(kohm)};
+        const auto gate = grids.gate(load, table(delay), table(slew));
+        const auto where = testing::Message() << per_ff << " ps/fF, " << near << " fF at the gate, " << kohm << " kohm";
+        EXPECT_NEAR(gate.load_ff, fit.effective_cap_ff, .025 * 10) << where;
+        EXPECT_NEAR(table(slew)(gate.load_ff) * gate.stretch, fit.slew_ps, .07 * fit.slew_ps) << where;
+        for (const double way : {.5 * elmore, elmore}) {
+          const auto exact = fit.wire(way, thresholds, thresholds, 0);
+          const auto [wire_delay, wire_slew] = grids.reader(load, static_cast<float>(fit.slew_ps), static_cast<float>(way));
+          EXPECT_NEAR(wire_delay, exact.delay_ps, .08 * exact.delay_ps) << where;
+          EXPECT_NEAR(wire_slew, exact.slew_ps, .13 * exact.slew_ps) << where;
+        }
+        hidden = std::max(hidden, 10 - fit.effective_cap_ff);
+      }
+    }
+  }
+  EXPECT_GT(hidden, 3) << "the wires hide little, or the test shows nothing";
 }
 TEST(GateWaveform, FailedFitIsExplicitAndScalingDoesNotChangeEffectiveLoad) {
   model::Thresholds thresholds;

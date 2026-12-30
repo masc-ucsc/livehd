@@ -17,6 +17,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 
@@ -60,7 +61,8 @@ std::atomic<int> g_test_root{0};
 // admit -- and whether a racer died at its RLIMIT_AS share -- depended on what
 // else ran on the host. Off, every admission and child share uses the FIXED
 // per-process ceiling (host_budget_bytes, lhd.ram_max_gb) and the watchdog only
-// samples for the diagnostic note; on restores the old shrinking allowance.
+// measures this process and what it started (process_tree_over_budget()); on
+// restores the old shrinking allowance.
 std::atomic<bool> g_host_share{false};
 
 std::mutex& apply_mutex() {
@@ -155,6 +157,37 @@ uint64_t other_footprint(int pid) {
   return resident * static_cast<uint64_t>(::sysconf(_SC_PAGE_SIZE));
 #endif
 }
+
+#if !defined(__APPLE__)
+// Appends the processes that the threads of `pid` started and that still run. False when the kernel keeps no such lists.
+bool append_children(int pid, std::vector<int>& out) {
+  char path[64];
+  std::snprintf(path, sizeof(path), "/proc/%d/task", pid);
+  DIR* dir = ::opendir(path);
+  if (dir == nullptr) {
+    return false;
+  }
+  bool listed = false;
+  while (const dirent* e = ::readdir(dir)) {
+    const int tid = std::atoi(e->d_name);
+    if (tid <= 0) {
+      continue;  // "." and ".."
+    }
+    std::snprintf(path, sizeof(path), "/proc/%d/task/%d/children", pid, tid);
+    std::FILE* f = std::fopen(path, "r");
+    if (f == nullptr) {
+      continue;  // the thread has just ended
+    }
+    listed = true;
+    for (int child = 0; std::fscanf(f, "%d", &child) == 1;) {
+      out.push_back(child);
+    }
+    std::fclose(f);
+  }
+  ::closedir(dir);
+  return listed;
+}
+#endif
 
 // Every process of this uid: pid, ppid, named lhd.
 void read_process_table(std::vector<Process_row>& rows, bool& ok) {
@@ -380,6 +413,23 @@ Host_usage sample_host_usage() {
   return usage;
 }
 
+std::optional<uint64_t> own_tree_bytes() {
+#if defined(__APPLE__)
+  return std::nullopt;
+#else
+  std::vector<int> tree{::getpid()};
+  if (!append_children(tree.front(), tree)) {
+    return std::nullopt;
+  }
+  uint64_t bytes = process_footprint_bytes();
+  for (size_t i = 1; i < tree.size(); ++i) {
+    bytes = sat_add(bytes, other_footprint(tree[i]));
+    (void)append_children(tree[i], tree);
+  }
+  return bytes;
+#endif
+}
+
 uint64_t apply_host_usage(const Host_usage& usage) {
   const uint64_t budget = host_budget_bytes();
   const uint64_t allowance = host_allowance(budget, usage);
@@ -414,8 +464,20 @@ bool process_tree_over_budget() {
 
 uint64_t refresh_memory_allowance() {
   std::lock_guard<std::mutex> lock(apply_mutex());
+  // Only the shared budget asks what other processes hold. To read them all takes thousands of system calls on a busy host.
+  if (const auto mine = g_host_share.load(std::memory_order_relaxed) ? std::nullopt : own_tree_bytes()) {
+    Host_usage usage;
+    usage.mine = *mine;
+    usage.ok = true;
+    return apply_host_usage(usage);
+  }
   return apply_host_usage(sample_host_usage());
 }
+
+namespace {
+// This process samples itself: a forked child has no watchdog thread, and the mutex it inherits may be held.
+bool watched_here() { return g_watchdog.load() && g_watchdog_pid.load(std::memory_order_relaxed) == ::getpid(); }
+}  // namespace
 
 void start_memory_watchdog() {
   if (g_watchdog.exchange(true)) {
@@ -440,7 +502,11 @@ void start_memory_watchdog() {
 
 void set_lhd_family_root_for_test(int root) { g_test_root.store(root, std::memory_order_relaxed); }
 
-void set_host_share(bool on) { g_host_share.store(on, std::memory_order_relaxed); }
+void set_host_share(bool on) {
+  if (!g_host_share.exchange(on) && on && watched_here()) {
+    (void)refresh_memory_allowance();  // the samples so far left the other processes out
+  }
+}
 bool host_share() { return g_host_share.load(std::memory_order_relaxed); }
 
 uint64_t configured_budget_bytes() {
@@ -457,7 +523,7 @@ uint64_t install_memory_backstop(bool replace) {
   // The ceiling the watchdog re-arms under: ours, or a stricter cap already in
   // force (a caller's ulimit, a parent's share).
   g_ceiling.store(address_space_limit_bytes(), std::memory_order_relaxed);
-  if (g_watchdog.load() && g_watchdog_pid.load(std::memory_order_relaxed) == ::getpid()) {
+  if (watched_here()) {
     (void)refresh_memory_allowance();  // a re-armed budget (lhd.ram_max_gb) applies the host-wide share at once
   }
   return limit;

@@ -54,18 +54,20 @@ settings = [
     "pass.bsyn.topology=xag",
     # The mixed leaf of the early tree keeps its setup but little hold
     # slack. Ask for more than the router's hold repair leaves.
-    *placement(hold=15 if early else 1),
+    *placement(hold=6 if early else 0.4),
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=110",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
+    "synth.dr.hold_target_percent=4",
+    "synth.dr.hold_setup_margin_percent=4",
     "synth.clock.tree.after_gr=false" if early else "synth.clock.tree.after_gr=true",
     "synth.clock.tree.skew_period_fraction=0.20",
     # Hold is repaired after routing. The automatic margin sits right at the slack
     # of the restored bits: a small change in the placement would refuse the tree.
-    "synth.clock.tree.skew_hold_margin_ps=4",
+    "synth.clock.tree.skew_hold_margin_percent=1.6",
 ]
 
 
@@ -212,10 +214,10 @@ for warm_hit in (False, True):
     assert trials["keep"]["setup_ps"] < 0
     if early:
         assert changed["selected"] is None and "hold" in parent["reject"]
-        assert parent["hold_ps"] < changed["hold_ps"]
+        assert parent["hold_ps"] < parent["hold_reserve_ps"]
     else:
         assert changed["selected"] and not parent["reject"]
-        assert parent["setup_ps"] > 0 and parent["hold_ps"] >= changed["hold_ps"]
+        assert parent["setup_ps"] > 0 and parent["hold_ps"] >= parent["hold_reserve_ps"]
     assert published.resolve(strict=True) == (
         path.parent / changed["selected"] if changed["selected"] else chosen
     )

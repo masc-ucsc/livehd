@@ -360,11 +360,11 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(self.run_router(illegal, "--limit", "0", "--verify")["verify_cell_off_site"], 1)
 
     def test_floating_cells_keep_room_for_their_pins(self):
-        # Two one-site cells with two signal pins each, dropped on the same spot. At 60 pins per um2 a cell needs three
+        # Two one-site cells with two signal pins each, dropped on the same spot. At 0.8 pins per site a cell needs three
         # sites of row, so the second settles three sites from the first; without the option it takes the next site.
         cells = ["- a BUF + PLACED ( 216 270 ) N ;", "- b BUF + PLACED ( 230 270 ) N ;"]
         frame = self.frame(cells, ["- n ( a Z ) ( b A ) ;"])
-        for options, gap, roomy in ([], 54, 0), (["--pin-footprint", "60"], 162, 2), (["--pin-footprint", "5"], 54, 0), (["--pin-footprint", "1e-100"], 54, 0):
+        for options, gap, roomy in ([], 54, 0), (["--pin-footprint-per-site", "0.8"], 162, 2), (["--pin-footprint-per-site", "0.05"], 54, 0), (["--pin-footprint-per-site", "1e-100"], 54, 0):
             stats = self.run_router(frame, "--prelegal", "--limit", "0", *options)
             out = (self.root / "out.def").read_text()
             xs = sorted(int(x) for x in re.findall(r"- [ab] BUF \+ PLACED \( (\d+) 270 \)", out))
@@ -1016,7 +1016,7 @@ END STRAP
                 bundle = self.root / f"xbar_{mode}"
                 _, total_nets = rf_shared_tracks.build_shared_track_bundle(bundle, bits=8, prelegal=prelegal)
                 workdir = self.root / f"work_{mode}"
-                extra = ["--set", "route.prelegal=true", "--set", "route.spread=0.8", "--set", "route.pin_footprint=25"] if prelegal else []
+                extra = ["--set", "route.prelegal=true", "--set", "route.spread=0.8", "--set", "route.pin_footprint_per_site=25"] if prelegal else []
                 run = subprocess.run(
                     [
                         ROUTER,

@@ -1,5 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test", "py_test")
 
@@ -39,6 +39,7 @@ genrule(
     name = "tmap_salt",
     srcs = [
         ":mapper_srcs",
+        "//core:critical_path.hpp",
         "//synth/ware:sources",
         "//pass/liberty:timing_model_sources",
         "//pass/synth:synth_salt",
@@ -110,7 +111,7 @@ cc_library(
     ],
 )
 
-# Deletes the gates of a mapped design that nothing depends on.
+# Deletes the gates of a mapped design that nothing depends on, and folds those that read constants.
 cc_library(
     name = "dead_gates",
     srcs = ["dead_gates.cpp"],
@@ -119,7 +120,9 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":mapper",
         "//graph",
+        "//pass/synth",
         "//pass/timing:bind_graph",
         "//pass/timing:timing_report",
         "@hhds//hhds:graph",
@@ -151,6 +154,26 @@ cc_library(
     ],
 )
 
+# The stages of a planned buffer tree, module by module.
+cc_library(
+    name = "tree_stages",
+    srcs = ["tree_stages.cpp"],
+    hdrs = ["tree_stages.hpp"],
+    copts = COPTS,
+    includes = ["."],
+)
+
+cc_test(
+    name = "tree_stages_test",
+    size = "small",
+    srcs = ["tree_stages_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":tree_stages",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
@@ -163,11 +186,13 @@ cc_library(
         ":bus_bits",
         ":mapper",
         ":stage_times",
+        ":tree_stages",
         "//core",
         "//graph",
         "//pass/synth",
         "//pass/timing:bind_graph",
         "//pass/timing:timing_report",
+        "//pass/timing:tree_plan",
         "//pass/timing:virtual_tree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
@@ -201,8 +226,8 @@ cc_library(
 #.
 cc_library(
     name = "design_sizer",
-    srcs = ["design_sizer.cpp", "size_plan.cpp", "size_plan.hpp", ":tmap_salt"],
-    hdrs = ["design_sizer.hpp"],
+    srcs = ["design_sizer.cpp", "frozen_sizer.cpp", "frozen_sizer.hpp", "retime.cpp", "size_plan.cpp", "size_plan.hpp", ":tmap_salt"],
+    hdrs = ["design_sizer.hpp", "retime.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -217,6 +242,8 @@ cc_library(
         "//pass/timing:critical_targets",
         "//pass/timing:window",
         "//pass/timing:timing_report",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
 )
@@ -318,6 +345,24 @@ cc_test(
     deps = [
         ":mapper",
         "@googletest//:gtest_main",
+    ],
+)
+
+cc_binary(
+    name = "frozen_sizer_bench",
+    testonly = True,
+    srcs = [
+        "bench/frozen_sizer.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":design_sizer",
+        ":mapper",
+        "//graph",
+        "//pass/synth",
+        "//pass/timing:critical_targets",
+        "@hhds//hhds:graph",
     ],
 )
 

@@ -686,7 +686,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
       br.out_bit[oi].resize(o.bits);
       const auto& demand = bbox_demand[bi][oi];
-      if (!o.abc_bits || demand.empty()) {
+      if (demand.empty()) {
         continue;
       }
       if (o.bits == 1) {

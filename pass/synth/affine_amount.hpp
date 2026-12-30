@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -223,6 +226,296 @@ inline std::optional<Affine_chain> affine_chain(const hhds::Pin_class& amount) {
     }
   }
   return chain;
+}
+
+// ---- an amount with several indexes ------------------------------------------------
+
+// `a[i][j].f`, a signed index or an array that counts down: amount = sum of index*scale, plus bias, as integers.
+struct Affine_term {
+  hhds::Pin_class index;
+  int64_t scale = 1;
+};
+
+struct Affine_sum {
+  std::vector<Affine_term> terms;  // each index once
+  int64_t bias = 0;
+};
+
+namespace affine_detail {
+
+using Wide = __int128;
+constexpr Wide kMaxFactor = Wide{1} << 40;
+constexpr int kMaxBits = 80;     // of an index
+constexpr size_t kMaxTerms = 4;  // of a sum
+constexpr int kMaxCells = 64;    // behind an amount
+struct Range {
+  Wide low = 0, high = 0;
+};
+
+// The values a pin can carry.
+inline std::optional<Range> range_of(const hhds::Pin_class& pin) {
+  const int bits = graph_util::bits_of(pin);
+  if (bits <= 0 || bits > kMaxBits) {
+    return std::nullopt;
+  }
+  return graph_util::is_unsign(pin) ? Range{0, (Wide{1} << bits) - 1} : Range{-(Wide{1} << (bits - 1)), (Wide{1} << (bits - 1)) - 1};
+}
+
+struct Form {
+  std::vector<std::pair<hhds::Pin_class, Wide>> terms;
+  Wide bias = 0;
+
+  [[nodiscard]] Range range() const {
+    Range sum{bias, bias};
+    for (const auto& [index, scale] : terms) {
+      const auto values = *range_of(index);
+      sum.low += scale * (scale < 0 ? values.high : values.low);
+      sum.high += scale * (scale < 0 ? values.low : values.high);
+    }
+    return sum;
+  }
+  // The low bits that are 0 for every index.
+  [[nodiscard]] int zeros() const {
+    int low = kMaxBits;
+    const auto limit = [&](Wide value) {
+      for (int b = 0; b < low; ++b) {
+        if ((value >> b & 1) != 0) {
+          low = b;
+        }
+      }
+    };
+    limit(bias);
+    for (const auto& term : terms) {
+      limit(term.second);
+    }
+    return low;
+  }
+  [[nodiscard]] bool add(const Form& other, Wide factor) {
+    bias += other.bias * factor;
+    for (const auto& [index, scale] : other.terms) {
+      const auto same = std::ranges::find(terms, index, &std::pair<hhds::Pin_class, Wide>::first);
+      if (same == terms.end()) {
+        terms.emplace_back(index, scale * factor);
+      } else if ((same->second += scale * factor) == 0) {
+        terms.erase(same);
+      }
+    }
+    const auto small = [](Wide value) { return value <= kMaxFactor && value >= -kMaxFactor; };
+    return terms.size() <= kMaxTerms && small(bias) && std::ranges::all_of(terms, [&](const auto& term) { return small(term.second); });
+  }
+};
+
+class Reader {
+  int cells_ = 0;
+
+  // What the cell computes before its result is cut to the width of its output.
+  std::optional<Form> cell(const hhds::Node_class& node) {
+    namespace gu = graph_util;
+    const auto op = gu::type_op_of(node);
+    Form sum;
+    if (op == Ntype_op::Sum) {
+      for (const auto& in : node.inp_sorted_pins()) {
+        const auto operand = read(in.get_driver_pin());
+        if (!operand || !sum.add(*operand, Ntype::sink_bank(op, in.get_port_id()) == 1 ? -1 : 1)) {
+          return std::nullopt;
+        }
+      }
+      return sum;
+    }
+    if (op == Ntype_op::Concat) {
+      for (const auto& lane : gu::concat_lanes(node)) {
+        const auto value = read(lane.value);
+        if (!value || value->range().low < 0 || lane.offset > 40 || !sum.add(*value, Wide{1} << lane.offset)) {
+          return std::nullopt;
+        }
+      }
+      return sum;
+    }
+    if (op == Ntype_op::Mult || op == Ntype_op::Or || op == Ntype_op::And) {
+      std::vector<Form> operands;
+      const Dlop* mask = nullptr;
+      for (const auto& in : node.inp_sorted_pins()) {
+        const auto pin = in.get_driver_pin();
+        if (op == Ntype_op::And && pin.is_const() && mask == nullptr) {
+          mask = &gu::const_of(pin);
+          continue;
+        }
+        auto operand = read(pin);
+        if (!operand) {
+          return std::nullopt;
+        }
+        operands.push_back(std::move(*operand));
+      }
+      if (op == Ntype_op::Mult) {  // by constants
+        sum.bias = 1;
+        for (const auto& operand : operands) {
+          const auto& [factor, value] = operand.terms.empty() ? std::pair{operand, sum} : std::pair{sum, operand};
+          Form product;
+          if (!factor.terms.empty() || !product.add(value, factor.bias)) {
+            return std::nullopt;
+          }
+          sum = std::move(product);
+        }
+        return sum;
+      }
+      if (op == Ntype_op::And) {  // that clears no bit
+        if (operands.size() != 1 || mask == nullptr || mask->has_unknowns() || operands.front().range().low < 0) {
+          return std::nullopt;
+        }
+        for (int b = operands.front().zeros(); b < kMaxBits && (operands.front().range().high >> b) != 0; ++b) {
+          if (!mask->bit_test(b)) {
+            return std::nullopt;
+          }
+        }
+        return operands.front();
+      }
+      // An Or adds where the bits of one operand end below those of the next.
+      std::ranges::stable_sort(operands, {}, [](const Form& operand) { return operand.zeros(); });
+      for (size_t i = 0; i < operands.size(); ++i) {
+        const auto range = operands[i].range();
+        if (range.low < 0 || (i + 1 < operands.size() && (range.high >> operands[i + 1].zeros()) != 0) || !sum.add(operands[i], 1)) {
+          return std::nullopt;
+        }
+      }
+      return sum;
+    }
+    if (op != Ntype_op::SHL && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Not) {
+      return std::nullopt;
+    }
+    const auto value = read(gu::get_driver_of_sink_name(node, "a"));
+    if (!value) {
+      return std::nullopt;
+    }
+    const auto [low, high] = value->range();
+    if (op == Ntype_op::Not) {
+      sum.bias = -1;
+      return sum.add(*value, -1) ? std::optional(sum) : std::nullopt;
+    }
+    if (op == Ntype_op::Get_mask) {
+      const auto bits = gu::bit_range(node);
+      return bits && bits->first == 0 && low >= 0 && (bits->second >= kMaxBits || (high >> bits->second) == 0) ? value : std::nullopt;
+    }
+    const auto count = gu::get_driver_of_sink_name(node, "b");
+    if (!count.is_const() || gu::const_of(count).has_unknowns() || !gu::const_of(count).is_just_i64()) {
+      return std::nullopt;
+    }
+    const auto k = gu::const_of(count).to_just_i64();
+    if (op == Ntype_op::SHL) {
+      return k >= 0 && k <= 40 && sum.add(*value, Wide{1} << k) ? std::optional(sum) : std::nullopt;
+    }
+    return k >= 1 && (k > kMaxBits || (low >= -(Wide{1} << (k - 1)) && high < (Wide{1} << (k - 1)))) ? value : std::nullopt;
+  }
+
+public:
+  std::optional<Form> read(const hhds::Pin_class& pin) {
+    namespace gu = graph_util;
+    Form form;
+    if (pin.is_const()) {
+      const auto& value = gu::const_of(pin);
+      if (value.has_unknowns() || !value.is_just_i64()) {
+        return std::nullopt;
+      }
+      form.bias = value.to_just_i64();
+      return form.bias <= kMaxFactor && form.bias >= -kMaxFactor ? std::optional(form) : std::nullopt;
+    }
+    const auto values = range_of(pin);
+    if (!values) {
+      return std::nullopt;
+    }
+    if (!gu::is_graph_input_pin(pin) && pin.get_port_id() == 0 && ++cells_ <= kMaxCells) {
+      if (auto whole = cell(pin.get_master_node())) {
+        if (const auto [low, high] = whole->range(); low >= values->low && high <= values->high) {
+          return whole;
+        }
+      }
+    }
+    form.terms.emplace_back(pin, 1);
+    return form;
+  }
+};
+
+}  // namespace affine_detail
+
+// The sum behind a shift amount. A cell whose output may drop a bit of its result is an index itself, so the sum always has the
+// value of the amount. The distance between two positions can have no term left. nullopt for a constant and beyond the limits above.
+inline std::optional<Affine_sum> affine_sum(const hhds::Pin_class& amount) {
+  if (amount.is_invalid() || amount.is_const()) {
+    return std::nullopt;
+  }
+  const auto form = affine_detail::Reader{}.read(amount);
+  if (!form) {
+    return std::nullopt;
+  }
+  Affine_sum sum{.terms = {}, .bias = static_cast<int64_t>(form->bias)};
+  for (const auto& [index, scale] : form->terms) {
+    sum.terms.push_back({index, static_cast<int64_t>(scale)});
+  }
+  return sum;
+}
+
+// An amount and the index values that give it, one for each term of the sum.
+struct Affine_point {
+  int64_t amount = 0;
+  std::vector<int64_t> indexes;
+};
+
+// Every index that shifts by less than `limit`, by ascending amount. A shift reads its amount as an unsigned number, so an index
+// that makes the sum negative is not among them. nullopt for more than `max_points`, or when the amount has too few bits to keep a
+// negative sum apart.
+inline std::optional<std::vector<Affine_point>> affine_points(const hhds::Pin_class& amount, const Affine_sum& sum, int64_t limit, size_t max_points) {
+  using affine_detail::Wide;
+  affine_detail::Form form;
+  for (const auto& term : sum.terms) {
+    form.terms.emplace_back(term.index, term.scale);
+  }
+  form.bias = sum.bias;
+  const int bits = graph_util::bits_of(amount);
+  if (form.range().low < 0 && (Wide{1} << (bits - 1)) < limit) {
+    return std::nullopt;
+  }
+  // The coarsest term first: the range of the others then bounds it.
+  std::vector<size_t> order(sum.terms.size());
+  std::iota(order.begin(), order.end(), size_t{0});
+  std::ranges::stable_sort(order, std::ranges::greater{}, [&](size_t k) { return std::abs(sum.terms[k].scale); });
+  std::vector<Affine_point> points;
+  std::vector<int64_t> indexes(sum.terms.size());
+  const auto visit = [&](auto& self, size_t at, Wide reached) -> bool {
+    if (at == order.size()) {
+      if (reached >= 0 && reached < limit) {
+        points.push_back({static_cast<int64_t>(reached), indexes});
+      }
+      return points.size() <= max_points;
+    }
+    affine_detail::Form rest;
+    for (size_t k = at + 1; k < order.size(); ++k) {
+      rest.terms.push_back(form.terms[order[k]]);
+    }
+    const auto others = rest.range();
+    const Wide scale = sum.terms[order[at]].scale;
+    const auto values = *affine_detail::range_of(sum.terms[order[at]].index);
+    // low <= scale*value <= high
+    Wide low = -reached - others.high, high = limit - 1 - reached - others.low;
+    if (scale < 0) {
+      std::swap(low, high);
+    }
+    const auto floor = [](Wide a, Wide b) { return a / b - (a % b != 0 && (a < 0) != (b < 0) ? 1 : 0); };
+    const auto first = std::max(values.low, -floor(-low, scale)), last = std::min(values.high, floor(high, scale));
+    if (last - first >= static_cast<Wide>(max_points)) {
+      return false;
+    }
+    for (Wide value = first; value <= last; ++value) {
+      indexes[order[at]] = static_cast<int64_t>(value);
+      if (!self(self, at + 1, reached + scale * value)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!visit(visit, 0, sum.bias)) {
+    return std::nullopt;
+  }
+  std::ranges::stable_sort(points, {}, &Affine_point::amount);
+  return points;
 }
 
 }  // namespace livehd::synth

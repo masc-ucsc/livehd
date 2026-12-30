@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pcrs.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -14,6 +15,7 @@
 #include "gtest/gtest.h"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/liberty/timing_model.hpp"
 #include "pass/partition/flatten.hpp"
 
 namespace livehd::pcrs {
@@ -1007,6 +1009,41 @@ TEST_F(Pcrs, CellsAreSizedForThePinsAndTheWireTheyDrive) {
   EXPECT_GE(minted("BUFx9"), 1u);
   EXPECT_LE(fanout(reset), 8u);
   expect_uniform(0, 0);
+}
+
+TEST_F(Pcrs, ResetSizingUsesControlPinLoadsAndBothTransitionsOfTheDrivingArc) {
+  add_flops(8, clock);
+  auto lib = cells();
+  auto driver = std::ranges::find(lib.drives, "DFFx1", &liberty::Output_drive::name);
+  ASSERT_NE(driver, lib.drives.end());
+  driver->max_transition_ps = 100;
+  driver->resistance_ohm = 0;
+  liberty::timing::Library models;
+  auto& pins = models.cells["DFFASRNx1"].pins;
+  pins["RESETN"].capacitance_ff = {1., 1.};
+  pins["SETN"].capacitance_ff = {1., 1.};
+  auto& q = models.cells["DFFx1"].pins["Q"];
+  auto& arc = q.arcs.emplace_back();
+  arc.related_pin = "CLK";
+  auto& fall = arc.slew[1].emplace();
+  fall.x_variable = liberty::timing::Variable::output_load;
+  fall.x = {0, 20};
+  fall.values = {0, 100};
+  arc.slew[1]->validate();
+
+  // Eight 1 fF pins give 40 ps, within the 60 ps driver budget.
+  build_reset(*graph, tech, lib, {.fanout = 8, .models = &models}, depth(1));
+  EXPECT_EQ(minted("BUFx1"), 0u);
+  // With characterized wires but no positions, make room for the wire load.
+  build_reset(*graph, tech, lib, {.fanout = 8, .regroup = true, .wire_ff_per_unit = .001, .models = &models}, depth(1));
+  EXPECT_EQ(minted("BUFx1"), 4u);
+  // The falling input capacitance doubles. The flop now needs a split on each branch.
+  pins["RESETN"].capacitance_ff[1] = 2.;
+  pins["SETN"].capacitance_ff[1] = 2.;
+  const auto stats = build_reset(*graph, tech, lib, {.fanout = 8, .regroup = true, .models = &models}, depth(1));
+  EXPECT_EQ(stats.flops, 2u);
+  EXPECT_EQ(minted("BUFx1"), 4u);
+  expect_uniform(1, 0);
 }
 
 TEST_F(Pcrs, AWeakLeafFlopSplitsItsGroupBehindBuffersToMeetSlew) {

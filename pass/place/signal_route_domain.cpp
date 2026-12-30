@@ -97,8 +97,7 @@ Decoded decode(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& n
       auto one = p.with_steps(layer, std::move(steps));
       ph::Net n;
       n.name = net.name;
-      n.wires.push_back({"ROUTED", {}});
-      n.wires.back().paths.push_back(std::move(one));
+      n.wires.push_back({"ROUTED", {std::move(one)}});
       const auto metal = ph::route_geometry(t, f, n, false, rules);
       out.wires.insert(out.wires.end(), metal.begin(), metal.end());
     };

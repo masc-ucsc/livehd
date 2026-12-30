@@ -16,6 +16,7 @@
 #include "hash_util.hpp"
 #include "inherit_colors.hpp"
 #include "inline_sub.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "specialize.hpp"
 #include "sweep.hpp"
@@ -69,14 +70,17 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   if (!root || !root->get_io()) {
     return std::nullopt;
   }
-  bool has_instance = false;
-  for (auto node : root->body().nodes()) {
-    if (gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_graph() && !node.subnode_loop()) {
-      has_instance = true;
-      break;
+  const auto holds_state = [](const std::shared_ptr<hhds::Graph>& graph) {
+    if (graph) {
+      for (auto node : graph->body().nodes()) {
+        if (const auto op = gu::type_op_of(node); op == Ntype_op::Flop || op == Ntype_op::Memory) {
+          return true;
+        }
+      }
     }
-  }
-  if (!has_instance || (budget != nullptr && !budget->check("flat-state"))) {
+    return false;
+  };
+  if (std::ranges::none_of(definitions, holds_state) || (budget != nullptr && !budget->check("flat-state"))) {
     return std::nullopt;
   }
   const bool debug = livehd::debug::env<"LHD_FLAT_STATE_DEBUG">() != nullptr;
@@ -99,17 +103,19 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     origin.contexts[0].def = root->get_gid();  // the analysis copy stands for `top`
   }
 
-  absl::flat_hash_map<hhds::Class_index, std::vector<Bit_origin>> provenance;
-  absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, int> width_of;  // definition flop width
+  absl::flat_hash_map<hhds::Class_index, std::vector<Bit_origin>> provenance;  // per flop bit, or memory column
+  absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, int> width_of;            // of the definition's flop or memory
   for (auto node : analysis->body().nodes()) {
-    if (gu::type_op_of(node) != Ntype_op::Flop) {
+    const bool memory = gu::type_op_of(node) == Ntype_op::Memory;
+    if (!memory && gu::type_op_of(node) != Ntype_op::Flop) {
       continue;
     }
-    auto it = origin.flops.find(node.get_class_index());
-    if (it == origin.flops.end()) {
+    const auto& from = memory ? origin.memories : origin.flops;
+    auto it = from.find(node.get_class_index());
+    if (it == from.end()) {
       continue;
     }
-    const int w = gu::bits_of(node.get_driver_pin(0));
+    const int w = memory ? static_cast<int>(gu::memory_view(node).bits) : gu::bits_of(node.get_driver_pin(0));
     if (w <= 0) {
       continue;
     }
@@ -121,9 +127,9 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     width_of.emplace(it->second, w);
   }
 
-  // (context, definition flop nid) -> per-bit verdict (-1: state, 0/1: reads that constant)
+  // (context, definition flop or memory nid) -> per-bit verdict (-1: state, 0/1: reads that constant)
   absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, std::vector<int8_t>> verdicts;
-  sweep::State_options options{.observe_markers = false, .fold_zero_memories = true};
+  sweep::State_options options{.observe_markers = false, .fold_memories = true};
   bool constants_only = false;
   absl::flat_hash_set<std::pair<int32_t, hhds::Nid>> dropped_memories;  // (context, definition memory nid)
   options.on_memory_dropped = [&](const hhds::Node_class& mem) {
@@ -195,7 +201,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   if (debug) {
     absl::flat_hash_set<hhds::Class_index> live;
     for (auto node : analysis->body().nodes()) {
-      if (gu::type_op_of(node) == Ntype_op::Flop) {
+      if (gu::type_op_of(node) == Ntype_op::Flop || gu::type_op_of(node) == Ntype_op::Memory) {
         live.insert(node.get_class_index());
       }
     }
@@ -353,27 +359,28 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     for (auto node : g->body().nodes()) {
       existed.insert(node.get_debug_nid());
     }
-    std::map<hhds::Nid, std::vector<std::pair<int, int8_t>>> per_flop;
+    std::map<hhds::Nid, std::vector<std::pair<int, int8_t>>> per_state;  // in bit order: -1 comes first
     for (const auto& [nid, bit, value] : own[static_cast<size_t>(c)]) {
-      per_flop[nid].emplace_back(bit, value);
+      per_state[nid].emplace_back(bit, value);
     }
     bool changed = false;
-    for (const auto& [nid, bits] : per_flop) {
-      if (bits.size() == 1 && bits.front().first < 0) {
-        if (sweep::drop_memory(*g, index.find(*g, nid))) {
+    for (const auto& [nid, bits] : per_state) {
+      auto state = index.find(*g, nid);
+      if (bits.front().first < 0) {
+        if (sweep::drop_memory(*g, state)) {
           ++stats.memories_dropped;
           changed = true;
         }
         continue;
       }
-      auto flop = index.find(*g, nid);
-      if (flop.is_invalid() || gu::type_op_of(flop) != Ntype_op::Flop) {
+      const bool memory = !state.is_invalid() && gu::type_op_of(state) == Ntype_op::Memory;
+      if (state.is_invalid() || (!memory && gu::type_op_of(state) != Ntype_op::Flop)) {
         if (debug) {
-          std::print(stderr, "flat-state miss {} nid={} bits={} (no such flop)\n", g->get_name(), nid, bits.size());
+          std::print(stderr, "flat-state miss {} nid={} bits={} (no such flop or memory)\n", g->get_name(), nid, bits.size());
         }
         continue;
       }
-      const int w = gu::bits_of(flop.get_driver_pin(0));
+      const int w = memory ? static_cast<int>(gu::memory_view(state).bits) : gu::bits_of(state.get_driver_pin(0));
       if (w <= 0) {
         continue;
       }
@@ -385,12 +392,11 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
           ++count;
         }
       }
-      if (sweep::fold_flop_bits(*g, flop, replace)) {
-        stats.folded_bits += count;
+      if (memory ? sweep::fold_memory_columns(*g, state, replace) : sweep::fold_flop_bits(*g, state, replace)) {
+        (memory ? stats.memory_columns : stats.folded_bits) += count;
         changed = true;
       } else if (debug) {
-        std::print(stderr, "flat-state refused {} {} w={} bits={} signed={}\n", g->get_name(), gu::node_name_of(flop), w, count,
-                   !gu::is_unsign(flop.get_driver_pin(0)));
+        std::print(stderr, "flat-state refused {} {} w={} bits={} memory={}\n", g->get_name(), gu::node_name_of(state), w, count, memory);
       }
     }
     if (changed) {
@@ -459,8 +465,9 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     }
   }
   if (debug) {
-    std::print(stderr, "flat-state contexts={} signatures={} copies={} folded_bits={} memories={} graphs={} lost_bits={} outputs_folded={}\n", stats.contexts,
-               sig_digest.size(), stats.copies, stats.folded_bits, stats.memories_dropped, stats.graphs_folded, stats.lost_bits, stats.outputs_folded);
+    std::print(stderr, "flat-state contexts={} signatures={} copies={} folded_bits={} columns={} memories={} graphs={} lost_bits={} outputs_folded={}\n",
+               stats.contexts, sig_digest.size(), stats.copies, stats.folded_bits, stats.memory_columns, stats.memories_dropped, stats.graphs_folded,
+               stats.lost_bits, stats.outputs_folded);
   }
   return stats;
 }

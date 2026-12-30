@@ -34,7 +34,7 @@ struct Port {
   // An endpoint inside the design (a bit a native memory samples), checked like an output: it is not a port of the
   // top, so it sees no external load (synth.io_load is the load of a primary output).
   bool internal = false;
-  uint32_t clock = no_index;  // of such an endpoint: the driver of the clock that samples it, where that is known
+  uint32_t clock = no_index;  // of a memory bit: the driver of the clock that samples or launches it, where that is known
 };
 
 // The part of a long wire that belongs to a repeater (attrs::wire_span), um.
@@ -54,9 +54,11 @@ public:
 
   // Building. A pin has at most one driver; a second one is reported by `diagnostics` and ignored.
   uint32_t add_cell(uint32_t type);
-  uint32_t add_input_port(std::string name, bool internal = false);
+  uint32_t add_input_port(std::string name, bool internal = false, uint32_t clock = no_index);
   uint32_t add_output_port(std::string name, bool internal = false, uint32_t clock = no_index);
   void connect(uint32_t driver_pin, uint32_t sink_pin);
+  // A read bit of a memory can be bound before the clock of that memory is.
+  void set_port_clock(uint32_t cell, uint32_t clock);
   void finalize();
   void set_constant(uint32_t pin, bool value) { constants_[pin] = value; }
   const auto& constants() const { return constants_; }
@@ -137,6 +139,8 @@ public:
   // Where each level of order() begins: a pin depends only on pins of earlier levels.
   [[nodiscard]] std::span<const uint32_t> level_starts() const { return level_start_; }
   [[nodiscard]] const std::vector<uint32_t>& loop_pins() const { return loop_pins_; }
+  // How many separate loops these pins open. One that branches takes several cuts, more or less with the cells it is made of.
+  [[nodiscard]] size_t loops() const { return loops_; }
   [[nodiscard]] const std::vector<std::string>& diagnostics() const { return diagnostics_; }
   // Pins of cells the engine does not time (latches, memories, clock gates): never reached, never an endpoint.
   [[nodiscard]] bool untimed(uint32_t pin) const { return untimed_[pin] != 0; }
@@ -159,7 +163,7 @@ private:
   std::vector<uint32_t> pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, level_start_, loop_pins_;
   std::vector<uint8_t> untimed_;
   std::vector<std::string> diagnostics_;
-  size_t untimed_cells_ = 0;
+  size_t untimed_cells_ = 0, loops_ = 0;
 
   struct Edit {
     enum class Kind : uint8_t { append_cell, net_created, pin_net, net_sinks, constant } kind;

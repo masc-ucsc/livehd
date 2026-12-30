@@ -62,7 +62,7 @@ def command(work, *extra):
             '--set', 'synth.place.fp.iterations=40', '--set', 'synth.place.fp.minimum=1000', '--set', 'synth.place.fp.min_copies=2',
             '--set', 'lhd.incremental=false', '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=32',
             '--set', 'synth.place.io_iterations=10', '--set', 'synth.place.utilization=0.1', '--set', 'synth.place.density=0.5',
-            '--set', 'synth.place.halo=0.5', '--set', 'synth.place.gui.poll=5', '-q'] + list(extra)
+            '--set', 'synth.place.halo_tracks=0.5', '--set', 'synth.place.gui.poll=5', '-q'] + list(extra)
 
 
 def session(work, edit):

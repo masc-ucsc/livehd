@@ -8,7 +8,8 @@ routed design runs once with lhd.steps=light, then restarts on its workdir:
     final_plan.clock_tree (frame, RC) as the full run;
   - --from fp_plan.buffer_cleanup starts at the nearest restart point (fp_plan.boundary_resynth);
   - --from pass.abc reruns from the start (the IO store as the recorded run started) and gives the same out.def;
-  - a fresh --until pass.abc, then --from fp_plan.boundary_resynth, gives the full run's out.def."""
+  - a fresh --until pass.abc, then --from fp_plan.boundary_resynth, gives the full run's out.def;
+  - a restart writes the recorded outputs again, but the netlist of a mapping only when it maps again."""
 import json
 import os
 from pathlib import Path
@@ -99,11 +100,84 @@ assert outputs(w)[0] == ref[0]
 
 # a partial fresh run, then the rest of the flow from its checkpoint
 w2 = root / 'w2'
-r = run(flow(w2) + ['--until', 'pass.bsyn'], 'until030')
+early_net, early_v = root / 'export', root / 'early.v'
+r = run(flow(w2) + ['--until', 'pass.bsyn', '--emit-dir', f'lg:{early_net}', '--emit', f'verilog:{early_v}'], 'until030')
+assert early_v.stat().st_size and any(early_net.iterdir()) and any((w2 / 'synth/net').iterdir())
+assert sum(x.startswith('synth.export.trials=') for x in r['recipe']) == 1, r['recipe']
+delivered = early_v.read_bytes()
+
+
+def contents(directory):
+    return {p.relative_to(directory): p.read_bytes() for p in directory.rglob('*') if p.is_file()}
+
+
+delivered_lg = contents(early_net)
 assert any('stopped after pass.abc' in x for x in r['recipe']), r['recipe']
 assert not (w2 / 'synth/place/out.def').exists()
+# Keep the mapped checkpoint virtual even with an SDC. Disabling the
+# virtual model for mapping requires a new checkpoint.
+assert not any(x.startswith('synth.fanout.realized') for x in r['recipe']), r['recipe']
+r = run([lhd, 'synth', '--workdir', str(w2), '--only', 'fp_plan.boundary_resynth',
+         '--set', 'synth.place.virtual_buffers.repeaters=false'], 'changed_buffers', code=14)
+assert r['error']['class'] == 'checkpoint' and 'synth.backsynth.virtual_buffers' in r['error']['message'], r['error']
 run([lhd, 'synth', '--workdir', str(w2), '--from', 'fp_plan.boundary_resynth'], 'w2r110')
 assert outputs(w2) == ref
+assert early_v.read_bytes() == delivered
+assert contents(early_net) == delivered_lg
+
+
+def restart(w, name, *args):
+    p = subprocess.run([lhd, 'synth', '--workdir', str(w), *args], capture_output=True, text=True, timeout=200, cwd=root)
+    assert p.returncode == 0, (name, p.returncode, p.stderr[-3000:])
+    return p.stderr
+
+
+def netlist(directory, name):
+    text = root / f'{name}.v'
+    subprocess.run([lhd, 'compile', f'lg:{directory}', '--top', 'dut', '--workdir', str(root / f'{name}_read'), '--emit', f'verilog:{text}', '-q'],
+                   check=True, cwd=root)
+    return text.read_text()
+
+
+def mapped(w, *options):
+    """A run that stops at the mapping with three outputs: the last one is the long spelling of lg:."""
+    out = root / f'{w.name}.v', root / f'{w.name}_synth', root / f'{w.name}_lg'
+    run(flow(w) + ['--until', 'pass.abc', '--emit', f'verilog:{out[0]}', '--emit-dir', f'synth-lg:{out[1]}', '--emit-dir', f'lgraph:{out[2]}', *options],
+        w.name)
+    return out
+
+
+def written(out, name):
+    return out[0].read_text(), netlist(out[1], f'{name}_synth'), netlist(out[2], f'{name}_lg')
+
+
+# All three hold the synthesis netlist. A restart after the mapping leaves them alone, one that maps again writes them.
+w3 = root / 'w3'
+out = mapped(w3)
+first = written(out, 'first')
+restart(w3, 'kept', '--from', 'fp_plan.boundary_resynth')
+assert written(out, 'kept') == first
+source.write_text(source.read_text().replace('ra + rb', 'ra - rb'))
+restart(w3, 'again', '--from', 'compile', '--until', 'pass.abc', '--set', 'synth.fanout.max=2')
+again = written(out, 'again')
+assert all(a != b for a, b in zip(again, first))
+assert again == written(mapped(root / 'w4', '--set', 'synth.fanout.max=2'), 'fresh')
+# One that maps again and goes on has another netlist for lg: and verilog: in the end. It leaves those of the stop, and says so.
+source.write_text(source.read_text().replace('ra - rb', 'ra ^ rb'))
+notes = restart(w3, 'on', '--from', 'pass.color', '--until', 'fp_plan.frame')
+last = written(out, 'last')
+assert last[1] != again[1] and (last[0], last[2]) == (again[0], again[2])
+assert sorted(re.findall(r'lhd synth: (\S+) keeps the netlist of an earlier mapping', notes)) == sorted(map(str, (out[0], out[2]))), notes
+
+# Without virtual trees the stop has no netlist to export. The output is that of the whole run, and the rest of the flow writes it.
+abc = ['--set', 'synth.mapper=abc', '--emit', f'verilog:{root}/abc.v']
+run(flow(root / 'w5') + abc + ['--until', 'pass.abc'], 'abc_stop')
+assert not (root / 'abc.v').exists()
+restart(root / 'w5', 'abc_rest', '--from', 'fp_plan.boundary_resynth')
+rest = (root / 'abc.v').read_text()
+run(flow(root / 'w6') + abc, 'abc_full')
+assert rest == (root / 'abc.v').read_text()
+
 listing = subprocess.run([lhd, 'synth', '--workdir', str(w2), '--list-steps', '-q'], capture_output=True, text=True, cwd=root)
 assert re.search(r'110\s+fp_plan\.boundary_resynth\s+\S+\s+\S*\s*entry', listing.stdout), listing.stdout
 assert re.search(r'30\s+pass\.abc\s+done.*rerun', listing.stdout), listing.stdout

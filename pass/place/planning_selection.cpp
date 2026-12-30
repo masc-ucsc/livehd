@@ -9,9 +9,9 @@
 #include "fnv1a.hpp"
 
 namespace livehd::placement {
-Planning_selection::Planning_selection(double max_degradation_ps) : limit(max_degradation_ps) {
-  if (!std::isfinite(limit) || (limit < 0 && limit != -1)) {
-    throw std::invalid_argument("legroute.plan.max_degradation_ps must be -1 (disabled) or finite and nonnegative");
+Planning_selection::Planning_selection(timing::Relative_delay max_degradation) : guard(max_degradation), limit(max_degradation.value) {
+  if (!std::isfinite(limit) || (limit < 0 && (limit != -1 || guard.percent))) {
+    throw std::invalid_argument("legroute.plan.max_degradation_percent must be off or finite and nonnegative");
   }
 }
 
@@ -25,7 +25,7 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
   sample.capacity_fit = capacity_fit;
   sample.ranking_only = timing.ranking_only;
   uint64_t scope = 14695981039346656037ULL;
-  const auto include = [&](std::string_view label, double slack, bool clock) {
+  const auto include = [&](const Pin_label& label, double slack, bool clock) {
     if (clock || !std::isfinite(slack) || !(timing.time_unit_ps > 0) || !std::isfinite(timing.time_unit_ps)) {
       return;
     }
@@ -37,7 +37,10 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     ++sample.data_pins;
     // All Feedback layouts enumerate labels in sorted order. Reject a changed
     // finite data-pin scope rather than reward a missing formerly critical pin.
-    scope = livehd::hash_util::fnv1a64(label, scope);
+    if (!label.bare()) {
+      scope = livehd::hash_util::fnv1a64(":", livehd::hash_util::fnv1a64(label.instance(), scope));
+    }
+    scope = livehd::hash_util::fnv1a64(label.pin(), scope);
     scope *= livehd::hash_util::kFnv1a64_prime;  // NUL separator between physical pin identities
   };
   if (timing.ranking()) {
@@ -55,6 +58,9 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     });
   }
   if (samples.empty()) {
+    if (sample.worst_data_slack_ps) {
+      limit = guard.ps(timing.critical_path_ps(*sample.worst_data_slack_ps / timing.time_unit_ps));
+    }
     sample.accepted = limit < 0 || sample.worst_data_slack_ps.has_value();
     sample.reason = sample.accepted ? "reference" : "reference_timing_missing";
     reference_scope = scope;

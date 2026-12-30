@@ -6,7 +6,9 @@
 #include <cmath>
 #include <format>
 #include <iomanip>
+#include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -90,66 +92,93 @@ const ph::Rc_net* lookup(const Drivers& drivers, const ph::Net& net) {
 struct Cap_distribution {
   double ground = 0, mutual = 0;  // fF/um per wire, including both sides
 };
-Cap_distribution distribution(const pl::Layer_capacity_grid& grid, const Early_rc& model, bool horizontal, int a, int b, double others = 0) {
-  const double nominal = horizontal ? model.wire.horizontal_c : model.wire.vertical_c;
-  int total = 0;
-  for (const auto& layer : grid.layers) {
-    if (horizontal == layer.horizontal) {
-      total += std::max<int>(0, std::min(layer.tracks.at(a), layer.tracks.at(b)));
+class Track_caps {
+public:
+  Track_caps(const pl::Layer_capacity_grid& grid, const Early_rc& model) : model_(model) {
+    for (const auto& layer : grid.layers) {
+      Layer l{.grid = &layer};
+      if (const auto* rule = rule_of(model, layer.name)) {
+        const auto& last = rule->substrate.back();
+        l.isolated = last.ground;
+        for (int d = 1; d < std::numeric_limits<int16_t>::max() && d * rule->pitch - rule->width <= last.gap; ++d) {
+          l.beside.push_back(Rules::sample(rule->substrate, d * rule->pitch - rule->width));
+        }
+        l.characterized = true;
+      } else if (const auto k = model.layers.coupling_ff_um.find(layer.name); k != model.layers.coupling_ff_um.end()) {
+        l.ground = k->second.first * model.cap_scale;
+        l.adjacent = k->second.second * model.cap_scale;
+      } else {
+        const auto wire = model.layers.layers.find(layer.name);
+        const double c = wire != model.layers.layers.end() && wire->second.c >= 0 ? wire->second.c * model.cap_scale : nominal(layer.horizontal);
+        l.ground = c * .5;
+        l.adjacent = c * .25;
+      }
+      layers_.push_back(std::move(l));
     }
   }
-  if (!total) {
-    return {nominal, 0};
-  }
-  Cap_distribution result;
-  const auto occupied = total > 1 ? std::clamp(others / (total - 1), 0., 1.) : 0.;
-  for (const auto& layer : grid.layers) {
-    if (horizontal != layer.horizontal) {
-      continue;
+  // A wire in the tiles a and b, with `others` more wires on the tracks of its direction there.
+  [[nodiscard]] Cap_distribution at(bool horizontal, int a, int b, double others = 0) const {
+    int total = 0;
+    for (const auto& layer : layers_) {
+      if (horizontal == layer.grid->horizontal) {
+        total += std::max<int>(0, std::min(layer.grid->tracks.at(a), layer.grid->tracks.at(b)));
+      }
     }
-    const int tracks = std::min(layer.tracks.at(a), layer.tracks.at(b));
-    if (tracks <= 0) {
-      continue;
+    if (!total) {
+      return {nominal(horizontal), 0};
     }
-    if (model.rules) {
-      const auto it = model.rules->layers.find(layer.name);
-      if (it != model.rules->layers.end() && it->second.pitch > 0) {
-        const auto& rule = it->second;
-        const double isolated = rule.substrate.back().ground;
-        result.ground += 2 * tracks * isolated * model.cap_scale;
+    Cap_distribution result;
+    const auto occupied = total > 1 ? std::clamp(others / (total - 1), 0., 1.) : 0.;
+    for (const auto& layer : layers_) {
+      if (horizontal != layer.grid->horizontal) {
+        continue;
+      }
+      const int tracks = std::min(layer.grid->tracks.at(a), layer.grid->tracks.at(b));
+      if (tracks <= 0) {
+        continue;
+      }
+      if (layer.characterized) {
+        result.ground += 2 * tracks * layer.isolated * model_.cap_scale;
         // The nearest occupied track screens the ones behind it. Condition
         // on d-1 empty positions when drawing from the remaining tracks.
         double clear = 1;
-        for (int d = 1; d < tracks && clear > 0 && others > 0; ++d) {
-          const double gap = d * rule.pitch - rule.width;
-          if (gap > rule.substrate.back().gap) {
-            break;
-          }
-          const auto row = Rules::sample(rule.substrate, gap);
+        const int reach = std::min<int>(tracks - 1, layer.beside.size());
+        for (int d = 1; d <= reach && clear > 0 && others > 0; ++d) {
+          const auto& row = layer.beside[d - 1];
           const double probability = std::min(1., others / (total - d));
-          const double weight = model.cap_scale * 2 * (tracks - d) * clear * probability;
-          result.ground += weight * (row.ground - isolated);
+          const double weight = model_.cap_scale * 2 * (tracks - d) * clear * probability;
+          result.ground += weight * (row.ground - layer.isolated);
           result.mutual += weight * row.mutual;
           clear *= 1 - probability;
         }
         continue;
       }
+      result.ground += layer.ground * tracks;
+      result.mutual += layer.adjacent * 2 * (tracks - 1) * occupied;
     }
-    double ground, adjacent;
-    if (const auto k = model.layers.coupling_ff_um.find(layer.name); k != model.layers.coupling_ff_um.end()) {
-      ground = k->second.first * model.cap_scale;
-      adjacent = k->second.second * model.cap_scale;
-    } else {
-      const auto l = model.layers.layers.find(layer.name);
-      const double c = l != model.layers.layers.end() && l->second.c >= 0 ? l->second.c * model.cap_scale : nominal;
-      ground = c * .5;
-      adjacent = c * .25;
-    }
-    result.ground += ground * tracks;
-    result.mutual += adjacent * 2 * (tracks - 1) * occupied;
+    return {result.ground / total, result.mutual / total};
   }
-  return {result.ground / total, result.mutual / total};
-}
+
+private:
+  struct Layer {
+    const pl::Layer_capacity_grid::Layer* grid = nullptr;
+    bool characterized = false;
+    double isolated = 0;               // to ground on each side, with no neighbor in reach
+    std::vector<Rules::Row> beside{};  // next to a wire 1, 2, .. tracks away, as far as such a wire counts
+    double ground = 0, adjacent = 0;   // without a characterization
+  };
+  static const Rules::Layer* rule_of(const Early_rc& model, const std::string& name) {
+    if (!model.rules) {
+      return nullptr;
+    }
+    const auto it = model.rules->layers.find(name);
+    return it != model.rules->layers.end() && it->second.pitch > 0 ? &it->second : nullptr;
+  }
+  [[nodiscard]] double nominal(bool horizontal) const { return horizontal ? model_.wire.horizontal_c : model_.wire.vertical_c; }
+
+  const Early_rc& model_;
+  std::vector<Layer> layers_;
+};
 
 // Directional Steiner demand in one tile, as fractions of a track.
 // Average the two L bends equally where the tree has no bend point.
@@ -240,6 +269,7 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
       demand[r.bin] += r.length;
     }
   }
+  const Track_caps caps(grid, model);
   std::vector<double> own(demand.size());
   for (size_t i = 0; i < runs.size(); ++i) {
     if (runs[i].empty()) {
@@ -256,7 +286,7 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
       const bool h = r.bin % 2 == 0;
       const int tile = r.bin / 2;
       const auto others = (demand[r.bin] - own[r.bin]) / (h ? grid.tile_w : grid.tile_h);
-      const auto c = distribution(grid, model, h, tile, tile, others);
+      const auto c = caps.at(h, tile, tile, others);
       const double half = .5 * r.length * (c.ground + c.mutual) / dbu;
       tree.nodes[r.from].capacitance_ff += half;
       tree.nodes[r.to].capacitance_ff += half;
@@ -268,19 +298,14 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
   }
 }
 
-struct Crossing {
-  size_t net;
-  unsigned lo, hi;  // endpoints ordered by tile index, even on reversed guides
-  double scale;
-};
-using Crossings = std::map<std::pair<int, int>, std::vector<Crossing>>;
-void charge_guides(Snapshot& out, const Crossings& crossings, const pl::Layer_capacity_grid& grid, const Early_rc& model, double dbu) {
-  for (const auto& [edge, wires] : crossings) {
+using Crossings = std::map<std::pair<int, int>, std::vector<Bundle::Wire>>;  // the nodes of a wire by tile index, on a reversed guide too
+void charge_guides(Snapshot& out, Crossings crossings, const pl::Layer_capacity_grid& grid, const Track_caps& caps, double dbu) {
+  for (auto& [edge, wires] : crossings) {
     const auto [a, b] = edge;
     const bool h = a / grid.cols == b / grid.cols;
     const double half_length = .5 * (h ? grid.tile_w : grid.tile_h) / dbu;
     const double others = wires.size() - 1;
-    const auto c = distribution(grid, model, h, a, b, others);
+    const auto c = caps.at(h, a, b, others);
     const double pair_ff = others > 0 ? half_length * c.mutual / others : 0;
     for (const auto& wire : wires) {
       auto& net = out.nets[wire.net];
@@ -296,17 +321,20 @@ void charge_guides(Snapshot& out, const Crossings& crossings, const pl::Layer_ca
             for (auto node : {wire.lo, wire.hi}) {
               net.tree.nodes[node].capacitance_ff += wire.scale * pair_ff - shared;
             }
-            net.coupling.push_back({wire.lo, other.net, other.lo, shared});
-            net.coupling.push_back({wire.hi, other.net, other.hi, shared});
           }
         }
+        net.bundled.emplace_back(uint32_t(out.bundles.size()), uint32_t(&wire - wires.data()));
       }
+    }
+    if (pair_ff > 0) {
+      wires.shrink_to_fit();
+      out.bundles.push_back({std::move(wires), pair_ff});
     }
   }
 }
 
 ph::Rc_net guide_tree(const ph::Net& net, const ph::Rc_net& original, const gcell::Hints& grid, const gcell::Hints::Net& guide, const ph::Pin_locations& pins,
-                      const Early_rc& model, const pl::Layer_capacity_grid& capacity, double dbu, Crossings& crossings, size_t index) {
+                      const Early_rc& model, const pl::Layer_capacity_grid& capacity, const Track_caps& caps, double dbu, Crossings& crossings, size_t index) {
   if (grid.empty() || guide.edges.empty() || guide.edges.size() % 2 || !(dbu > 0)) {
     throw std::invalid_argument("invalid GCell guide");
   }
@@ -336,8 +364,8 @@ ph::Rc_net guide_tree(const ph::Net& net, const ph::Rc_net& original, const gcel
         cx *= 0.5;
         cy *= 0.5;
       } else {
-        cx = distribution(capacity, model, true, access_tile, access_tile).ground;
-        cy = distribution(capacity, model, false, access_tile, access_tile).ground;
+        cx = caps.at(true, access_tile, access_tile).ground;
+        cy = caps.at(false, access_tile, access_tile).ground;
       }
     }
     const double cap = (dx * cx + dy * cy) / (2 * dbu);
@@ -425,6 +453,7 @@ Snapshot global_route(const ph::Floorplan& fp, const ph::Technology& tech, const
           || grid.y0 != capacity.y0)) {
     throw std::invalid_argument("GCell guide and layer capacity grids differ");
   }
+  const Track_caps caps(capacity, model);
   const auto drivers = index(rc);
   const ph::Route_components components(fp);
   ph::Pin_locations pins;
@@ -450,7 +479,7 @@ Snapshot global_route(const ph::Floorplan& fp, const ph::Technology& tech, const
             pins[Pin_label(c.instance, c.pin)] = {pos.x + dx, pos.y + dy};
           }
         }
-        out.nets.push_back({n.name.str(), guide_tree(n, *tree, grid, found->second, pins, model, capacity, fp.dbu, crossings, out.nets.size())});
+        out.nets.push_back({n.name.str(), guide_tree(n, *tree, grid, found->second, pins, model, capacity, caps, fp.dbu, crossings, out.nets.size())});
         continue;
       } catch (const std::logic_error& e) {
         ++out.fallback[e.what()];
@@ -462,7 +491,7 @@ Snapshot global_route(const ph::Floorplan& fp, const ph::Technology& tech, const
     // retain their pin-accurate Steiner estimate.
     out.nets.push_back({n.name.str(), *tree});
   }
-  charge_guides(out, crossings, capacity, model, fp.dbu);
+  charge_guides(out, std::move(crossings), capacity, caps, fp.dbu);
   return out;
 }
 
@@ -481,26 +510,31 @@ void couple(Snapshot& out, const Piece& a, const Piece& b, double ff_dbu) {
   }
   // Split the parallel overlap at its ends. Interpolate to each wire's
   // local RC nodes, conserving both total charge and its first moment.
+  const double half = (hi - lo) * ff_dbu / 2;
+  if (!(half > 0)) {
+    return;
+  }
   for (auto x : {lo, hi}) {
-    const double u = double(x - a.lo) / (a.hi - a.lo), v = double(x - b.lo) / (b.hi - b.lo);
-    for (auto [i, wi] : {
-             std::pair{a.from, 1 - u},
-             std::pair{  a.to,     u}
-    }) {
-      for (auto [j, wj] : {
-               std::pair{b.from, 1 - v},
-               std::pair{  b.to,     v}
-      }) {
-        const auto cap = (hi - lo) * ff_dbu * wi * wj / 2;
-        if (cap > 0) {
-          out.nets[a.net].coupling.push_back({i, b.net, j, cap});
-          out.nets[b.net].coupling.push_back({j, a.net, i, cap});
-        }
-      }
-    }
+    out.add({
+        {                 uint32_t(a.net),                  uint32_t(b.net)},
+        {                          a.from,                           b.from},
+        {                            a.to,                             b.to},
+        {double(x - a.lo) / (a.hi - a.lo), double(x - b.lo) / (b.hi - b.lo)},
+        half
+    });
   }
 }
 }  // namespace
+
+Access take_changed_access(Access& access, const std::set<std::string>& changed) {
+  Access saved;
+  for (const auto& name : changed) {
+    if (auto entry = access.extract(name)) {
+      saved.insert(std::move(entry));
+    }
+  }
+  return saved;
+}
 
 Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, const ph::Parasitics& rc, pl::Route_technology_rc model, const Access& access,
                         const Rules* rules) {
@@ -629,21 +663,93 @@ double checked(double v) {
 }
 }  // namespace
 
-void Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage) const {
+void Snapshot::add(const Wire_pair& pair) {
+  for (const auto net : pair.net) {
+    nets[net].pairs.push_back(uint32_t(pairs.size()));
+  }
+  pairs.push_back(pair);
+}
+
+std::vector<Coupling> Snapshot::couplings(size_t i) const {
+  const auto& net = nets.at(i);
+  size_t count = 4 * net.pairs.size();
+  for (const auto& [bundle, _] : net.bundled) {
+    count += 2 * (bundles[bundle].wires.size() - 1);
+  }
+  std::vector<Coupling> out;
+  out.reserve(count);
+  for (const auto k : net.pairs) {
+    const auto& p = pairs[k];
+    const auto ends = [&p](size_t wire) {
+      return std::array{
+          std::pair{p.lo[wire], 1 - p.at[wire]},
+          std::pair{p.hi[wire],     p.at[wire]}
+      };
+    };
+    for (const auto& [a, a_part] : ends(0)) {
+      for (const auto& [b, b_part] : ends(1)) {
+        if (const double ff = p.ff * a_part * b_part; ff > 0) {
+          out.push_back(p.net[0] == i ? Coupling{a, p.net[1], b, ff} : Coupling{b, p.net[0], a, ff});
+        }
+      }
+    }
+  }
+  for (const auto& [bundle, at] : net.bundled) {
+    const auto& [wires, pair_ff] = bundles[bundle];
+    const auto& wire = wires[at];
+    for (const auto& other : wires) {
+      if (wire.net != other.net) {
+        const double shared = pair_ff * std::min(wire.scale, other.scale);
+        out.push_back({wire.lo, other.net, other.lo, shared});
+        out.push_back({wire.hi, other.net, other.hi, shared});
+      }
+    }
+  }
+  return out;
+}
+
+void Snapshot::drop_rc() {
+  pairs = std::vector<Wire_pair>();
+  bundles = std::vector<Bundle>();
+  for (auto& net : nets) {
+    net.tree = ph::Rc_net();
+    net.parallel = std::vector<ph::Rc_edge>();
+    net.pairs = std::vector<uint32_t>();
+    net.bundled = std::vector<std::pair<uint32_t, uint32_t>>();
+  }
+}
+
+bool Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage, const Snapshot* baseline, std::set<std::string>* conflicts) const {
+  if (conflicts) {
+    conflicts->clear();
+    for (const auto& failure : failed) {
+      conflicts->insert(failure.first);
+    }
+  }
   std::map<Pin_label, size_t> slots;
   for (size_t i = 0; i < rc.nets.size(); ++i) {
     slots.emplace(rc.nets[i].driver, i);
   }
   // Only a complete, one-to-one replacement by routed trees can certify the
   // timing view. Parallel resistors survive in SPEF but are cut in the timer.
-  bool complete = stage == ph::Parasitics::Stage::detailed_route && !nets.empty() && nets.size() == rc.nets.size() && slots.size() == nets.size()
-                  && fallback.empty() && failed.empty() && !rc.has_virtual_buffers();
-  std::vector<bool> seen(complete ? nets.size() : 0);
-  for (const auto& net : nets) {
+  bool covered = stage == ph::Parasitics::Stage::detailed_route && !nets.empty() && nets.size() == rc.nets.size() && slots.size() == nets.size()
+                 && fallback.empty() && failed.empty() && !rc.has_virtual_buffers();
+  std::vector<bool> seen(covered ? nets.size() : 0);
+  bool loops = false, unchanged = true;
+  std::map<Pin_label, const Net*> old_loops;
+  if (baseline && covered && rc.approximate && rc.stage == stage && baseline->fallback.empty() && baseline->failed.empty()) {
+    for (const auto& old : baseline->nets) {
+      if (!old.parallel.empty()) {
+        old_loops.emplace(old.tree.driver, &old);
+      }
+    }
+  }
+  for (size_t i = 0; i < nets.size(); ++i) {
+    const auto& net = nets[i];
     const auto [it, added] = slots.emplace(net.tree.driver, rc.nets.size());
-    if (complete) {
-      complete = !added && !seen[it->second] && net.parallel.empty();
-      if (complete) {
+    if (covered) {
+      covered = !added && !seen[it->second];
+      if (covered) {
         seen[it->second] = true;
       }
     }
@@ -651,15 +757,47 @@ void Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage) const {
       rc.nets.emplace_back();
     }
     auto& target = rc.nets[it->second];
+    // Include the effective coupling capacitance in the comparison with
+    // the currently accepted tree, even for later rounds of the repair.
+    std::optional<ph::Rc_net> previous;
+    if (!net.parallel.empty()) {
+      previous.emplace(std::move(target));
+    }
     target = net.tree;
-    for (const auto& c : net.coupling) {
+    for (const auto& c : couplings(i)) {
       target.nodes.at(c.node).capacitance_ff += c.ff;
     }
+    if (previous) {
+      loops = true;
+      const auto old = old_loops.find(net.tree.driver);
+      const bool same_loop = old != old_loops.end() && old->second->tree == net.tree && old->second->parallel == net.parallel;
+      if (same_loop && *previous == target) {
+        continue;
+      }
+      unchanged = false;
+      if (conflicts && covered) {
+        conflicts->insert(net.name);
+        if (same_loop && previous->nodes.size() == target.nodes.size()) {
+          // An untouched loop can gain or lose a neighbour. Snapshot net
+          // indices are local, so look up each partner on its own side.
+          const auto neighbours = [&](const Snapshot& frame, const Net& loop) {
+            for (const auto& c : frame.couplings(size_t(&loop - frame.nets.data()))) {
+              if (previous->nodes.at(c.node).capacitance_ff != target.nodes.at(c.node).capacitance_ff) {
+                conflicts->insert(frame.nets.at(c.other_net).name);
+              }
+            }
+          };
+          neighbours(*baseline, *old->second);
+          neighbours(*this, net);
+        }
+      }
+    }
   }
-  rc.approximate = !complete;
+  rc.approximate = !covered || loops;
   rc.identity.clear();
   rc.stage = stage;
-  rc.identity = std::format("rcx:{}:{:016x}", rc.model(), hash_util::fnv1a64(ph::serialize_parasitics(rc)));
+  rc.identity = std::format("rcx:{}:{:016x}", rc.model(), ph::hash_parasitics(rc));
+  return covered && unchanged;
 }
 
 void write_spef(std::ostream& out, std::string_view design, const Snapshot& snapshot) {
@@ -719,14 +857,16 @@ void write_spef(std::ostream& out, std::string_view design, const Snapshot& snap
     return pin.bare() ? escape(pin.pin().view()) : std::format("*{}:{}", names.at(instance(pin)), escape(pin.pin().view()));
   };
   out << std::setprecision(12);
-  for (const auto& net : snapshot.nets) {
+  for (size_t n = 0; n < snapshot.nets.size(); ++n) {
+    const auto& net = snapshot.nets[n];
+    const auto couplings = snapshot.couplings(n);
     double total = 0;
     std::vector<std::string> labels;
     for (const auto& node : net.tree.nodes) {
       total += checked(node.capacitance_ff);
       labels.push_back(label(net, labels.size()));
     }
-    for (const auto& cc : net.coupling) {
+    for (const auto& cc : couplings) {
       total += checked(cc.ff);
     }
     out << "\n*D_NET *" << names.at(net.name) << ' ' << checked(total) << "\n*CONN\n";
@@ -741,7 +881,7 @@ void write_spef(std::ostream& out, std::string_view design, const Snapshot& snap
     for (size_t i = 0; i < labels.size(); ++i) {
       out << ++id << ' ' << labels[i] << ' ' << net.tree.nodes[i].capacitance_ff << '\n';
     }
-    for (const auto& cc : net.coupling) {
+    for (const auto& cc : couplings) {
       out << ++id << ' ' << labels.at(cc.node) << ' ' << label(snapshot.nets.at(cc.other_net), cc.other_node) << ' ' << cc.ff << '\n';
     }
     out << "*RES\n";

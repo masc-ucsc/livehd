@@ -982,10 +982,11 @@ AEG_NATIVE_BIT_RULE(concat_lanes, simplify, 30, Ntype_op::Concat) {
   for (size_t i = 0; i + 1 < lanes.size();) {
     Lane_in& hi_lane = lanes[i];
     const Lane_in& lo_lane = lanes[i + 1];
-    const auto ch = ctx.small_int(hi_lane.value), cl = ctx.small_int(lo_lane.value);
-    if (ch && cl && hi_lane.width + lo_lane.width <= 62) {
-      const int64_t mh = *ch & ((int64_t{1} << hi_lane.width) - 1), ml = *cl & ((int64_t{1} << lo_lane.width) - 1);
-      hi_lane.value = ctx.konst((mh << lo_lane.width) | ml);
+    // Of any width: a window over a long tie-off is only a constant when it lies in one lane, and the readers that ask for a
+    // constant operand (a memory whose data input is tied off) do not look through several.
+    if (const auto *ch = ctx.known(hi_lane.value), *cl = ctx.known(lo_lane.value); ch && cl && ch->is_integer() && cl->is_integer()) {
+      const auto high = ch->get_mask_op_opt(0, static_cast<int>(hi_lane.width))->shl_op(*Dlop::create_integer(lo_lane.width));
+      hi_lane.value = ctx.konst(*high->or_op(*cl->get_mask_op_opt(0, static_cast<int>(lo_lane.width))));
       hi_lane.width += lo_lane.width;
       lanes.erase(lanes.begin() + static_cast<std::ptrdiff_t>(i) + 1);
       changed = true;

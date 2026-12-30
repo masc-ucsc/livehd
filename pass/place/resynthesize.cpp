@@ -356,8 +356,16 @@ unsigned prove(const Cone& cone, const synth::Cone_mapping& mapping, const Cells
 }
 // `seeds`, when given, holds one position per mapped cell; otherwise every new
 // cell starts at the centre of the cells it replaces.
-void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& mapping, unsigned attempt, std::string_view prefix = "__place_resynth",
-            const std::vector<std::pair<double, double>>* seeds = nullptr, std::set<std::string>* inserted = nullptr) {
+// Splices the mapping of a cone in place of its cells. An input may not gain loads past `max_fanout` (synth.fanout.max, 0: no cap):
+// nothing builds a tree for such a net any more, so the trial fails instead.
+void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& mapping, unsigned max_fanout, unsigned attempt,
+            std::string_view prefix = "__place_resynth", const std::vector<std::pair<double, double>>* seeds = nullptr,
+            std::set<std::string>* inserted = nullptr) {
+  std::vector<size_t> loads;
+  loads.reserve(cone.inputs.size());
+  for (const auto& input : cone.inputs) {
+    loads.push_back(input.out_edges().size());
+  }
   const auto root = cone.owner;
   const auto place_attr = root.attr(attrs::place);
   Ann_place seed = place_attr.has() ? place_attr.get() : Ann_place{};
@@ -434,6 +442,11 @@ void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& map
   }
   for (auto n : cone.nodes) {
     n.del_node();
+  }
+  for (size_t i = 0; max_fanout != 0 && i < cone.inputs.size(); ++i) {
+    if (cone.inputs[i].out_edges().size() > std::max<size_t>(max_fanout, loads[i])) {
+      throw std::runtime_error("an input of the cone would drive more loads than synth.fanout.max allows");
+    }
   }
 }
 std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const synth::Cone_mapping& mapping);
@@ -533,6 +546,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
   plan.wns_before = whatif.wns();
   plan.tns_before = whatif.tns();
   double wns = plan.wns_before, tns = plan.tns_before;
+  const double path_ps = whatif.critical_path();
   std::set<std::string> used;  // the cells of the accepted cones
   unsigned serial = 0;
   for (const auto& target : timing.critical_targets->cells()) {
@@ -824,12 +838,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
           whatif.set_net(net_rc(driver, changed.at(driver)));
         }
         const double wns_then = whatif.wns(), tns_then = whatif.tns();
-        // Kept when the total gets better by a picosecond and the worst path does not pay for it, or the worst path gets
-        // better and the total does not pay for it. "Does not pay" is what the confirming evaluation tolerates, a
-        // thousandth of a picosecond, counted from where the plan started so that the cones do not add it up.
-        constexpr double eps = 1e-3;
-        better = (tns_then > tns + 1 && wns_then >= std::max(wns, plan.wns_before) - eps)
-                 || (wns_then > wns + 1 && tns_then >= std::max(tns, plan.tns_before) - eps);
+        better = cone_pays({plan.wns_before, plan.tns_before}, {wns, tns}, {wns_then, tns_then}, path_ps);
         if (better) {
           wns = wns_then;
           tns = tns_then;
@@ -890,6 +899,15 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
   return plan;
 }
 }  // namespace
+// The total gets better by a thousandth of the critical path delay and the worst path does not pay for it, or the worst path gets better and
+// the total does not pay for it. "Does not pay" is what the confirming evaluation tolerates, a thousandth of a picosecond, counted from
+// where the plan started so that the cones do not add it up.
+bool cone_pays(const Setup_slack& start, const Setup_slack& now, const Setup_slack& then, double critical_path_ps) {
+  constexpr double eps = 1e-3;
+  const double gain = 1e-3 * critical_path_ps;
+  return (then.tns > now.tns + gain && then.wns >= std::max(now.wns, start.wns) - eps)
+         || (then.wns > now.wns + gain && then.tns >= std::max(now.tns, start.tns) - eps);
+}
 Repair_result resynthesize_cones(Result initial, const Options& requested, const Evaluate& evaluate, const synth::Cone_provider& provider,
                                  std::optional<Timing_feedback> prior_timing, const Trial_admission& admit_trial, const std::string& stage,
                                  const synth::Cone_provider& alternative, const synth::Cone_provider& depth) {
@@ -1096,7 +1114,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
             }
             prove(cone, *mapping, cells);
             const auto wished = seed_positions(cone, *mapping);
-            splice(*graph, cone, *mapping, static_cast<unsigned>(k), "__place_resynth", &wished);
+            splice(*graph, cone, *mapping, options.virtual_buffer_fanout, static_cast<unsigned>(k), "__place_resynth", &wished);
             replaced.insert(names.begin(), names.end());
             ++applied;
           } catch (const std::exception&) {  // this cone stays as it was
@@ -1301,7 +1319,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       if (options.route_handoff || options.wished) {
         wished = seed_positions(cone, *mapping);
       }
-      splice(*graph, cone, *mapping, attempts, "__place_resynth", wished.empty() ? nullptr : &wished);
+      splice(*graph, cone, *mapping, options.virtual_buffer_fanout, attempts, "__place_resynth", wished.empty() ? nullptr : &wished);
       auto trial = options;
       trial.cache_dir.clear();
       trial.legalize_cells = true;
@@ -1550,8 +1568,8 @@ Cone extract_block(hhds::Graph& graph, uint32_t block, const Cells& cells, const
         const auto driver = n.get_sink_pin(pin).get_driver_pin();
         if (driver.is_const()) {
           const auto& value = gu::const_of(driver);
-          if (gu::bits_of(driver) != 1 || value.unknown_bit_test(0)) {
-            throw std::runtime_error("unknown or wide constant inside the color");
+          if (value.unknown_bit_test(0)) {
+            throw std::runtime_error("unknown constant inside the color");
           }
           fanins.push_back(cone.logic.add_constant(value.bit_test(0)));
         } else if (const auto it = values.find(driver.get_debug_pid());
@@ -2038,8 +2056,8 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
     // Missing hold or setup data freezes the cell, even on a path omitted
     // from the timing optimizer's target set.
     std::set<std::string> timed;
-    score.for_each_pin([&](std::string_view label, const auto& pin) {
-      const std::string name(label.substr(0, label.rfind(':')));
+    score.for_each_pin([&](const Pin_label& label, const auto& pin) {
+      const auto name = (label.bare() ? label.pin() : label.instance()).str();
       if (!eligible.contains(name)) {
         return;
       }
@@ -2276,7 +2294,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         cone = cut(*graph);
         const auto seeds = seed_positions(cone, *mapping);
         std::set<std::string> inserted;
-        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds, frozen ? &inserted : nullptr);
+        splice(*graph, cone, *mapping, options.virtual_buffer_fanout, request.serial + attempts, "__place_color", &seeds, frozen ? &inserted : nullptr);
         auto trial = options;
         trial.cache_dir.clear();
         if (request.boundary_feedback || growth) {
@@ -2350,7 +2368,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
             auto check = options;
             check.legroute_options.keep_edge_capacity = true;
             if (result.placed.buffer_plan) {
-              check.legroute_options.retained_tile_width = result.placed.buffer_plan->tile_w;
+              check.legroute_options.follow(*result.placed.buffer_plan);
             }
             if (options.buffers_after_gr) {
               check.legroute_options.buffer_drive = global_buffer_drive(options, *placed.graph, &placed.floorplan);

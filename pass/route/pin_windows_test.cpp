@@ -79,13 +79,17 @@ TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
     std::optional<double> hold_slack_ps;
   };
   const std::vector<std::string> pins{"a:Y", "b:A"};
-  const std::vector<Slack> slacks{
-      {"a:Y", -2.4,   8.0},
-      {"b:A",  6.0, -18.1}
-  };
-  const auto risks = livehd::routing::detail::make_window_pin_timing_risks(slacks);
-  EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, false), 19);
-  EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, true), 19);
+  // The same path in a technology a hundred times as fast has the same priorities.
+  for (const double scale : {1., .01}) {
+    const std::vector<Slack> slacks{
+        {"a:Y", -2.4 * scale,   8.0 * scale},
+        {"b:A",  6.0 * scale, -18.1 * scale}
+    };
+    const auto risks = livehd::routing::detail::make_window_pin_timing_risks(slacks);
+    EXPECT_EQ(risks.at("a:Y"), 133);
+    EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, false), 1000);
+    EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, true), 1000);
+  }
   const auto noncritical_risks = livehd::routing::detail::make_window_pin_timing_risks(std::vector<Slack>{
       {"a:Y", 3.0, 1.0}
   });
@@ -96,7 +100,7 @@ TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
       {"a:Y", -std::numeric_limits<double>::max(),                                      0.0},
       {"b:A",                                 0.0, -std::numeric_limits<double>::infinity()}
   });
-  EXPECT_GT(extreme_risks.at("a:Y"), 19);
+  EXPECT_EQ(extreme_risks.at("a:Y"), 1000);
   EXPECT_EQ(extreme_risks.at("a:Y"), extreme_risks.at("b:A"));
   EXPECT_LE(extreme_risks.at("a:Y"), std::numeric_limits<int64_t>::max() / static_cast<int64_t>(livehd::routing::detail::window_choice_state_limit));
 }
@@ -107,17 +111,21 @@ TEST(WindowChoiceSolver, RanksPassingPinsInsideTimingMargin) {
     double slack_ps;
     std::optional<double> hold_slack_ps;
   };
-  const auto urgency = livehd::routing::detail::make_window_pin_timing_urgencies(std::vector<Slack>{
-      {"critical:Q",  20.0,  40.0},
-      {    "near:Q",  65.0,  85.0},
-      {    "safe:Q", 140.0, 180.0}
-  });
-  EXPECT_EQ(urgency.at("critical:Q").setup, 100);
-  EXPECT_EQ(urgency.at("near:Q").setup, 55);
-  EXPECT_EQ(urgency.at("safe:Q").setup, 0);
-  EXPECT_EQ(urgency.at("critical:Q").hold, 100);
-  EXPECT_EQ(urgency.at("near:Q").hold, 55);
-  EXPECT_EQ(urgency.at("safe:Q").hold, 0);
+  for (const double scale : {1., .01}) {
+    const auto urgency = livehd::routing::detail::make_window_pin_timing_urgencies(
+        std::vector<Slack>{
+            {"critical:Q",  20.0 * scale,  40.0 * scale},
+            {    "near:Q",  65.2 * scale,  85.2 * scale},
+            {    "safe:Q", 140.0 * scale, 180.0 * scale}
+    },
+        100 * scale);
+    EXPECT_EQ(urgency.at("critical:Q").setup, 100);
+    EXPECT_EQ(urgency.at("near:Q").setup, 55);
+    EXPECT_EQ(urgency.at("safe:Q").setup, 0);
+    EXPECT_EQ(urgency.at("critical:Q").hold, 100);
+    EXPECT_EQ(urgency.at("near:Q").hold, 55);
+    EXPECT_EQ(urgency.at("safe:Q").hold, 0);
+  }
 
   EXPECT_TRUE(livehd::routing::detail::make_window_pin_timing_urgencies(
                   std::vector<Slack>{
@@ -153,7 +161,7 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   base.nets[0].wires.clear();
   auto wrong = complete;
   wrong.nets[0].wires = {complete.nets[1].wires.front()};
-  wrong.nets[0].wires.front().paths.resize(1);
+  wrong.nets[0].wires.edit().front().paths.resize(1);
   rt::Window_choices choices;
   rt::collect_window_choices(choices, base, wrong, {"lower"}, {});
   rt::collect_window_choices(choices, base, complete, {"lower"}, routed.access);

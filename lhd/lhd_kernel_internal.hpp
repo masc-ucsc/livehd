@@ -286,7 +286,7 @@ inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"port_bypass", "port_bypass"},
     {"boundary_drive", "boundary_drive", "use --set synth.boundary_drive", "pass.abc"},
     {"boundary_rounds", "boundary_rounds", "use --set synth.boundary_rounds", "pass.abc"},
-    {"reg_margin", "reg_margin"},
+    {"reg_margin_percent", "reg_margin_percent"},
     {"region_opts", "region_opts"},
     {"area_relax", "area_relax", "use --set synth.area_relax", "pass.abc"},
     {"boundary", "boundary", "use --set synth.boundary", "pass.abc"},
@@ -793,6 +793,9 @@ void              check_known_set_passes(const Options& opts);
 // opentimer` all resolve through resolve_liberty), so no two Liberty readers
 // in one flow can end up on different files.
 std::string       synth_set(const Options& opts, std::string_view flag, std::string_view def);
+// The default that kSynthSetOptions registers for `synth.<flag>`.
+std::string_view synth_default(std::string_view flag);
+inline std::string synth_set(const Options& opts, std::string_view flag) { return synth_set(opts, flag, synth_default(flag)); }
 // synth.memory.max_bits resolved: auto = 1024, or 2048 under synth.memory=sram; 0 = no threshold.
 uint64_t          memory_max_bits(const Options& opts);
 // synth.memory as the mappers apply it: `auto` with placement becomes `sram_fit` (see lhd_kernel_common.cpp).

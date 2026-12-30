@@ -143,11 +143,14 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
                                                        register_file = true;  // a lowered array, not an SRAM macro
                                                        return generator && generator->claim(name, memory, source);
                                                      });
+    prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
+    if (state.state_sweep && !modules.empty()) {
+      synth::sweep_lowered_memories(prepared->resolve_graphs, top->get_name(), "pass.bsyn");
+    }
     if (!cells.icg_ladder.empty()
         && !synth::gate_memory_modules(modules, request.memory_gate_min_bits, request.memory_gate_depth, "pass.bsyn", request.admission)) {
       return {Tmap_status::refused, {}, "lowered memory clock gating refused"};
     }
-    prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }
   auto output = std::make_unique<synth::Mapped_design>();
   options.delay = request.delay_ps > 0 ? std::format("{}", std::max(1.0, request.delay_ps)) : "";
@@ -176,7 +179,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   options.port_bypass = request.port_bypass;
   options.drop_init = request.drop_init;
   options.derived_clock = request.derived_clock;
-  options.reg_margin = request.reg_margin;
+  options.reg_margin_percent = request.reg_margin_percent;
   options.physical = request.physical;
   options.timing_window_percent = request.timing_window_percent;
   options.cut_limit = request.cut_limit;
@@ -230,7 +233,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   {
     auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.backend_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
                               request.seed_unroll, request.seed_specialize, request.max_fanout, request.input_trees, request.post_cap_only, request.icg_fanout,
-                              request.reg_margin);
+                              request.reg_margin_percent);
     if (request.backsynth_topology != "xag") {
       recipe += "|topology=" + request.backsynth_topology;
     }
@@ -361,6 +364,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
         };
         take(rb.inputs, read, group->late, joined.late);
         take(rb.outputs, written, group->due, joined.due);
+        joined.due.insert(group->registers.begin(), group->registers.end());
         request_of = &joined;
       }
     }
@@ -620,7 +624,7 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
 synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
   using synth::Tmap_status;
   if (!top || !top->get_io() || !top->get_io()->get_library() || request.library.empty() || !std::isfinite(request.delay_ps) || request.delay_ps < 0
-      || request.delay_ps > std::numeric_limits<int>::max() || !valid_margin(request.reg_margin)
+      || request.delay_ps > std::numeric_limits<int>::max() || !valid_margin(request.reg_margin_percent)
       || (request.sharing_fanout && (request.sharing_fanout < 2 || request.sharing_fanout > 4096))) {
     return {Tmap_status::invalid, {}, "invalid technology-mapping source, library or limits"};
   }

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -187,6 +188,51 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
   }
   fp = std::move(proposal);
   return std::move(packer.report);
+}
+
+void reserve_multirow_anchors(const ph::Technology& tech, ph::Floorplan& frame, size_t count) {
+  for (auto& c : std::span(frame.components).first(count)) {
+    if (c.place.status == ph::Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro), frame)) {
+      c.place.status = ph::Status::FIXED;
+    }
+  }
+}
+
+// What the packer reads of a frame, with every multi-row cell on its sites. The nets of a large frame are not copied.
+static ph::Floorplan anchored_cells(const ph::Technology& tech, const ph::Floorplan& placed) {
+  ph::Floorplan frame;
+  frame.dbu = placed.dbu;
+  frame.die = placed.die;
+  frame.rows = placed.rows;
+  frame.components = placed.components;
+  frame.blockages = placed.blockages;
+  reserve_multirow_anchors(tech, frame, frame.components.size());
+  return frame;
+}
+
+struct Multirow_exchange::State {
+  ph::Floorplan frame;
+  Multirow_options options;
+  Packer packer;
+
+  State(const ph::Technology& tech, const ph::Floorplan& placed, Multirow_options controls)
+      : frame(anchored_cells(tech, placed)), options(std::move(controls)), packer(tech, frame, options) {}
+};
+Multirow_exchange::Multirow_exchange(const ph::Technology& tech, const ph::Floorplan& frame, Multirow_options options) {
+  if (std::ranges::any_of(frame.components, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro), frame); })) {
+    state_ = std::make_unique<State>(tech, frame, std::move(options));
+  }
+}
+Multirow_exchange::~Multirow_exchange() = default;
+Multirow_exchange::Multirow_exchange(Multirow_exchange&&) noexcept = default;
+
+bool Multirow_exchange::allows(size_t component, const std::string& master) const {
+  if (!state_) {
+    return true;
+  }
+  const auto& [frame, options, packer] = *state_;
+  const auto& tech = packer.tech;
+  return !is_multirow_core(tech, tech.macros.at(frame.components.at(component).macro), frame) || state_->packer.fits_corner(component, master);
 }
 
 void release_multirow_anchors(ph::Floorplan& fp, const Multirow_report& report) {

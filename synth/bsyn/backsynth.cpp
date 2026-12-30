@@ -24,6 +24,8 @@
 #include "graph_library_singleton.hpp"
 #include "hash_util.hpp"
 #include "node_util.hpp"
+#include "pass/timing/arrival_schedule.hpp"
+#include "pass/timing/tree_plan.hpp"
 
 namespace livehd::bsyn {
 namespace {
@@ -56,6 +58,92 @@ struct Cell_round {
   bool sweep = false;       // the next part of a sweep over the cells everywhere
   bool last_sweep = false;  // the sweep composes forms too, as the slowest paths do
 };
+
+struct Path_priority {
+  bool blocks_aim;
+  double credit;
+};
+using Priorities = std::map<std::string, Path_priority>;
+
+// Trace the seed once. Endpoint names survive the graph copies made for
+// trials. Only the search order uses predicted shifts. All acceptance and
+// publication checks still use actual arrivals.
+std::string rank_paths(Timer& timer, Priorities& order) {
+  auto& engine = timer.timing.engine();
+  const auto& b = timer.timing.bound();
+  const auto& nl = *b.netlist;
+  const auto plan = fast::trace_schedule(engine, nl, .05, timer.options.arrival_credit);
+  if (!plan.skipped.empty()) {
+    return std::format(R"({{"skipped":"{}"}})", plan.skipped);
+  }
+  for (size_t i = 1; i < plan.credit.size(); ++i) {
+    if (std::abs(plan.credit[i]) > .0001) {
+      const auto pin = plan.pins[i];
+      timer.stats.clock_credits.emplace(std::format("{}:{}", b.name(nl.cell_of(pin)), nl.pin_type(pin).name), plan.credit[i]);
+    }
+  }
+  const auto active = engine.setup_window(timer.options.match_window_percent);
+  std::map<uint32_t, size_t> checks;
+  std::map<uint32_t, Lent_slack> donors;
+  for (size_t i = 0; i < plan.edges.size(); ++i) {
+    const auto& e = plan.edges[i];
+    // Hold edges already run in the opposite direction. Charge the
+    // difference once even when both clocks move.
+    if (!plan.credit.empty()) {
+      const auto used = plan.credit[e.from] - plan.credit[e.to];
+      if (used > .0001) {
+        auto& entry = donors[e.endpoint];
+        auto& floor = e.hold ? entry.hold_ps : entry.setup_ps;
+        floor = std::max(floor, used);
+      }
+    }
+    if (!e.hold && (plan.limiting[i] || e.slack_ps <= (active ? active->slack_limit : 0))) {
+      checks.emplace(e.endpoint, i);
+    }
+  }
+  std::string paths;
+  timer.each_endpoint([&](uint32_t pin, const std::string& name) {
+    // The inputs of a clock gate made of logic share one name.
+    if (const auto entry = donors.find(pin); entry != donors.end()) {
+      auto& floor = timer.stats.lent[name];
+      floor.setup_ps = std::max(floor.setup_ps, entry->second.setup_ps);
+      floor.hold_ps = std::max(floor.hold_ps, entry->second.hold_ps);
+    }
+    const auto it = checks.find(pin);
+    if (it == checks.end()) {
+      return;
+    }
+    const auto i = it->second;
+    const auto& e = plan.edges[i];
+    const auto capped = e.slack_ps + plan.capped.shift[e.to] - plan.capped.shift[e.from];
+    const auto credit = plan.credit.empty() ? 0. : plan.credit[e.to] - plan.credit[e.from];
+    // An optimistic bound can identify a long port chain even when it
+    // already meets the aim. In that case preserve the actual worst path
+    // for the first (and most expensive) structural search.
+    const bool blocks = plan.limiting[i] && plan.free.complete && plan.free.worst_ps < -plan.noise_ps();
+    if (blocks || std::abs(credit) > .0001) {
+      auto& priority = order.try_emplace(name, Path_priority{blocks, credit}).first->second;
+      priority.blocks_aim |= blocks;
+      priority.credit = std::min(priority.credit, credit);
+    }
+    const bool port = !e.to || !e.from;
+    const auto action = e.slack_ps >= 0                                      ? "meets"
+                        : capped >= -plan.noise_ps() && plan.capped.complete ? "clock_candidate"
+                        : port || e.from == e.to                             ? "logic"
+                                                                             : "retime_or_logic";
+    paths += std::format(R"({}{{"endpoint":"{}","setup_ps":{},"capped_ps":{},"credit_ps":{},"port":{},"limiting":{},"blocks_aim":{},"action":"{}"}})",
+                         paths.empty() ? "" : ",", json_util::escape(name), e.slack_ps, capped, credit, port, bool(plan.limiting[i]), blocks, action);
+  });
+  std::string reserved;
+  for (const auto& [name, floor] : timer.stats.lent) {
+    reserved += std::format(R"({}{{"endpoint":"{}","setup_ps":{},"hold_ps":{}}})", reserved.empty() ? "" : ",", json_util::escape(name), floor.setup_ps,
+                            floor.hold_ps);
+  }
+  const auto common = engine.constraints().common_full_cycle_period();
+  const auto bound = common ? std::format(R"("free_lower_bound_ps":{},)", *common - plan.free.worst_ps) : std::string{};
+  return std::format(R"({{"period_ps":{},{}"complete":{},"credited_pins":{},"reserved":[{}],"paths":[{}]}})", plan.period_ps, bound,
+                     plan.free.complete && plan.capped.complete, timer.stats.clock_credits.size(), reserved, paths);
+}
 
 class Scheduler {
   Timer& timer;
@@ -105,6 +193,8 @@ class Scheduler {
   std::set<std::pair<std::string, std::string>> visited;  // the cells an earlier path of the round has offered
   uint32_t at_endpoint = none;
   float match_slack = 0;
+  static constexpr float kLeastGain = .001F;  // of the critical path delay
+  const float least_gain;                     // a difference in ps that is worth a request
   [[nodiscard]] bool timing_match(float slack) const { return slack < 0 && slack <= match_slack; }
   size_t at_stage = 0;
   unsigned at_transition = 0, at_group = 0;
@@ -248,7 +338,7 @@ class Scheduler {
       return group;
     }
     const auto o = origins[lead.origin];
-    const float reach = engine.endpoint_setup_slack(o.endpoint) + std::max(0.f, o.slack - lead.priority) + 1.f;
+    const float reach = engine.endpoint_setup_slack(o.endpoint) + std::max(0.f, o.slack - lead.priority) + least_gain;
     const unsigned share = timer.options.max_fanout >= 2 ? timer.options.max_fanout : 16;
     std::vector<std::vector<uint32_t>> cones{o.cone};
     std::set<std::pair<std::string, std::string>> roots{
@@ -401,7 +491,7 @@ class Scheduler {
     if (!std::isfinite(r.deadline) || !std::isfinite(arrival) || !std::isfinite(slack)) {
       return {};
     }
-    const auto target = std::min(0.f, engine.wns() + 1.f);
+    const auto target = std::min(0.f, engine.wns() + least_gain);
     r.deadline -= target;
     // Physical sources on the boundary are identified through their sink
     // connections. A port can have a driver in another definition.
@@ -490,7 +580,7 @@ class Scheduler {
     if (critical) {
       *critical = timing_match(slack);
     }
-    r.speculate = timing_match(slack) && late - second > 1 && r.variables >= 3;
+    r.speculate = timing_match(slack) && late - second > least_gain && r.variables >= 3;
     edit.priority = slack - arrival;
     if (boundary) {
       *boundary = std::move(*cut);
@@ -1810,7 +1900,8 @@ public:
       , b(tm.timing.bound())
       , nl(*b.netlist)
       , engine(tm.timing.engine())
-      , cells(tm.cells) {
+      , cells(tm.cells)
+      , least_gain(kLeastGain * engine.critical_path_ps()) {
     for (uint32_t c = 0; c < nl.cells(); ++c) {
       if (b.cell_node[c].is_invalid()) {
         continue;
@@ -1827,7 +1918,8 @@ public:
     return std::move(out);
   }
 
-  Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr, const Cell_round& round = {}) {
+  Requests run(const Priorities& priorities, double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr,
+               const Cell_round& round = {}) {
     choices = round.choices;
     deep = round.larger;
     arcs = round.tables;
@@ -1852,6 +1944,9 @@ public:
     if (match) {
       if (const auto active = engine.setup_window(timer.options.match_window_percent)) {
         match_slack = std::min(0.f, active->slack_limit);
+        if (timer.options.local_sizing) {
+          endpoints = active->pins;
+        }
       }
     }
     if (restrict_to) {
@@ -1894,7 +1989,26 @@ public:
       }
     }
     // Preserve the original order for tied lanes and their slack cutoffs.
-    // Only the bounded path walk gets a different first endpoint.
+    // Only the bounded path walk gets a different first endpoint. No more than one: the loops of a wide datapath have more
+    // checks than the walk has places, and they can miss the aim in every round.
+    if (match && !priorities.empty()) {
+      std::map<uint32_t, Path_priority> priority;
+      timer.each_endpoint([&](uint32_t pin, const std::string& name) {
+        if (const auto it = priorities.find(name); it != priorities.end()) {
+          priority.emplace(pin, it->second);
+        }
+      });
+      const auto hint = [&](uint32_t pin) {
+        const auto it = priority.find(pin);
+        return it == priority.end() ? Path_priority{} : it->second;
+      };
+      const auto slack = [&](uint32_t pin) { return engine.endpoint_setup_slack(pin) + hint(pin).credit; };
+      std::stable_sort(endpoints.begin(), endpoints.end(), [&](auto a, auto d) { return slack(a) < slack(d); });
+      if (const auto first = std::ranges::find_if(endpoints, [&](auto pin) { return hint(pin).blocks_aim && engine.endpoint_setup_slack(pin) < 0; });
+          first != endpoints.end()) {
+        std::rotate(endpoints.begin(), first, first + 1);
+      }
+    }
     auto promoted = none;
     if (!restrict_to && (timer.options.clock_priority || timer.options.clock_balance)) {
       auto first = std::ranges::find_if(endpoints, [&](auto pin) {
@@ -2068,7 +2182,9 @@ public:
       if (round.sweep) {
         out.swept = out.sharing.size();
         deep = round.last_sweep ? deep : nullptr;
-        const auto part = std::max<size_t>(256, nl.cells() / 32);
+        // Keep the critical path proposals first. A larger area batch shares
+        // one full rebind across more independent local transactions.
+        const auto part = std::max<size_t>(256, nl.cells() / std::max(1u, timer.options.cell_batches));
         swept = sweep(part, room);
         swept_all = swept < part;
         selections();
@@ -2200,7 +2316,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   auto options = requested;
   auto inputs = given;
   Stats stats;
-  const unsigned cover_calls = options.covers ? options.covers->calls : 0;
+  const unsigned cover_calls = options.covers ? options.covers->calls : options.prior_cover_calls;
   stats.calls = cover_calls;
   if (options.calls < cover_calls + 2) {
     throw std::invalid_argument("backward synthesis needs at least two timing calls");
@@ -2220,6 +2336,32 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   std::vector<Edit> installed;
   auto* current = &seed;
   Timer timer(*root(seed, top), inputs, cells, options, stats);
+  // The netlist of the search keeps its buffer trees through the trials. They are put in order again each time the search goes on with
+  // another netlist. The accepted batches bound these timings, so they are no calls.
+  const bool keeps_trees = timer.timing.plans_trees();
+  const auto order_trees = [&](Library& graph, Score& now, const std::function<bool(const Score&)>& good) {
+    const auto calls = stats.calls;
+    if (auto next = timer.order_trees(*root(graph, top), good)) {
+      now = std::move(*next);
+      ++stats.reordered;
+    }
+    stats.calls = calls;
+  };
+  // A complete replay already includes the winning tree order. Optimizing it once more on each cache hit can change the delivered buffers.
+  const bool restored = options.mode == Mode::cells && !options.mapped.empty()
+                        && std::ranges::all_of(options.mapped, [&](const auto& entry) { return options.finished.modules.contains(entry.first); });
+  if (keeps_trees && !timer.timing.tree_plan()) {
+    const auto calls = stats.calls;
+    timer.initial = timer.keep_trees(*root(seed, top));
+    stats.calls = calls;
+  } else if (!restored) {
+    order_trees(seed, timer.initial, [&](const Score& next) { return better(next, timer.initial); });
+  }
+  Priorities priorities;
+  const auto path_report = options.local_sizing && options.mode == Mode::upstream ? rank_paths(timer, priorities) : std::string{};
+  if (options.mode == Mode::upstream) {
+    options.lent = stats.lent;
+  }
   Control_audit controls;
   controls.capture(timer, true);
   // A new clock-directed trial cannot be judged by setup alone. A shared
@@ -2233,8 +2375,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // evaluation for global spacing. Explicit area controls use one call.
   const unsigned rebind_calls = inputs.virtual_data_limits && !options.placement ? 2 : 1;
   auto incumbent = timer.initial;
-  // The first cover still supplies endpoint floors when a different cover
-  // starts the search. Replay and fresh edits must use the same controls.
+  // The first cover still supplies endpoint floors when a different cover starts the search, unless that one was a trade
+  // (Score::traded). Replay and fresh edits must use the same controls.
   auto* baseline = options.covers && options.covers->original ? options.covers->original.get() : &seed;
   auto reference = baseline == &seed ? timer.initial : options.covers->base;
   const auto admissible = [&](Library& incumbent_graph, const Score& next) {
@@ -2263,6 +2405,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       livehd::diag::info("pass.tmap", "backward-batch", "time").msg("refused: {}", reason).emit();
     }
     return fine;
+  };
+  const auto order_current = [&] {
+    order_trees(*current, incumbent,
+                [&](const Score& next) { return better(next, incumbent) && accept(reference, incumbent, next, reference, incumbent, options, nullptr); });
   };
   stats.before = incumbent.worst;
   stats.tns_before = incumbent.total;
@@ -2421,6 +2567,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
         i = end - 1;
         revision = records[i].transaction + 1;
+        if (keeps_trees && records[i].reordered) {
+          // The search chose the later edits with the trees in this order.
+          const auto calls = stats.calls;
+          auto now = timer.measure(*root(*kept, top));
+          order_trees(*kept, now, [&](const Score& next) { return better(next, now) && accept(reference, now, next, reference, now, options, nullptr); });
+          stats.calls = calls;
+        }
       }
       stats.skipped = static_cast<unsigned>(records.size() - installed.size());
       if (installed.empty()) {
@@ -2472,6 +2625,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
     }
     if (ok) {
+      if (stats.skipped || !installed.back().reordered) {
+        order_current();
+      }
       stats.replayed = static_cast<unsigned>(installed.size());
       controls.capture(timer, false);
     } else if (kept || stats.retries) {
@@ -2529,10 +2685,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   if (journal) {
     entry.regions = Replay_timing::region_slack(timer);
   }
-  // An unchanged color reopens when its worst slack lost more than this and is now below what the whole design ended with
-  // the last time. A color that got slower beside faster logic than that has nothing to win back. Neither has one that still
-  // meets the requested clock.
-  constexpr float reopen_ps = 1.0f;
+  // An unchanged color reopens when its worst slack lost more than this since its last search and is now below what the whole
+  // design ended with the last time. A color that got slower beside faster logic than that has nothing to win back. Neither
+  // has one that still meets the requested clock.
+  constexpr float kReopen = .01F;  // of the critical path delay
   std::set<std::string, std::less<>> open;
   if (journal && options.scope && options.replay == Replay::adaptive) {
     previous.regions = cache.load_regions();
@@ -2551,6 +2707,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   const bool scoped = journal && options.scope && options.replay == Replay::adaptive && !previous.regions.empty()
                       && (cells_only ? !options.finished.empty() : !colors.empty());
   if (scoped) {
+    const float reopen_ps = kReopen * timer.timing.engine().critical_path_ps();
     auto ended = std::ranges::min(previous.regions | std::views::values);
     if (options.trade_floor > 0) {
       ended = std::min(ended, 0.f);
@@ -2593,7 +2750,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   for (unsigned lane = 0; cells_only && lane < std::max(1u, inputs.threads); ++lane) {
     arcs.push_back(path_arcs(cells));
   }
-  std::string_view cells_stop = scoped && open.empty() ? "unchanged" : "rounds";
+  stats.cell_stop = scoped && open.empty() ? "unchanged" : "rounds";
   // A large window takes the cells beside a path, and the paths through them wait. When a round gains nothing the next
   // one looks at the small windows alone. The large ones come back with the next gain.
   bool narrow = false;
@@ -2622,7 +2779,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
-      cells_stop = work.available() ? "calls" : "work";
+      stats.cell_stop = work.available() ? "calls" : "work";
       break;
     }
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
@@ -2660,7 +2817,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                              .sweep = sweeping,
                              .last_sweep = last_sweep};
       scheduler.had_turn = std::move(had_turn);
-      batch = scheduler.run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, terms);
+      batch = scheduler.run(priorities, incumbent.area, nullptr, options.clock_report ? &controls : nullptr, terms);
       had_turn = std::move(scheduler.had_turn);
       // The cells that this round builds had their turn: a sweep does not come back for them.
       if (sweeping && scheduler.swept_all) {
@@ -2686,7 +2843,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       continue;
     }
     if (cells_only && batch.sharing.empty()) {
-      cells_stop = cells_cut ? "work" : "converged";
+      stats.cell_stop = cells_cut ? "work" : "converged";
       break;
     }
     // Check the first successful journal against a newly bound hierarchy
@@ -3196,7 +3353,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
         continue;
       }
-      cells_stop = stats.exhausted ? "calls" : "converged";
+      stats.cell_stop = stats.exhausted ? "calls" : "converged";
       break;
     }
     // The batch check may leave the timer on the winner. Otherwise bind it again. Both count as a call: the limit bounds
@@ -3219,6 +3376,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     stats.balance_commits += balanced;
     incumbent = std::move(check);
+    const auto orders = stats.reordered;
+    order_current();
+    chosen.back().reordered = stats.reordered != orders;
     if (options.yield > 0) {  // the hairs do not add up
       options.least_worst = std::max(options.least_worst, incumbent.worst - options.yield);
     }
@@ -3250,6 +3410,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
     }
     prepare(verify, published);
+    if (keeps_trees) {
+      fast::copy_tree_plan(*kept, verify, top);
+      fast::copy_tree_plan(*kept, published, top);
+    }
     const auto check = timer.measure(*root(verify, top));
     if (check != incumbent) {
       throw std::runtime_error(std::format(
@@ -3273,6 +3437,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     if (!copy_with_callees(library, published, top)) {
       throw std::runtime_error("cannot publish backward mapping");
     }
+  }
+  if (!kept && keeps_trees) {
+    fast::copy_tree_plan(seed, library, top);
   }
   if (!kept && options.measure_clocks && (incumbent.worst < 0 || !inputs.setup_periods.empty())) {
     timer.measure(*root(*current, top));
@@ -3319,6 +3486,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     cache.save(cells, installed, published_timing, stats);
   }
   if (journal && (!options.accepts || options.accepts(incumbent.worst))) {
+    // A color that stayed closed keeps the slack that its last search left, so that small losses do not add up over the runs.
+    for (auto& [name, slack] : entry.regions) {
+      if (const auto before = previous.regions.find(name); scoped && !open.contains(name) && before != previous.regions.end()) {
+        slack = std::max(slack, before->second);
+      }
+    }
     cache.save_regions(entry.regions);
   }
   stats.exhausted |= work.exhausted || cells_cut;
@@ -3351,12 +3524,18 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       R"({{"schema_version":1,"baseline":{},"cover_calls":{},"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
       R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"tied":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("call_limit":{},"budget_reason":"{}",)"
-      R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{},"open_colors":{},"colors":{},"reopened":{}}})",
-      audit(options.covers ? options.covers->base : timer.initial), cover_calls, audit(timer.initial), audit(incumbent), stats.windows, stats.trials,
-      stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary, stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits,
-      stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason,
-      stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored, stats.open_colors, stats.colors,
-      stats.reopened);
+      R"("matched":{},"fallback":{},"reordered":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{},"open_colors":{},"colors":{},"reopened":{}}})",
+      audit(options.covers        ? options.covers->base
+            : options.first_cover ? *options.first_cover
+                                  : timer.initial),
+      cover_calls, audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary,
+      stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
+      stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.reordered, stats.replayed, stats.skipped,
+      stats.reverted, stats.retries, stats.stored, stats.open_colors, stats.colors, stats.reopened);
+  if (!path_report.empty()) {
+    stats.report_json.pop_back();
+    stats.report_json += R"(,"path_schedule":)" + path_report + "}";
+  }
   if (!inputs.setup_periods.empty()) {
     // The slacks above are against these clocks, not against the requested ones.
     std::string aims;
@@ -3377,7 +3556,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     stats.report_json.pop_back();
     stats.report_json += std::format(
         R"(,"two_cell":{},"wide":{},"pin_swaps":{},"delay_before_ps":{},"delay_after_ps":{},"rounds":{},"stop":"{}","paths":{},"plans":{},"candidates":{},"merged_stages":{},"interrupted":{}}})",
-        compound, wide, reordered, timer.initial.max_arrival, incumbent.max_arrival, stats.cell_rounds, cells_stop, stats.paths, stats.path_plans,
+        compound, wide, reordered, timer.initial.max_arrival, incumbent.max_arrival, stats.cell_rounds, stats.cell_stop, stats.paths, stats.path_plans,
         stats.path_candidates, stats.path_thinned, stats.path_interrupted);
   }
   if (options.clock_balance) {

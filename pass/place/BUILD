@@ -183,7 +183,7 @@ cc_test(
     size = "small",
     srcs = ["gate_waveform_test.cpp"],
     copts = COPTS,
-    deps = [":late_timing", "@googletest//:gtest_main"],
+    deps = [":late_timing", "//pass/timing:fast_timing", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -523,7 +523,9 @@ filegroup(
         "learn.cpp",
         "place_channels.cpp",
         "calibration.cpp",
+        "difficulties.cpp",
         "ware_macro.cpp",
+        "ware_macro.hpp",
         "place_io.cpp",
         "place_rc.cpp",
         "gp_cache.cpp",
@@ -536,6 +538,7 @@ filegroup(
         "placement_technology.cpp",
         "place.hpp",
         "calibration.hpp",
+        "difficulties.hpp",
         "place_internal.hpp",
         "placement_hints.hpp",
         "def_binding.hpp",
@@ -574,6 +577,10 @@ filegroup(
         "repair.cpp",
         "repair.hpp",
         "repair_internal.hpp",
+        "path_mover.cpp",
+        "path_mover.hpp",
+        "path_places.cpp",
+        "path_places.hpp",
         "wirelength_factor.hpp",
         "wirelength_register.hpp",
         "reset_tree.cpp",
@@ -640,6 +647,7 @@ filegroup(
 genrule(
     name = "place_salt",
     srcs = [
+        "//core:critical_path.hpp",
         "//synth/ware:layout.hpp",
         ":place_srcs",
         ":preroute_srcs",
@@ -846,6 +854,23 @@ cc_test(
     deps = [":row_occupancy", "@googletest//:gtest_main"],
 )
 
+# Better places for all the gates of a slow path at once.
+cc_library(
+    name = "path_places",
+    srcs = ["path_places.cpp"],
+    hdrs = ["path_places.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+    deps = ["//inou/lefdef:inou_lefdef"],
+)
+cc_test(
+    name = "path_places_test",
+    size = "small",
+    srcs = ["path_places_test.cpp"],
+    copts = COPTS,
+    deps = [":path_places", "@googletest//:gtest_main"],
+)
+
 # Renames the body-less declaration of a placed cell.
 cc_library(
     name = "custom_cells",
@@ -967,8 +992,8 @@ cc_test(
 
 cc_library(
     name = "fp_chunks",
-    srcs = ["fp_chunks.cpp", "chunk_family.cpp", "chunk_regions.cpp", "chunk_geometry.cpp", "chunk_demand.cpp", "chunk_topology.cpp", "chunk_templates.cpp", "chunk_refine.cpp", "chunk_jobs.cpp", "chunk_measure.cpp", "chunk_memory.cpp"],
-    hdrs = ["fp_chunks.hpp", "chunk_family.hpp", "io_spacing.hpp", "chunk_geometry.hpp", "chunk_demand.hpp", "chunk_topology.hpp", "chunk_templates.hpp", "chunk_refine.hpp", "chunk_jobs.hpp", "chunk_measure.hpp", "chunk_memory.hpp"],
+    srcs = ["fp_chunks.cpp", "chunk_cut.cpp", "chunk_family.cpp", "chunk_regions.cpp", "chunk_geometry.cpp", "chunk_demand.cpp", "chunk_topology.cpp", "chunk_templates.cpp", "chunk_refine.cpp", "chunk_jobs.cpp", "chunk_measure.cpp", "chunk_memory.cpp"],
+    hdrs = ["fp_chunks.hpp", "chunk_cut.hpp", "chunk_family.hpp", "io_spacing.hpp", "chunk_geometry.hpp", "chunk_demand.hpp", "chunk_topology.hpp", "chunk_templates.hpp", "chunk_refine.hpp", "chunk_jobs.hpp", "chunk_measure.hpp", "chunk_memory.hpp"],
     copts = COPTS,
     deps = [":centroid_record", ":fp_repetition", ":quadratic_seed", "//core", "@rapidjson", "@dreamplace"],
 )
@@ -1058,6 +1083,7 @@ cc_library(
         "learn.cpp",
         "place_channels.cpp",
         "calibration.cpp",
+        "difficulties.cpp",
         "ware_macro.cpp",
         "place_io.cpp",
         "place_rc.cpp",
@@ -1069,6 +1095,7 @@ cc_library(
         "placement_technology.cpp",
         "buffer_rounds.cpp",
         "paired_forks.cpp",
+        "path_mover.cpp",
         "repair.cpp",
         "growth_budget.cpp",
         "reset_tree.cpp",
@@ -1092,6 +1119,7 @@ cc_library(
     hdrs = [
         "post_route_size.hpp",
         "post_route_hold.hpp",
+        "ware_macro.hpp",
         "area_fit.hpp",
         "cell_jump.hpp",
         "placement_session.hpp",
@@ -1121,11 +1149,13 @@ cc_library(
         "flow_trace.hpp",
         "place.hpp",
         "calibration.hpp",
+        "difficulties.hpp",
         "place_internal.hpp",
         "placement_hints.hpp",
         "def_binding.hpp",
         "placement_technology.hpp",
         "buffer_rounds.hpp",
+        "path_mover.hpp",
         "repair.hpp",
         "growth_budget.hpp",
         "repair_internal.hpp",
@@ -1142,6 +1172,7 @@ cc_library(
     deps = [
         "//synth/ware:layout",
         ":chunk_legalize",
+        ":path_places",
         ":row_occupancy",
         ":work_budget",
         "//synth/xag:xag",
@@ -1170,6 +1201,7 @@ cc_library(
         "//pass/timing:critical_targets",
         "//pass/timing:physical_rank",
         "//pass/timing:fast_timing",
+        "//pass/timing:window",
         ":handoff_pins",
         ":preroute_design",
         ":power_grid",
@@ -1525,6 +1557,8 @@ cc_library(
         "//core",
         "//inou/lefdef:inou_lefdef",
         "//pass/route:route_tech",
+        "//pass/timing:window",
+        "@abseil-cpp//absl/container:flat_hash_map",
     ],
 )
 cc_library(
@@ -1735,6 +1769,22 @@ cc_test(
 )
 
 cc_test(
+    name = "post_route_size_test",
+    size = "small",
+    srcs = ["post_route_size_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "ware_macro_test",
+    size = "small",
+    srcs = ["ware_macro_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
     name = "post_route_hold_test",
     size = "small",
     srcs = ["post_route_hold_test.cpp"],
@@ -1896,6 +1946,20 @@ cc_test(
 cc_test(
     name = "placement_session_test",
     srcs = ["placement_session_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "learn_test",
+    srcs = ["learn_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main", "@rapidjson"],
+)
+
+cc_test(
+    name = "difficulties_test",
+    srcs = ["difficulties_test.cpp"],
     copts = COPTS,
     deps = [":place", "@googletest//:gtest_main"],
 )

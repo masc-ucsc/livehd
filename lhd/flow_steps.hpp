@@ -50,6 +50,13 @@ std::string               restartable_names();
 // before it (the steps in between run again, from that state). nullptr when none.
 const Step_def*           restart_point(std::string_view name_or_ordinal);
 
+// What a restart does with an output of the recorded command: write it again, keep it as it is still right, or leave it behind with
+// the netlist of an earlier mapping.
+enum class Output { write, keep, stale };
+// `mapped`: a lg: or verilog: output that a stop at the mapping wrote. It holds the synthesis netlist, as every synth-lg: does. Only a
+// run that maps again changes that netlist, and only one that stops there again writes it to `mapped`: a longer run ends with another.
+Output restart_output(std::string_view kind, bool mapped, std::string_view from, std::string_view until);
+
 enum class Option_class { semantic, step_local, nonsemantic };
 struct Option_reader {
   std::string_view first_reader;  // a step name of the table
@@ -57,6 +64,14 @@ struct Option_reader {
 };
 // The first step that reads an option key (prefix rules; an unlisted key is semantic and read by the first step).
 Option_reader option_reader(std::string_view key);
+
+// Options that are on by default only in a run that has something for them, with the value that turns each one off. A record
+// leaves out that value, not the registered default, which was off too when the first records were written. So it tells what the
+// run does, whatever the defaults of the build are.
+std::span<const std::pair<std::string_view, std::string_view>> off_values();
+
+// The value that turns `key` off; empty for an option that is not one of them.
+std::string_view off_value(std::string_view key);
 
 enum class Mode { off, light, full };
 std::optional<Mode> parse_mode(std::string_view text);
@@ -90,7 +105,7 @@ using Option_list = std::vector<std::pair<std::string, std::string>>;  // sorted
 
 // The option list a step depends on: the semantic options whose first reader is before `ordinal` (or at it, when
 // `inclusive`). Input: the effective options of the run (every given key, last value wins, with file contents hashed
-// into the value; defaults dropped by the caller).
+// into the value; defaults and off_values() dropped by the caller).
 Option_list options_before(const Option_list& effective, uint16_t ordinal, bool inclusive);
 uint64_t    hash_options(const Option_list& options);
 

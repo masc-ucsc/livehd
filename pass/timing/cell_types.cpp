@@ -163,11 +163,16 @@ uint32_t Cell_types::add_table(const lt::Table& table) {
   return static_cast<uint32_t>(tables_.size() - 1);
 }
 
-Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::span<const std::string> names) {
+std::string Timing_model::key() const {
+  return std::string(default_arcs ? " default_arcs" : "") + (effective_load ? " effective_load" : "") + (opposite_credit ? " opposite_credit" : "");
+}
+
+Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::span<const std::string> names, const Timing_model& model) {
   if (corners.empty() || corners.size() != names.size()) {
     throw std::invalid_argument("Cell_types::build needs one name per corner and at least one corner");
   }
   Cell_types types;
+  types.model_ = model;
   types.corner_names_.assign(names.begin(), names.end());
   const size_t count = corners.size();
   for (const auto* library : corners) {
@@ -253,6 +258,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
           const auto nominal = in_corner->capacitance_ff[t].value_or(0);
           const auto range = in_corner->capacitance_range_ff[t].value_or(std::array{nominal, nominal});
           types.caps_.push_back({static_cast<float>(nominal), static_cast<float>(range[0]), static_cast<float>(range[1])});
+          types.pin_ranges_ |= range[0] < nominal;
         }
         types.max_cap_.push_back(in_corner->max_capacitance_ff ? static_cast<float>(*in_corner->max_capacitance_ff) : infinity);
         types.max_tran_.push_back(in_corner->max_transition_ps ? static_cast<float>(*in_corner->max_transition_ps) : infinity);
@@ -508,20 +514,20 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     }
     type.arc_count = static_cast<uint16_t>(arcs_of_type);
     if (type.conditional) {
-      // What the conditions cover per timed pair of pins, so that a wide cell with hundreds of arcs is read once.
-      std::map<std::tuple<uint16_t, uint16_t, uint16_t>, uint64_t> covered;
+      // The conditions per timed pair of pins, so that a wide cell with hundreds of arcs is read once.
+      std::map<std::tuple<uint16_t, uint16_t, uint16_t>, Conditions> conditions;
       const std::span arcs(types.arcs_.begin() + type.first_arc, type.arc_count);
       for (const auto& arc : arcs) {
         if (arc.when != no_index) {
-          covered[{arc.from, arc.to, arc.role}] |= types.condition_truths_[arc.when].value_or(0);
+          conditions[{arc.from, arc.to, arc.role}].add(types.condition_truths_[arc.when]);
         }
       }
       for (auto& arc : arcs) {
         if (arc.when != no_index) {
           const auto& truth = types.condition_truths_[arc.when];
           arc.open = !truth || *truth != 0;
-        } else if (const auto found = covered.find({arc.from, arc.to, arc.role}); found != covered.end()) {
-          arc.open = ~found->second != 0;
+        } else if (const auto found = conditions.find({arc.from, arc.to, arc.role}); found != conditions.end()) {
+          arc.open = found->second.leave_default(model.default_arcs);
         }
       }
     }
@@ -576,6 +582,20 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
   return types;
 }
 
+bool Cell_types::arc_timed(uint32_t type, const Arc& arc, uint64_t rows) const {
+  if (arc.when != no_index) {
+    const auto& truth = condition_truths_[arc.when];
+    return !truth || (*truth & rows) != 0;
+  }
+  Conditions conditions{.rows = rows};
+  for (const auto& peer : arcs_into(type, arc.to)) {
+    if (peer.when != no_index && peer.from == arc.from && peer.role == arc.role) {
+      conditions.add(condition_truths_[peer.when]);
+    }
+  }
+  return conditions.leave_default(model_.default_arcs);
+}
+
 std::string_view Cell_types::model_conflict(std::span<const uint32_t> cell_types) const {
   if (!model_conflicts_.empty()) {
     for (auto type : cell_types) {
@@ -626,6 +646,79 @@ float Cell_types::lookup(uint32_t id, const Query& query) const {
   const auto y = axis(table.y_axis);
   const auto count = std::max<size_t>(1, x.size()) * std::max<size_t>(1, y.size());
   return liberty::timing::nldm_interpolate<float>(x, y, {values_.data() + table.values, count}, coordinate(table.x_var, query), coordinate(table.y_var, query));
+}
+
+std::pair<float, float> Cell_types::drive(const Arc& arc, float slew, float load, unsigned edge) const {
+  float delay = 0, out = 0;
+  for (unsigned t = edge == both_edges ? 0 : edge; t < 2; ++t) {
+    const Query q{slew, load, 0.f, 0.f};
+    if (const auto id = table(arc, 0, 0, t); id != no_index) {
+      delay = std::max(delay, lookup(id, q));
+    }
+    if (const auto id = table(arc, 0, 1, t); id != no_index) {
+      out = std::max(out, lookup(id, q));
+    }
+    if (edge != both_edges) {
+      break;
+    }
+  }
+  return {delay, out};
+}
+
+namespace {
+// The last point of a growing axis at or below a value that still has one behind it. The axes are short: comparing with all
+// points costs less than a wrong guess of the processor about where to stop.
+uint32_t point_below(const float* axis, uint32_t points, float value) {
+  uint32_t low = 0;
+  for (uint32_t i = 1; i + 1 < points; ++i) {
+    low += axis[i] <= value;
+  }
+  return low;
+}
+}  // namespace
+
+void Cell_types::Load_curve::find_line(float load) {
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  const auto at = [this](uint32_t i) {
+    const float* value = values_ + i * step_;
+    return value[0] + part_ * (value[next_] - value[0]);
+  };
+  const auto low = point_below(loads_, points_, load);
+  // The first and the last line go on beyond the table.
+  from_ = low == 0 ? -inf : loads_[low];
+  to_ = low + 2 < points_ ? loads_[low + 1] : inf;
+  value_ = at(low);
+  if (points_ > 1) {
+    start_ = loads_[low];
+    slope_ = (at(low + 1) - value_) / (loads_[low + 1] - start_);
+  }
+}
+
+Cell_types::Load_curve Cell_types::at_slew(uint32_t id, float input_slew) const {
+  const auto& table = tables_[id];
+  Load_curve curve;
+  curve.values_ = values_.data() + table.values;
+  const auto side = [&](uint32_t index, Variable variable, uint32_t step) {
+    if (index == no_index || axes_[index].size < 2) {
+      return;
+    }
+    const auto points = axes_[index].size;
+    const float* axis = axis_values_.data() + axes_[index].offset;
+    if (variable == Variable::output_load) {
+      curve.loads_ = axis;
+      curve.points_ = points;
+      curve.step_ = step;
+      return;
+    }
+    const float at = variable == Variable::input_slew && std::isfinite(input_slew) ? std::max(input_slew, 0.f) : 0.f;
+    const auto low = point_below(axis, points, at);
+    curve.values_ += low * step;
+    curve.next_ = step;
+    curve.part_ = (at - axis[low]) / (axis[low + 1] - axis[low]);
+  };
+  side(table.x_axis, table.x_var, table.ny);
+  side(table.y_axis, table.y_var, 1);
+  return curve;
 }
 
 void Cell_types::index_arcs() {

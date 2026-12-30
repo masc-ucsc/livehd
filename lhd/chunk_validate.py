@@ -179,13 +179,13 @@ def pcrs(work, request):
     for path in inputs('synth.wire_rc'):
         cmd.extend(['--wire-rc', path])
     for field, flag in [('clock_port', '--clock-port'), ('fanout', '--fanout'), ('leaf_steps', '--leaf-steps'),
-                        ('max_slew_ps', '--max-slew'), ('layers', '--layers')]:
+                        ('max_slew_percent', '--max-slew-percent'), ('layers', '--layers')]:
         if field in request:
             value = request[field]
             if field in ('fanout', 'leaf_steps') and (type(value) is not int or value < int(field == 'fanout')):
                 raise ValueError(f'invalid {field}')
-            if field == 'max_slew_ps' and (type(value) not in (float, int) or not math.isfinite(value) or value <= 0):
-                raise ValueError('max_slew_ps must be positive')
+            if field == 'max_slew_percent' and (type(value) not in (float, int) or not math.isfinite(value) or value <= 0):
+                raise ValueError('max_slew_percent must be positive')
             cmd.extend([flag, str(value)])
     if 'balance' in request and type(request['balance']) is not bool:
         raise ValueError('balance must be boolean')

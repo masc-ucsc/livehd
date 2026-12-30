@@ -188,6 +188,10 @@ TEST(DesignPairs, TimedForkRequiresBothArcsAndRollsBackBothLanesOnRegression) {
     auto stats = pack_design_pairs(e.library, "top", e.inputs, e.cells, {});
     EXPECT_EQ(stats.buffers, trial == 0 ? 1U : 0U);
     EXPECT_EQ(stats.reverted, trial == 2);
+    if (stats.reverted) {
+      EXPECT_EQ(stats.lost, "setup");
+      EXPECT_FLOAT_EQ(stats.wns, 500);  // with the pair
+    }
     e.check("fork", trial == 0);
     EXPECT_EQ(e.graph->get_input_pin("a").out_edges().size(), trial == 0 ? 1U : 2U);
   }

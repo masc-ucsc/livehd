@@ -21,6 +21,7 @@
 
 #include "ann_place.hpp"
 #include "interned_name.hpp"
+#include "shared_list.hpp"
 
 namespace livehd::physical {
 using Orientation = Ann_place::Orientation;
@@ -493,6 +494,8 @@ std::optional<int64_t> manufacturing_grid_dbu(const Technology&, int64_t dbu);
 // metals); 0 when no cell has a pin. A LEF can list metals below it that cell signals never reach, so choices relative to the
 // bottom of the stack count from here.
 size_t routing_stack_base(const Technology&);
+// Pitch perpendicular to the first signal routing layer, in microns. Zero if no usable grid was supplied.
+double signal_track_pitch(const Technology&);
 // Like manufacturing_grid_dbu, but empty when LEF leaves the grid unspecified.
 std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology&, int64_t dbu);
 struct Row {
@@ -609,7 +612,8 @@ struct Via {
 struct Net {
   Name                    name;
   std::vector<Connection> connections;
-  std::vector<Wire>       wires{};
+  // Copies share the wires: a power grid can have millions, and every trial that copies a floorplan leaves them as they are.
+  Shared_list<Wire> wires{};
   Name                    use{};
   // A cell input or top output without a physical tie master keeps its logical
   // value (0/1) in DEF via + PROPERTY LHD_TIE. Other nets use -1.
@@ -680,6 +684,11 @@ struct Placement_exclusion {
   Rect           rect;
   Placement_mask kind = Placement_mask::hard;
 };
+// The special nets of a DEF text, and the identity of all of the text that decides how they read.
+struct Special_nets_text {
+  uint64_t id = 0;
+  std::vector<Net> nets;
+};
 struct Floorplan {
   std::string                     design;
   int64_t                         dbu = 1000;
@@ -696,17 +705,23 @@ struct Floorplan {
   Route_width_rules               nondefault_rules;
   std::vector<Blockage>           snapshot_blockages;  // Read-only routed provenance; never placement authority.
   Snapshot_ndr                    snapshot_ndr{};
+  // The special nets as the text gave them that this frame was read from: read_def takes them from here for another text with the
+  // same ones. Edits of special_nets leave it alone.
+  std::shared_ptr<const Special_nets_text> special_nets_text{};
 };
 Technology                       read_lef(const std::vector<std::string>& paths);
 enum class Frame_step { site_width, track_pitch };
 // Prefer the DEF grid. Read the LEFs only when the requested step is absent.
 int64_t frame_step_dbu(const std::string& def, const std::vector<std::string>& lefs, Frame_step step);
-Floorplan                        read_def(const std::string& path);
+// A net that has the same wires in `known` shares them, and when `known` was read from a text with the same special nets, their text
+// is not parsed again. A power grid can have millions of wires, and a flow reads many frames with the same one: the frame that a
+// stage starts from, and the read-back of what it wrote. A repair of a routed frame leaves most of its nets as they are.
+Floorplan read_def(const std::string& path, const Floorplan* known = nullptr);
 Floorplan                        read_def_snapshot(const std::string& path, const Technology* = nullptr);
 // read_def and read_def_snapshot of DEF text already in memory (a DEF this process just wrote): the same floorplan and
 // the same errors as reading that text from a file named `name`.
 Floorplan                        read_def_text(const std::string& text, const std::string& name);
-Floorplan                        read_def_snapshot_text(const std::string& text, const std::string& name, const Technology* = nullptr);
+Floorplan read_def_snapshot_text(const std::string& text, const std::string& name, const Technology* = nullptr, const Floorplan* known = nullptr);
 // A read_def_snapshot result of a text with no snapshot-only part (no BLOCKAGES, no nondefault rule spacing, net
 // assignment or LEF library rule) is what read_def gives for that text: returns true, the floorplan now as read_def
 // would have returned it. Otherwise returns false and leaves it unchanged.

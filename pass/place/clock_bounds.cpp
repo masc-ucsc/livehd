@@ -435,6 +435,9 @@ Leaf_parts split_launches(const std::vector<Leaf_pin>& pins, const std::map<uint
   Leaf_parts result;
   for (const auto& pin : pins) {
     result.part.emplace(pin.pin, first.at(part(pin)));
+    if (part(pin).second) {
+      result.launches.insert(pin.pin);
+    }
   }
   for (const auto& [key, pin] : first) {
     result.splits += key.second && first.contains({key.first, false});
@@ -442,8 +445,8 @@ Leaf_parts split_launches(const std::vector<Leaf_pin>& pins, const std::map<uint
   return result;
 }
 
-bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after) {
-  constexpr double alike_ps = .5;
+bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after, double path_ps) {
+  const double alike_ps = 1e-3 * path_ps;
   const double gain = std::min(0., after.setup) - std::min(0., before.setup), loss = std::min(0., before.hold) - std::min(0., after.hold);
   if (gain - std::max(0., loss) > alike_ps) {
     return true;
@@ -451,9 +454,8 @@ bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after) {
   return gain > -alike_ps && loss < alike_ps && after.setup_tns > before.setup_tns + slack_epsilon_ps;
 }
 
-double wait_correction_ps(double missing_ps, double wait_ps, double most_share) {
-  constexpr double most_ps = 15;
-  return std::clamp(missing_ps, 0., std::max(most_ps, most_share * wait_ps));
+double wait_correction_ps(double missing_ps, double wait_ps, double most_share, double path_ps) {
+  return std::clamp(missing_ps, 0., std::max(.03 * path_ps, most_share * wait_ps));
 }
 
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,
@@ -524,6 +526,31 @@ Gate_slack_check check_gate_slacks(const std::vector<Clock_slack_view>& before, 
   }
   result.same_coverage = true;
   return result;
+}
+
+std::string_view pulse_regression(const Sink_arrivals& before, const Sink_arrivals& after) {
+  const auto compare = [](std::span<const float> was, std::span<const float> now) -> std::string_view {
+    constexpr float unchecked = std::numeric_limits<float>::quiet_NaN();
+    for (size_t i = 0; i < std::max(was.size(), now.size()); ++i) {
+      const float a = i < was.size() ? was[i] : unchecked;
+      const float b = i < now.size() ? now[i] : unchecked;
+      if (std::isnan(b) ? !std::isnan(a) : std::isinf(b) && b > 0 && std::isfinite(a)) {
+        return "missing_pulse_check";
+      }
+      if (b < (a < 0 ? a : 0.f) - slack_epsilon_ps) {
+        return "pulse_width";
+      }
+    }
+    return "";
+  };
+  // A pin that the edit removes takes its pulse along. One that it adds only has to meet the limits that it has itself.
+  for (const auto& [pin, now] : after) {
+    const auto it = before.find(pin);
+    if (const auto failure = compare(it == before.end() ? std::span<const float>{} : it->second.pulse_slack_ps, now.pulse_slack_ps); !failure.empty()) {
+      return failure;
+    }
+  }
+  return "";
 }
 
 // The timing graph is rebuilt for every trial. Compare the same physical pins,

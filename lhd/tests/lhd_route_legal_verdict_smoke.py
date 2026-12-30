@@ -56,6 +56,7 @@ search = ['--until', 'global_router', '--set', 'synth.place.legroute.plan.dense=
           '--set', 'synth.place.area_search.max=0.7', '--set', 'synth.place.area_search.tolerance=0.03']
 start = ['--set', 'synth.place.area_search.start=0.6']
 hint = '--set synth.place.learn=on --until global_router'
+tries = 'The next full run of this command tries '  # instead of a learning run, when the record has something to try
 group = sys.argv[1] if len(sys.argv) > 1 else 'all'
 if group in ('capacity', 'all'):
     passes = run('passes', fixed + ['--set', 'synth.place.legroute.real_share=0.8'])
@@ -82,7 +83,12 @@ if group in ('capacity', 'all'):
     place_qor = json.loads((work / 'place/qor.json').read_text())
     assert place_qor['route']['stopped'] == 'unroutable' and place_qor['route']['verdict_frame'] == 'legal', place_qor['route']
 
-    assert (root / 'stopped.log').read_text().count(hint) == 1
+    log = (root / 'stopped.log').read_text()
+    assert log.count(tries) == 1 and hint not in log, log[-1500:]
+    # The record has the places of the frame that failed.
+    record = json.loads((root / 'stopped/place_difficulties.json').read_text())
+    assert record['runs'][0]['verdict'] == 'failed' and record['difficulties'] and record['adjustments'], record
+    assert record['runs'][0]['result']['overflow_tracks'] == verdict['legal_frame']['failure']['overflow_tracks'], record['runs']
     assert hint not in (root / 'passes.log').read_text()
 
     # Force pressure in the conservative plan. A previous fit can save rounds, but
@@ -205,30 +211,31 @@ if group in ('search', 'all'):
     fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
     assert 'not routable' in fail['error']['message'], fail['error']
     assert not (root / 'gr_fail/place_search.txt').exists()
-    assert (root / 'gr_fail.log').read_text().count(hint) == 1
+    log = (root / 'gr_fail.log').read_text()
+    assert log.count(tries) == 1 and hint not in log, log[-1500:]
 
 if group not in ('detail', 'all'):
     raise SystemExit(0)
 
-# With no guide margin on two layers, GR fits at 79% but DR leaves an open.
+# With no guide margin and no second try for a net on two layers, GR fits at 79% but DR leaves an open.
 # A full search must try a larger frame before saving a successful point.
 # The crossed operands make the wiring dense enough for that, in the placement without a learned start and with the
 # repairs that do not cut other nets.
 source.write_text(source.read_text().replace(
     'y <= ra + rb;', 'y <= (ra & {rb[3:0], rb[7:4]}) + (rb | {ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6], ra[7]});'))
-feedback = ['--set', 'synth.place.legroute.real_share=0.95',
-            '--set', 'synth.place.area_search.start=0.79', '--set', 'synth.place.area_search.min=0.35',
+feedback = ['--set', 'synth.place.core_margin_tracks=3', '--set', 'synth.place.legroute.real_share=0.95', '--set', 'synth.place.gp_seed=2',
+            '--set', 'synth.place.area_search.start=0.79', '--set', 'synth.place.area_search.min=0.05',
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',
-            '--set', 'synth.dr.gcell_repair=false',
+            '--set', 'synth.dr.gcell_repair=false', '--set', 'synth.dr.retry_frac=0',
             '--set', 'synth.place.area_restarts=2', '--set', 'synth.route.layers=met1:met2', '--set', 'synth.place.learn=off',
             '--set', 'synth.dr.partial_ripup=false']
 trial = run('dr_feedback', feedback)
 trace = (root / 'dr_feedback.log').read_text()
 first, failure, retry = trace.partition('core search: utilization 0.7900 not routable')
 assert failure and 'global route passes' in first, trace[-1400:]
-assert 'core search: utilization 0.5700 routable' in retry, trace[-1400:]
+assert 'core search: utilization 0.4200 routable' in retry, trace[-1400:]
 assert trial['qor']['place']['route']['complete']
-assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.5700'
+assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.4200'
 
 assert hint not in trace
 floor = search + ['--set', 'synth.place.area_search.start=0.26', '--set', 'synth.place.legroute.real_share=0.05',

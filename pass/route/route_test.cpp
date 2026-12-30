@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <random>
 
 #include "gtest/gtest.h"
 
@@ -241,6 +242,34 @@ TEST(CongestionGcell, OnlySignalRoutingCanTransferIntoEmptyReserve) {
   EXPECT_THROW(r.hints_bind(), std::invalid_argument);
 }
 
+TEST(CongestionGcell, TheOutcomeNamesTheGcellWhereMostSearchesGaveUp) {
+  Router r;
+  r.gcell_fails = {
+      { 6,     "no_path", "b"},
+      { 1,      "budget", "c"},
+      { 6,      "budget", "a"},
+      {-1, "unattempted", "d"},
+      {-1, "unattempted", "e"},
+      {-1, "unattempted", "f"}
+  };
+  EXPECT_FALSE(livehd::routing::outcome(r, "").hard_gcell);
+  auto h = std::make_shared<livehd::gcell::Hints>();
+  h->x0 = 100;
+  h->y0 = 200;
+  h->tile_w = 80;
+  h->tile_h = 40;
+  h->cols = 4;
+  h->rows = 3;
+  r.hints = h;
+  const auto hard = livehd::routing::outcome(r, "").hard_gcell;
+  ASSERT_TRUE(hard);
+  EXPECT_EQ(hard->xl, 260);
+  EXPECT_EQ(hard->yl, 240);
+  EXPECT_EQ(hard->xh, 340);
+  EXPECT_EQ(hard->yh, 280);
+  EXPECT_EQ(hard->nets, (std::set<std::string>{"a", "b"}));
+}
+
 TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
   auto r = mux_router();
   auto hints = std::make_shared<livehd::gcell::Hints>();
@@ -272,6 +301,66 @@ TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
   }
 }
 
+TEST(RouteCost, ALayerThatFillsUpCostsMoreInItsGcell) {
+  // Two gcells side by side over two horizontal layers of ten tracks each. Six tracks of the first layer are taken in the left one:
+  // by three wires, two pieces of a macro and a wire that ends in the middle of the right one. What only keeps others away from a
+  // pin does not count.
+  Router r;
+  r.opt.fill_cost = 2;
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->cols = 2;
+  hints->rows = 1;
+  hints->tile_w = hints->tile_h = 1000;
+  r.hints = hints;
+  r.nets.resize(3);
+  r.L.resize(3);
+  for (int l = 0; l < 3; ++l) {
+    auto& ly = r.L[l];
+    ly.horiz = l != 1;
+    ly.die_lo = 0;
+    ly.die_hi = ly.horiz ? 2000 : 1000;
+    const int tracks = ly.horiz ? 10 : 20;
+    for (int t = 0; t < tracks; ++t) {
+      ly.tc.push_back(50 + 100 * t);
+      ly.track_gcell.push_back(ly.horiz ? 0 : t / 10);
+    }
+    ly.tr.resize(tracks);
+  }
+  for (int t = 0; t < 6; ++t) {
+    r.L[0].tr[t].s.push_back({0, t == 5 ? 1500 : 1000, t < 3 || t == 5 ? 0 : -10});
+  }
+  r.L[0].tr[9].s.push_back({0, 1000, Router::keep_of(1)});
+  const auto price = [&](int l, int gcell) { return r.fill_price.at(size_t(2 * l + gcell)); };
+  // No plan, no price: the run without a global route is as it was.
+  r.fill_prices();
+  EXPECT_TRUE(r.fill_price.empty());
+  using Ledger = livehd::gcell::Route_ledger;
+  r.route_ledger.emplace(2, 1, std::vector<int>(4, 100), std::vector<Ledger::Path>{{0}, {0}, {0}});
+  r.nets[0].routed = true;
+  r.nets[1].selected = r.nets[2].selected = false;
+  r.fill_prices();
+  ASSERT_EQ(r.fill_price.size(), 6u);
+  EXPECT_FLOAT_EQ(price(0, 0), 1.4F);  // 60% full: a fifth of the way from half full to full
+  EXPECT_FLOAT_EQ(price(0, 1), 1);
+  for (int l : {1, 2}) {
+    EXPECT_FLOAT_EQ(price(l, 0), 1);
+    EXPECT_FLOAT_EQ(price(l, 1), 1);
+  }
+  // A net that still waits takes half a gcell of a track on each side of the edge it crosses, on the layer with the wires.
+  r.nets[1].selected = r.nets[2].selected = true;
+  r.fill_prices();
+  EXPECT_FLOAT_EQ(price(0, 0), 1.8F);
+  EXPECT_FLOAT_EQ(price(0, 1), 1);
+  // With as much wire on the upper layer, they share it.
+  for (int t = 0; t < 4; ++t) {
+    r.L[2].tr[t].s.push_back({0, t < 2 ? 2000 : 250, 0});
+  }
+  r.fill_prices();
+  EXPECT_FLOAT_EQ(price(0, 0), 1.6F);
+  EXPECT_FLOAT_EQ(price(2, 0), 1);
+  EXPECT_EQ(r.stat["fill_price_updates"], 3);
+}
+
 TEST(CongestionGcell, PortBridgesChargeThePerpendicularCrossingOnlyToTheirOwnNet) {
   Router r;
   auto hints = std::make_shared<livehd::gcell::Hints>();
@@ -283,7 +372,7 @@ TEST(CongestionGcell, PortBridgesChargeThePerpendicularCrossingOnlyToTheirOwnNet
   r.L[0].w = 20;
   r.nets.resize(2);
   r.resize_touched();
-  r.jogs.push_back({0, 0, 0, 1, 0, 50});
+  r.jogs.push_back({0, 0, 0, 1, 0, 50, 120});
   r.port_bridges[0] = {0};
   r.L[0].horiz = true;
   EXPECT_EQ(r.routed_gcell_edges(0), std::vector<int>{1});
@@ -452,6 +541,106 @@ TEST(RouteCost, UpperMetalChecksBranchSpanForDataAndWireAndViaRcForBoth) {
   EXPECT_THROW(livehd::routing::parse_settings({"--trunk-min-rows", "0"}), std::invalid_argument);
 }
 
+// The search between two far corners of an empty die.
+struct Corners {
+  Router r;
+  int ni = -1;
+  std::vector<int64_t> path;  // of the last search
+  int64_t work = 0;           // and what it took
+
+  explicit Corners(const livehd::routing::Settings& settings) {
+    r.opt = settings;
+    r.setup(lefs(), write("corners.def", frame("COMPONENTS 2 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 0 0 ) N ;\n"
+                                               "- a sky130_fd_sc_hd__inv_1 + PLACED ( 28520 8160 ) FS ;\nEND COMPONENTS\n",
+                                               "NETS 1 ;\n- n ( drv Y ) ( a A ) ;\nEND NETS\n")));
+    ni = net_index(r, "n");
+  }
+  bool search() {
+    const auto& from = r.nets.at(ni).pins[1];
+    const auto& to = r.nets[ni].pins[0];
+    Router::Window goal{INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+    r.clear_marks();
+    for (const auto& c : to.cands) {
+      goal = {std::min(goal.xl, c.x), std::min(goal.yl, c.y), std::max(goal.xh, c.x), std::max(goal.yh, c.y)};
+      r.mark_state(c.L, c.t, c.s);
+    }
+    path.clear();
+    const auto before = r.expansions;
+    const bool found = r.search(ni, from.cands, {0, 0, 30360, 10880}, goal, path, {from.cx - to.cx, from.cy - to.cy});
+    work = r.expansions - before;
+    return found;
+  }
+  // The layer and the length of each step of the path. A via has no length.
+  std::vector<std::pair<int, int>> steps() const {
+    std::vector<std::pair<int, int>> out;
+    for (size_t i = 1; i < path.size(); ++i) {
+      std::array<std::array<int, 5>, 2> at{};
+      for (size_t k : {0, 1}) {
+        auto& [l, t, s, x, y] = at[k];
+        r.unsid(path[i - k], l, t, s);
+        r.xy(l, t, s, x, y);
+      }
+      out.emplace_back(at[0][0], at[0][0] != at[1][0] ? 0 : std::abs(at[0][3] - at[1][3]) + std::abs(at[0][4] - at[1][4]));
+    }
+    return out;
+  }
+};
+// Wires along x cost more than wires along y: a bound that knows only the cheaper of the two opens every state whose detour costs less
+// than what it misses, one that knows both goes straight. The path is as good.
+TEST(RouteCost, TheShortSearchKnowsThePriceOfEachDirection) {
+  livehd::routing::Settings settings;
+  settings.m2_cost = 1.6;
+  settings.m3_cost = 1.1;
+  settings.hweight = 1;
+  Corners corners(settings);
+  ASSERT_GE(corners.ni, 0);
+  std::array<double, 2> cost{};
+  std::array<int64_t, 2> work{};
+  for (const bool both : {false, true}) {
+    corners.r.opt.short_search = both;
+    ASSERT_TRUE(corners.search());
+    work[both] = corners.work;
+    for (const auto& [l, length] : corners.steps()) {
+      cost[both] += length ? corners.r.L[l].cost * length : corners.r.opt.via_cost;
+    }
+  }
+  EXPECT_NEAR(cost[1], cost[0], 1e-6 * cost[0]);
+  EXPECT_LT(work[1] * 2, work[0]);
+}
+// The layer that carries the way along x gets dearer in the gcell: a wire takes another one, a clock wire stays.
+TEST(RouteCost, AWireLeavesTheLayerThatFillsUp) {
+  Corners corners(livehd::routing::Settings{});
+  ASSERT_GE(corners.ni, 0);
+  const auto along_x = [&] {
+    std::map<int, int> length;
+    if (corners.search()) {
+      for (const auto& [l, step] : corners.steps()) {
+        length[l] += corners.r.L[l].horiz ? step : 0;
+      }
+    }
+    return length.empty() ? -1 : std::ranges::max_element(length, {}, &std::pair<const int, int>::second)->first;
+  };
+  const int before = along_x();
+  ASSERT_GE(before, 0);
+  auto hints = std::make_shared<livehd::gcell::Hints>();
+  hints->cols = hints->rows = 1;
+  corners.r.hints = hints;
+  for (auto& ly : corners.r.L) {
+    ly.track_gcell.assign(ly.tc.size(), 0);
+    ly.stop_gcell.assign(ly.stops.size(), 0);
+  }
+  corners.r.fill_price.assign(corners.r.L.size(), 1.0F);
+  EXPECT_EQ(along_x(), before);
+  corners.r.fill_price[before] = 2;
+  EXPECT_NE(along_x(), before);
+  corners.r.fill_price[before] = 1;
+  corners.r.nets[corners.ni].clock = true;  // it may prefer another layer than a signal
+  const int clock = along_x();
+  ASSERT_GE(clock, 0);
+  corners.r.fill_price[clock] = 4;
+  EXPECT_EQ(along_x(), clock);
+}
+
 TEST(RouteTrace, EscapesDefNamesInJson) {
   EXPECT_EQ(R"("u\\[5\\]/pin")", Router::anim_name(R"(u\[5\]/pin)"));
   EXPECT_EQ(R"("a\"b\tc")", Router::anim_name("a\"b\tc"));
@@ -485,6 +674,54 @@ TEST(RouteCost, ClockDiscountRanksCompetingUpperLayersByBranchDelay) {
   r.CL[4].resistance = 1000;
   EXPECT_DOUBLE_EQ(cost(true)[2], 0.6);
   EXPECT_DOUBLE_EQ(cost(true)[4], 1.);
+}
+
+// The upper layer has a quarter of the resistance and half as much capacitance again. Behind a weak driver the capacitance counts, behind
+// a strong one with a large load the resistance.
+TEST(RouteCost, ALayerCostsWhatItsWiresCostTheDriver) {
+  Router r;
+  r.fp.dbu = r.row_h = 1000;
+  r.opt.hi_cost = 0.8;
+  r.L.resize(4);
+  r.CL.resize(4);
+  for (int l = 0; l < 4; ++l) {
+    auto& layer = r.L[l];
+    layer.horiz = l % 2 == 0;
+    layer.upper = l >= 2;
+    layer.wire_rc.r = layer.upper ? 1 : 4;
+    layer.wire_rc.c = layer.upper ? 0.15 : 0.1;
+    r.CL[l].resistance = 0;
+  }
+  const auto upper = [&](int um, const Drive& drive) { return r.branch_layer_costs(false, {um * 1000, 0}, 1, 1, drive)[2]; };
+  const Drive weak{2000, 10}, strong{100, 100};
+  EXPECT_DOUBLE_EQ(upper(5, {}), 1);
+  EXPECT_DOUBLE_EQ(upper(5, weak), (2000 * .15 + 1 * 5.) / (2000 * .1 + 4 * 5.));
+  EXPECT_DOUBLE_EQ(upper(5, strong), 1);
+  // A long branch gets the lower price of upper metal only where that is faster behind its driver.
+  EXPECT_DOUBLE_EQ(upper(100, {}), 0.8);
+  EXPECT_DOUBLE_EQ(upper(100, weak), upper(5, weak));
+  EXPECT_DOUBLE_EQ(upper(100, strong), 0.8);
+}
+
+TEST(RouteCost, TheDriverOfANetComesFromTheLibrary) {
+  const auto def = write("drive.def", frame("COMPONENTS 2 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 0 0 ) N ;\n"
+                                            "- a sky130_fd_sc_hd__inv_1 + PLACED ( 28520 8160 ) FS ;\nEND COMPONENTS\n",
+                                            "NETS 1 ;\n- n ( a A ) ( drv Y ) ;\nEND NETS\n"));
+  for (const bool known : {false, true}) {
+    Router r;
+    r.opt.wire_rc_file = write("drive_rc.tcl",
+                               "set_cmd_units -resistance ohm -capacitance ff\n"
+                               "set_layer_rc -layer met1 -resistance 1 -capacitance 0.1\n"
+                               "set_layer_rc -layer met2 -resistance 1 -capacitance 0.3\n");
+    if (known) {
+      r.drives[{"sky130_fd_sc_hd__inv_1", "Y"}] = 5000;
+    }
+    r.pin_ff = 2;
+    r.setup(lefs(), def);
+    const auto& net = r.nets.at(net_index(r, "n"));
+    EXPECT_DOUBLE_EQ(net.drive.ohm, known ? 5000 : 0);
+    EXPECT_NEAR(net.drive.load_ff, known ? 2 + 0.2 * net.bbox_hp / r.fp.dbu : 0, 1e-9);
+  }
 }
 
 TEST(RouteRules, ClockSpacingReservesLongUpperWiresAndKeepsPinAccessFree) {
@@ -1928,6 +2165,50 @@ TEST(RouteRules, UpperRowPinUsesItsTrackOrALegalViaToTheTrackBelow) {
   run("upper_blocked", "0.15 0.13 0.29 0.43", true, false);
 }
 
+// The places of a pin with metal on a routed layer are worked out once for the cells of a master that stand alike on the tracks.
+TEST(RouteRules, CellsThatStandAlikeOnTheTracksShareThePlacesOfTheirPins) {
+  auto lef = text(n45_lefs().front());
+  lef.insert(lef.rfind("END LIBRARY"),
+             "MACRO UPPER\n CLASS CORE ;\n SIZE 0.38 BY 1.4 ;\n SITE n45like ;\n"
+             " PIN Z\n DIRECTION OUTPUT ;\n USE SIGNAL ;\n PORT\n LAYER metal4 ;\n RECT 0.01 0.10 0.29 0.50 ;\n END\n END Z\nEND UPPER\n");
+  const auto lefs = {write("alike.lef", lef)};
+  struct Placed {
+    std::vector<std::set<std::array<int, 4>>> places;  // of the pin of each cell, relative to the cell
+    size_t views = 0;
+  };
+  const auto place = [&](const std::vector<int>& at) {
+    std::string cells = std::format("COMPONENTS {} ;\n", 2 * at.size()), nets = std::format("NETS {} ;\n", at.size());
+    for (size_t i = 0; i < at.size(); ++i) {
+      cells += std::format("- u{} UPPER + FIXED ( {} 0 ) N ;\n- s{} INV_X1 + FIXED ( {} 5600 ) N ;\n", i, at[i], i, 1900 * i);
+      nets += std::format("- n{} ( u{} Z ) ( s{} A ) ;\n", i, i, i);
+    }
+    Router r;
+    r.setup(lefs, write("alike.def", n45_frame(cells + "END COMPONENTS\n", nets + "END NETS\n")));
+    Placed out;
+    for (size_t i = 0; i < at.size(); ++i) {
+      auto& found = out.places.emplace_back();
+      const auto& pins = r.nets.at(net_index(r, "n" + std::to_string(i))).pins;
+      for (const auto& c : std::ranges::find(pins, std::format("u{}/Z", i), &Pin::name)->cands) {
+        found.insert({c.L, c.cut, c.x - at[i], c.y});
+      }
+    }
+    EXPECT_EQ(r.pin_places.size(), 1u);
+    for (const auto& [master, known] : r.pin_places) {
+      out.views += known.size();
+    }
+    return out;
+  };
+  // The tracks of the vertical layers come every 380 and 560: they lie the same way over cells 10640 apart. No cell stands at an edge of
+  // the die, where it has fewer tracks beside it.
+  const auto all = place({1900, 12540, 3800});
+  const auto alone = place({3800});
+  EXPECT_FALSE(all.places[0].empty());
+  EXPECT_EQ(all.places[0], all.places[1]);
+  EXPECT_NE(all.places[0], all.places[2]);
+  EXPECT_EQ(all.places[2], alone.places[0]);
+  EXPECT_EQ(all.views, 2 * alone.views);
+}
+
 // No stretch of row 0 is as wide as a two-site cell (two-site cells with one free site between them): its neighbours
 // slide apart to open one, rather than the cell going to an empty row 2.8 um away.
 TEST(RouteSites, CellsSlideApartForACellWiderThanEveryGap) {
@@ -1958,12 +2239,17 @@ TEST(RouteSites, CellsSlideApartForACellWiderThanEveryGap) {
 }
 
 // The nangate45 width table by parallel run length on metal2-metal4, and a block whose obstruction covers metal1-metal4
-// with a metal3 pin at its left edge (the fakeram SRAMs of HighTide). The obstruction is wide metal: a wire running
-// beside it for 4 um keeps 1.5 um, but a via pad or short piece beside it needs only the short-run spacing.
-std::vector<std::string> n45_macro_lefs() {
-  const auto out = tmp_dir() / "n45_macro.lef";
+// with a metal3 pin at its left edge (the fakeram SRAMs of HighTide). `own_width`: the library asks for the spacing of the
+// obstruction's own width. It is wide metal: a wire running beside it for 4 um keeps 1.5 um, but a via pad or short piece
+// beside it needs only the short-run spacing.
+std::vector<std::string> n45_macro_lefs(bool own_width = true) {
+  const auto out = tmp_dir() / (own_width ? "n45_macro.lef" : "n45_macro_min_spacing.lef");
   if (!fs::exists(out)) {
     auto lef = text(n45_lefs().front());
+    if (own_width) {
+      const std::string grid = "MANUFACTURINGGRID 0.005 ;\n";
+      lef.insert(lef.find(grid) + grid.size(), "USEMINSPACING OBS OFF ;\n");
+    }
     const auto table = [](const char* name, bool thick) {
       std::ostringstream t;
       if (thick) {
@@ -2025,6 +2311,30 @@ TEST(CongestionGcell, SignalRowsOpenOnlyTheHaloAndKeepLiveBlockages) {
   EXPECT_TRUE(closed(false, 9120));
 }
 
+TEST(RouteRules, ConnectedBlockPinReservesMetalInsideAnUnobstructedEdge) {
+  auto r = mux_router();
+  auto& cell = r.fp.components.front();
+  auto& block = r.tech.macros.at(cell.macro.str());
+  block.klass = "BLOCK";
+  block.obstructions.clear();
+  cell.place.orientation = ph::Orientation::N;
+  ASSERT_TRUE(r.pin_net.contains(cell.name.str() + "/A2"));
+  const auto layer = std::ranges::find_if(r.L, [&](const auto& l) { return l.horiz && &l != &r.L.front(); });
+  ASSERT_NE(layer, r.L.end());
+  const auto track = std::ranges::lower_bound(layer->tc, cell.place.y + layer->w);
+  ASSERT_NE(track, layer->tc.end());
+  const double dbu = r.fp.dbu;
+  const double y = *track - cell.place.y;
+  block.pins.at("A2").shapes.push_back({layer->name, {0, (y - layer->w / 2) / dbu, 3 * layer->w / dbu, (y + layer->w / 2) / dbu}});
+  const auto clear = [&] {
+    int lo, hi;
+    return r.free_range(int(layer - r.L.begin()), int(track - layer->tc.begin()), net_index(r, "s0"), int(cell.place.x) + layer->w, lo, hi);
+  };
+  ASSERT_TRUE(clear());
+  ASSERT_TRUE(r.comp_obstacles(0, true));
+  EXPECT_FALSE(clear());
+}
+
 // The run-length spacing as the LEF states it, and the macro pin of a block with a full obstruction is reached: the
 // crossing tracks next to the macro edge (metal2 0.25 um away, metal4 0.195 um away) are closed along the macro for
 // long runs but open at the landing, and the route keeps every spacing (the verify reads the same table).
@@ -2068,6 +2378,172 @@ TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
   EXPECT_FALSE(parsed.nets[0].wires.empty()) << result.stats;
   for (const auto& f : result.verify_findings) {
     ADD_FAILURE() << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
+  }
+}
+// Unless a library says otherwise, metal keeps the minimum spacing from a macro's obstruction, however wide that is: the track
+// 0.25 um beside the block stays open, a pad may come as close, and the check accepts a wire that runs there for 5.4 um.
+TEST(RouteRules, AMacroObstructionAsksForTheMinimumSpacingUnlessTheLibrarySaysOtherwise) {
+  const std::string comps
+      = "COMPONENTS 1 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\nEND COMPONENTS\nPINS 2 ;\n"
+        "- a + NET a + DIRECTION INPUT + USE SIGNAL + LAYER metal2 ( -70 0 ) ( 70 400 ) + PLACED ( 8550 0 ) N ;\n"
+        "- b + NET a + DIRECTION OUTPUT + USE SIGNAL + LAYER metal2 ( -70 -400 ) ( 70 0 ) + PLACED ( 8550 11200 ) N ;\nEND PINS\n";
+  const auto frame = write("n45_beside_macro.def", n45_frame(comps,
+                                                             "NETS 1 ;\n- a ( PIN a ) ( PIN b ) + USE SIGNAL\n"
+                                                             "  + ROUTED metal2 ( 8550 200 ) ( * 11000 ) ;\nEND NETS\n"));
+  for (const bool own_width : {false, true}) {
+    livehd::routing::Frame request;
+    request.lefs = n45_macro_lefs(own_width);
+    request.input_def = frame;
+    const auto found = livehd::routing::verify_frame(request, {}).verify_findings;
+    EXPECT_EQ(std::ranges::count(found, "wide-spacing", &livehd::routing::Verify_finding::kind), own_width);
+
+    Router r;
+    r.setup(request.lefs, write("n45_macro_alone.def", n45_frame("COMPONENTS 1 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\nEND COMPONENTS\n", "NETS 0 ;\nEND NETS\n")));
+    const int m2 = layer_index(r, "metal2");
+    ASSERT_GE(m2, 0);
+    auto& ly = r.L[m2];
+    const int track = r.find(ly.tc, 8550);
+    ASSERT_GE(track, 0);
+    EXPECT_EQ(ly.tr[track].s.empty(), !own_width);
+    // Where via pads are wider than the wire, the block is also kept with the pads.
+    ly.bump = 10;
+    const auto& block = r.tech.macros.at("SRAM").obstructions;
+    const auto shape = std::ranges::find(block, "metal2", &ph::Shape::layer);
+    ASSERT_NE(shape, block.end());
+    r.obstacle("metal2", ph::placed_rect(r.tech.macros.at("SRAM"), r.fp.components[0].place, r.fp.dbu, shape->rect), -10, r.obs_width(*shape, r.fp.dbu));
+    EXPECT_EQ(r.rect_clear(m2, {8460, 4000, 8640, 4280, 0}, 0), !own_width);
+    EXPECT_FALSE(r.rect_clear(m2, {8820, 4000, 9000, 4280, 0}, 0)) << "0.06 um";
+  }
+}
+// Macro pins at edges along the tracks of their layer, under an obstruction on every layer: a metal3 pin (tracks along x) at
+// the top edge and a metal2 pin (tracks along y) at the left edge. Each is left across the tracks up to the first track beside
+// the macro, also on a layer that allows only rectangles.
+TEST(RouteRules, AMacroPinAtAnEdgeAlongItsTracksIsLeftAcrossThem) {
+  const std::string comps
+      = "COMPONENTS 3 ;\n- m0 SIDE + FIXED ( 6080 2800 ) N ;\n- u0 INV_X1 + PLACED ( 1520 8400 ) FS ;\n"
+        "- u1 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
+  const std::string nets = "- top ( m0 top ) ( u0 A ) ;\n- left ( m0 left ) ( u1 A ) ;\n";
+  const std::string wall = "- wall + ROUTED metal3 ( 8200 8820 ) ( 9800 8820 ) ;\n";  // on the first track above the macro
+  for (const bool rect_only : {false, true}) {
+    SCOPED_TRACE(rect_only);
+    auto lef = text(n45_macro_lefs().front());
+    if (rect_only) {
+      const std::string grid = "MANUFACTURINGGRID 0.005 ;\n";
+      lef.insert(lef.find(grid) + grid.size(), "PROPERTYDEFINITIONS\n  LAYER LEF58_RECTONLY STRING ;\nEND PROPERTYDEFINITIONS\n");
+      for (const std::string layer : {"metal2", "metal3"}) {
+        lef.insert(lef.find("END " + layer), "  PROPERTY LEF58_RECTONLY \"RECTONLY ;\" ;\n");
+      }
+    }
+    std::string block = "MACRO SIDE\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 3.04 BY 2.8 ;\n SYMMETRY X Y ;\n";
+    for (const auto& [pin, shape] : std::vector<std::pair<std::string, std::string>>{
+             { "top", "metal3 ;\n    RECT 1.4 2.59 1.47 2.8"},
+             {"left",   "metal2 ;\n    RECT 0 1.4 0.21 1.47"}
+    }) {
+      block += " PIN " + pin + "\n  DIRECTION OUTPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER " + shape + " ;\n  END\n END " + pin + "\n";
+    }
+    block += " OBS\n";
+    for (const std::string layer : {"metal1", "metal2", "metal3", "metal4"}) {
+      block += "  LAYER " + layer + " ;\n   RECT 0 0 3.04 2.8 ;\n";
+    }
+    lef.insert(lef.rfind("END LIBRARY"), block + " END\nEND SIDE\n");
+    const std::vector<std::string> library{write(rect_only ? "n45_side_rect.lef" : "n45_side.lef", lef)};
+    for (const bool blocked : {false, true}) {
+      SCOPED_TRACE(blocked);
+      const auto def = write("n45_side.def", n45_frame(comps, blocked ? "NETS 3 ;\n" + nets + wall + "END NETS\n" : "NETS 2 ;\n" + nets + "END NETS\n"));
+      Router r;
+      r.setup(library, def);
+      EXPECT_EQ(r.stat["edge_pin_side_landings"], blocked ? 1 : 2);
+      EXPECT_EQ(r.stat["edge_pin_side_blocked"], blocked ? 1 : 0);
+      EXPECT_EQ(r.stat["edge_pin_width_unsupported"], blocked ? 1 : 0);
+      for (const auto& j : r.jogs) {
+        const auto& ly = r.L[size_t(j.l)];
+        EXPECT_EQ(r.nets[size_t(j.net)].pins[size_t(j.pin)].cands.empty(), false);
+        EXPECT_EQ(j.from, ly.horiz ? 8400 - 70 : 6080 + 70);
+        EXPECT_EQ(ly.tc[size_t(j.ta)], ly.horiz ? 8820 : 5510) << "the nearer track is 0.035 or 0.06 um from the macro";
+      }
+      livehd::routing::Frame request;
+      request.lefs = library;
+      request.input_def = def;
+      request.output_def = (tmp_dir() / "n45_side_out.def").string();
+      ph::Floorplan parsed;
+      const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+      ASSERT_EQ(parsed.nets.size(), blocked ? 3U : 2U);
+      EXPECT_EQ(parsed.nets[0].wires.empty(), blocked) << result.stats;
+      EXPECT_FALSE(parsed.nets[1].wires.empty()) << result.stats;
+      for (const auto& f : result.verify_findings) {
+        EXPECT_TRUE(blocked && f.kind == "no-wires") << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
+      }
+    }
+  }
+}
+// The landing of such a pin beside other metal. The macro's top edge is at y 8400 and the pin at x 8950, so the piece covers x
+// 8880 to 9020. The first track of metal3 above the macro is at y 8820, the next at 9100. A wire of metal3 is at least 1430 long.
+TEST(RouteRules, ASidePinLandsWhereAWireCanLeaveTheTrack) {
+  auto lef = text(n45_macro_lefs(false).front());
+  lef.insert(lef.find("END metal3"), "  AREA 0.05 ;\n");
+  std::string block = "MACRO SIDE\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 3.04 BY 2.8 ;\n SYMMETRY X Y ;\n PIN top\n  DIRECTION OUTPUT ;\n"
+                      "  USE SIGNAL ;\n  PORT\n   LAYER metal3 ;\n    RECT 1.4 2.59 1.47 2.8 ;\n  END\n END top\n OBS\n";
+  for (const std::string layer : {"metal1", "metal2", "metal3", "metal4"}) {
+    block += "  LAYER " + layer + " ;\n   RECT 0 0 3.04 2.8 ;\n";
+  }
+  lef.insert(lef.rfind("END LIBRARY"), block + " END\nEND SIDE\n");
+  const std::vector<std::string> library{write("n45_side_beside.lef", lef)};
+  const std::string comps = "COMPONENTS 2 ;\n- m0 SIDE + FIXED ( 6080 2800 ) N ;\n- u0 INV_X1 + PLACED ( 1520 8400 ) FS ;\nEND COMPONENTS\n";
+  struct Case {
+    std::string name, wall;
+    int track;  // of the landing; 0: none
+    int dead_ends = 0;
+    int from = 0, to = 15200;  // the landing lies within this
+  };
+  // Wires on the first track up to 150 from the piece on both sides: too little room for a wire, enough to pass.
+  const std::string beside = "metal3 ( 6600 8820 ) ( 8660 8820 ) NEW metal3 ( 9240 8820 ) ( 11000 8820 )";
+  // Room for the shortest wire on the first track, and other metal over and under all of it.
+  const std::string over = "metal3 ( 6300 8820 ) ( 7980 8820 ) NEW metal3 ( 9920 8820 ) ( 11600 8820 )"
+                           " NEW metal2 ( 8170 8620 ) ( 8170 8780 ) NEW metal2 ( 8550 8620 ) ( 8550 8780 ) NEW metal2 ( 8930 8620 ) ( 8930 8780 )"
+                           " NEW metal2 ( 9310 8620 ) ( 9310 8780 ) NEW metal2 ( 9690 8620 ) ( 9690 8780 )"
+                           " NEW metal4 ( 8030 8900 ) ( 8030 9600 ) NEW metal4 ( 8590 8900 ) ( 8590 9600 ) NEW metal4 ( 9150 8900 ) ( 9150 9600 )"
+                           " NEW metal4 ( 9710 8900 ) ( 9710 9600 )";
+  for (const auto& c : std::vector<Case>{
+           {                   "nothing near",                                                                               "", 8820},
+           {"the wire reaches to the free side",                                      "metal3 ( 9300 8820 ) ( 11000 8820 )", 8820, 0, 0, 9090},
+           {              "past a taken track",                                                                           beside, 9100},
+           {     "past a track without a way up",                                                                             over, 9100, 1},
+           {    "a wire in front of the pin",                            "metal3 ( 8200 8820 ) ( 9800 8820 )",    0}
+  }) {
+    SCOPED_TRACE(c.name);
+    const std::string nets = "- top ( m0 top ) ( u0 A ) ;\n";
+    const auto def
+        = write("n45_side_beside.def",
+                n45_frame(comps, c.wall.empty() ? "NETS 1 ;\n" + nets + "END NETS\n" : "NETS 2 ;\n" + nets + "- wall + ROUTED " + c.wall + " ;\nEND NETS\n"));
+    Router r;
+    r.setup(library, def);
+    EXPECT_EQ(r.stat["edge_pin_side_landings"], c.track != 0);
+    EXPECT_EQ(r.stat["edge_pin_side_dead_ends"], c.dead_ends);
+    ASSERT_EQ(r.jogs.size(), c.track != 0);
+    for (const auto& j : r.jogs) {
+      const auto& ly = r.L[size_t(j.l)];
+      EXPECT_EQ(ly.tc[size_t(j.ta)], c.track);
+      const auto landing = std::ranges::find_if(ly.tr[size_t(j.ta)].s, [&](const auto& sg) { return sg.net == j.net; });
+      ASSERT_NE(landing, ly.tr[size_t(j.ta)].s.end());
+      EXPECT_GE(landing->hi - landing->lo, 1430);
+      EXPECT_GE(landing->lo, c.from);
+      EXPECT_LE(landing->hi, c.to);
+      for (int t = int(std::ranges::find(ly.tc, 8820) - ly.tc.begin()), lo, hi; t < j.ta; ++t) {
+        EXPECT_FALSE(r.free_range(j.l, t, j.net + 1, j.at, lo, hi)) << "a wire on a track that the piece crosses";
+      }
+    }
+    livehd::routing::Frame request;
+    request.lefs = library;
+    request.input_def = def;
+    request.output_def = (tmp_dir() / "n45_side_beside_out.def").string();
+    ph::Floorplan parsed;
+    const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+    EXPECT_EQ(parsed.nets[0].wires.empty(), c.track == 0) << result.stats;
+    for (const auto& f : result.verify_findings) {
+      EXPECT_TRUE(c.track == 0 && f.kind == "no-wires") << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
+    }
+    // The landing is beside the macro: whoever extracts the route has to find the pin itself.
+    EXPECT_TRUE(result.access.empty()) << result.access.front().net;
   }
 }
 // A route in two stages (the clock stage, then the signals): the first gives every macro edge pin its outward bar and
@@ -2292,13 +2768,14 @@ TEST(RouteViaReduce, RouteFrameWithTheVerifyKeepsOrUndoesTheRound) {
 }  // namespace
 
 namespace {
-// Repair in parts (route.partial_ripup). Four rows of a made-up technology with these cells and nets.
-std::string toy_frame(const std::vector<std::string>& cells, const std::vector<std::string>& nets, const std::string& pins = "") {
+// Repair in parts (route.partial_ripup). Four rows (or as many as fit in another size) of a made-up technology with these cells and nets.
+std::string toy_frame(const std::vector<std::string>& cells, const std::vector<std::string>& nets, const std::string& pins = "", int width = 16000,
+                      int height = 12800) {
   std::ostringstream d;
   d << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN crowd ;\nUNITS DISTANCE MICRONS 1000 ;\n"
-    << "DIEAREA ( 0 0 ) ( 16000 12800 ) ;\n";
-  for (int r = 0; r < 4; ++r) {
-    d << "ROW ROW_" << r << " toy 0 " << r * 3200 << (r % 2 ? " FS" : " N") << " DO 40 BY 1 STEP 400 0 ;\n";
+    << "DIEAREA ( 0 0 ) ( " << width << ' ' << height << " ) ;\n";
+  for (int r = 0; r < height / 3200; ++r) {
+    d << "ROW ROW_" << r << " toy 0 " << r * 3200 << (r % 2 ? " FS" : " N") << " DO " << width / 400 << " BY 1 STEP 400 0 ;\n";
   }
   for (const auto& [layer, step] : std::vector<std::pair<std::string, int>>{
            {"M1", 400},
@@ -2306,8 +2783,8 @@ std::string toy_frame(const std::vector<std::string>& cells, const std::vector<s
            {"M3", 400},
            {"M4", 800}
   }) {
-    d << "TRACKS X 200 DO " << (16000 - 200) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
-    d << "TRACKS Y 400 DO " << (12800 - 800) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+    d << "TRACKS X 200 DO " << (width - 200) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+    d << "TRACKS Y 400 DO " << (height - 800) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
   }
   d << "COMPONENTS " << cells.size() << " ;\n";
   for (const auto& cell : cells) {
@@ -2671,6 +3148,40 @@ TEST(RouteRepair, ThePlanJoinsARoutedNetWhereItsWiresBegin) {
   EXPECT_EQ(r.stat["partial_over_plan"], 0);
 }
 
+// The driver sits in a room that no wire can leave, too large for the check of closed pockets. A search from the sink finds that out only at
+// the end of its budget, so the budgets decide what the net costs: a few times the first one, not all that a search may take.
+TEST(RouteRepair, ANetWithItsWayClosedCostsAFewTimesItsFirstShortSearch) {
+  Router r;
+  r.opt.short_search = true;
+  r.opt.budget_retry_mult = 2;
+  r.opt.max_expand = 300000;
+  r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"},
+          write("room.def", toy_frame({"u0 toy_inv + PLACED ( 48000 48000 ) FS", "u1 toy_inv + PLACED ( 88000 48000 ) FS"}, {"( u0 Y ) ( u1 A )"}, "", 100000, 99200)));
+  const int lo = 40000, hi = 58000, thick = 2000;  // the walls of the room, on every layer
+  for (size_t l = 0; l < r.L.size(); ++l) {
+    for (size_t t = 0; t < r.L[l].tc.size(); ++t) {
+      const int at = r.L[l].tc[t];
+      if (at < lo - thick || at > hi + thick) {
+        continue;
+      }
+      if (at < lo || at > hi) {
+        r.block(int(l), int(t), lo - thick, hi + thick, -2);
+      } else {
+        r.block(int(l), int(t), lo - thick, lo, -2);
+        r.block(int(l), int(t), hi, hi + thick, -2);
+      }
+    }
+  }
+  r.resize_touched();
+  r.probe_skip.assign(r.nets.size(), 0);
+  r.keep_tracks.resize(r.nets.size());
+  r.leftovers = true;  // a repair pass: every attempt a connection can get
+  EXPECT_FALSE(r.route_net(0));
+  EXPECT_EQ(r.nets[0].fail_why, "budget");
+  EXPECT_GT(r.expansions, 3 * 12000);
+  EXPECT_LT(r.expansions, 12 * 2 * 13000);
+}
+
 TEST(RouteRepair, InPartsLeavesANetWithAFloatingCellAlone) {
   // Its cells would keep the sites that a repair gave them when the repair is undone, and their neighbours would not.
   Router r;
@@ -2724,5 +3235,52 @@ TEST(RouteRepair, ANetThatStepsAsideTwiceComesBackWhole) {
   EXPECT_TRUE(cut.empty());
   EXPECT_EQ(metal_of(r), metal);
   EXPECT_EQ(accesses(), pins);
+}
+
+// A wide search takes the room of its entries and a few slots for each, and the narrow one after it starts with few slots again.
+TEST(RouteTable, HoldsTheStatesOfOneSearch) {
+  Id_map<int> table;
+  std::unordered_map<int64_t, int> want;
+  std::mt19937_64 random(7);
+  for (const size_t states : {100u, 300000u, 50u}) {
+    table.clear();
+    want.clear();
+    std::vector<int64_t> order;
+    while (want.size() < states) {
+      const int64_t first = int64_t(random() >> 24) | (random() % 4 == 0 ? int64_t(1) << 61 : 0);
+      for (int64_t id = first; id < first + 20 && want.size() < states; ++id) {  // neighbours on a track
+        const int value = int(random() >> 40);
+        if (want.insert_or_assign(id, value).second) {
+          order.push_back(id);
+          ASSERT_EQ(table.find(id), nullptr);
+        }
+        table.at(id) = value;
+      }
+    }
+    ASSERT_EQ(table.live, states);
+    for (const auto& [id, value] : want) {
+      const int* held = table.find(id);
+      ASSERT_NE(held, nullptr);
+      ASSERT_EQ(*held, value);
+      ASSERT_EQ(table.find(id ^ int64_t(1) << 50), nullptr);
+    }
+    for (size_t i = 0; i < states; ++i) {
+      ASSERT_EQ(table.entry(i).id, order[i]);
+    }
+    EXPECT_LE(size_t(1) << table.bits, std::max<size_t>(4096, 4 * states));
+  }
+  EXPECT_LE(table.slots.size(), 4u * 300000);
+  EXPECT_LE(table.blocks.size() * 4096, 300000u + 4096);
+}
+
+TEST(RouteTable, AClearedStateStaysAwayWhenTheGenerationsStartAgain) {
+  Id_map<uint8_t> table;
+  table.at(5) = 1;
+  for (int i = 0; i < 70000; ++i) {
+    table.clear();
+    table.at(100) = 1;
+    ASSERT_FALSE(table.has(5)) << i;
+    ASSERT_TRUE(table.has(100)) << i;
+  }
 }
 }  // namespace

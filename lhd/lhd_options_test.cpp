@@ -212,7 +212,7 @@ TEST(LhdOptions, RemovedMapperNamespacesNameTheReplacement) {
 }
 
 TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
-  EXPECT_EQ(lhd::canonical_set_key("synth.route.hold_target_ps", "synth"), "synth.dr.hold_target_ps");
+  EXPECT_EQ(lhd::canonical_set_key("synth.route.hold_target_percent", "synth"), "synth.dr.hold_target_percent");
   EXPECT_EQ(lhd::canonical_set_key("synth.route.layers", "synth"), "synth.route.layers");
   EXPECT_EQ(lhd::canonical_set_key("synth.place.route.layer_adjustment", "synth"), "synth.gr.layer_adjustment");
   EXPECT_EQ(lhd::canonical_set_key("synth.place.ignore_tie", "synth"), "synth.place.debug_allow_no_tie_cell");
@@ -884,9 +884,9 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   Eprp_var::Eprp_dict labels;
   lhd::merge_mapper_sets(opts, "pass.bsyn", labels);
   EXPECT_EQ(labels.at("icg_fanout"), "0");
-  // Without the global-route realization a full placement keeps its buffers virtual (repeater model on); a flow
+  // Without the global-route realization the trees are built after GP, and the repeater model times them until then. A flow
   // without virtual buffers or buffer edits has nothing to model.
-  for (const auto& [key, value, held] : {
+  for (const auto& [key, value, modeled] : {
            std::tuple{              "place.legroute",   "false",  true},
            {      "place.legroute.verdict", "comfort",  true},
            {                  "place.mode",      "gp", false},
@@ -897,7 +897,7 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
     opts.sets.emplace_back(std::string("synth.") + key, value);
     EXPECT_EQ(resolved(data), "false") << key;
     EXPECT_EQ(resolved("place.virtual_buffers.gcell_plan"), "false") << key;
-    EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), held ? "true" : "false") << key;
+    EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), modeled ? "true" : "false") << key;
     EXPECT_EQ(resolved("dr.gcell_repair"), "false") << key;
     opts.sets.pop_back();
   }
@@ -908,6 +908,54 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
   opts.sets.back().second = "autoo";
   EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
+}
+
+// The default of these is off in a run that has nothing for them. A value that the user gives is always read.
+TEST(LhdOptions, ADefaultThatNeedsAClockTreeOrTheSizingIsOffWithoutIt) {
+  std::map<std::string, std::string> registered;
+  for (const auto& option : lhd::list_set_options()) {
+    registered[option.name] = option.default_value;
+  }
+  lhd::Options opts;
+  opts.command = "synth";
+  // Every option is at its registered default but those that start with `gone`.
+  const auto expect_off = [&](std::string_view gone, const std::string& why) {
+    for (const auto& [key, off] : lhd::steps::off_values()) {
+      ASSERT_TRUE(registered.contains(std::string(key))) << key;
+      EXPECT_EQ(lhd::synth_set(opts, key.substr(6)), key.starts_with(gone) ? off : registered.at(std::string(key))) << key << " " << why;
+      opts.sets.emplace_back(key, "given");
+      EXPECT_EQ(lhd::synth_set(opts, key.substr(6)), "given") << key << " " << why;
+      opts.sets.pop_back();
+    }
+  };
+  expect_off("synth.", "synthesis alone");
+  opts.sets = {
+      {"synth.place",    "true"},
+      {"synth.route",    "true"},
+      {  "synth.sdc", "top.sdc"}
+  };
+  expect_off("none", "placed, timed and routed");
+  for (const auto& [key, value, gone] : {
+           std::tuple{                         "synth.place",     "false",                   "synth."},
+           {                    "synth.clock.tree",     "false",        "synth.clock.tree."},
+           {               "synth.place.floorplan", "frame.def",        "synth.clock.tree."},
+           {            "synth.clock.tree.windows",     "false", "synth.clock.tree.window_"},
+           {                           "synth.sdc",          "",             "synth.place."},
+           {                        "synth.timing",     "false",             "synth.place."},
+           {                 "synth.timing.engine", "opentimer",             "synth.place."},
+           {                        "synth.mapper",       "abc",             "synth.place."},
+           {                  "synth.place.resize",     "false",             "synth.place."},
+           {             "synth.place.policy.fast",      "true",             "synth.place."}
+  }) {
+    opts.sets.emplace_back(key, value);
+    expect_off(gone, std::format("with {}={}", key, value));
+    opts.sets.pop_back();
+  }
+  // Without the route there is a clock tree only when the user asks for one.
+  opts.sets[1].second = "false";
+  expect_off("synth.clock.tree.", "without the route");
+  opts.sets.emplace_back("synth.clock.tree", "true");
+  expect_off("none", "with a clock tree and no route");
 }
 
 // A placed netlist cannot carry a native memory into a physical flow: `auto` folds memories to flops there, unless
@@ -1130,7 +1178,7 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {             "synth.place.repair_electrical.any_wns",   "true"},
            {              "synth.place.repair_electrical.sizing",   "true"},
            {        "synth.place.repair_electrical.fanout_limit",    "200"},
-           {       "synth.place.repair_electrical.split_wire_um",      "0"},
+           {       "synth.place.repair_electrical.split_wire_tracks",      "0"},
            {"synth.place.repair_electrical.fanout_limit.cluster",     "32"},
            {                     "synth.place.repair.iterations",      "3"},
            {                                "synth.place.resize",   "true"},
@@ -1138,14 +1186,27 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {             "synth.place.buffer_cleanup.max_fanout",    "256"},
            {                       "synth.place.virtual_buffers",   "true"},
            {          "synth.place.virtual_buffers.route_fanout",      "0"},
-           {                             "synth.place.path_size",      "0"},
+           {                         "synth.timing.local_sizing",   "auto"},
+           {                      "synth.timing.fast_candidates",   "auto"},
+           {                         "synth.timing.work_per_pin",   "auto"},
+           {                          "synth.timing.driver_load",  "total"},
+           {                         "synth.timing.default_arcs",  "false"},
+           {                         "synth.timing.clock_credit", "same_edge"},
+           {                       "synth.timing.window_percent",     "15"},
+           {                     "synth.timing.max_cell_percent",     "15"},
+           {                   "synth.backsynth.virtual_buffers",   "auto"},
+           {                      "synth.backsynth.cell_batches",     "32"},
+           {          "synth.place.virtual_data_buffers.realize",   "auto"},
+           {                "synth.place.virtual_buffers.replan",      "4"},
+           {                             "synth.place.path_size",   "auto"},
+           {                       "synth.place.path_size.moves",  "false"},
            {                          "synth.clock.gate_flatten",   "true"},
-           {                                  "synth.place.halo",   "auto"},
+           {                                  "synth.place.halo_tracks",   "auto"},
            {                         "synth.place.fp.pin_adjust",   "true"},
            {                      "synth.place.macro.pin_adjust",   "true"},
            {                    "synth.place.macro.fixed_access", "tracks"},
-           {                       "synth.place.macro.edge_snap",   "auto"},
-           {                       "synth.place.macro.row_strip",   "auto"},
+           {                       "synth.place.macro.edge_snap_tracks",   "auto"},
+           {                       "synth.place.macro.row_strip_tracks",   "auto"},
            {                      "synth.place.macro.dead_space",    "off"},
            {                   "synth.place.macro.refine.rounds",      "0"},
            {                          "synth.place.macro.anchor",  "false"},
@@ -1167,12 +1228,20 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                             "synth.merge_registers",   "true"},
            {                            "synth.place.io_resynth",      "5"},
            {               "synth.clock.tree.compact_gate_forks",   "true"},
-           {                   "synth.clock.tree.bypass_buffers",  "false"},
-           {                     "synth.clock.tree.window_split",  "false"},
-           {                           "synth.place.meet_limits",    "off"},
-           {                          "synth.place.recover_area",    "off"},
+           {                   "synth.clock.tree.bypass_buffers",   "true"},
+           {                       "synth.clock.tree.gate_sizes",  "false"},
            {            "synth.clock.tree.time_inverted_capture",  "false"},
-           {                 "synth.clock.tree.window_hold_loss",      "0"},
+           {                     "synth.clock.tree.window_split",   "true"},
+           {                          "synth.clock.tree.windows",   "true"},
+           {                 "synth.clock.tree.window_hold_loss",    "0.2"},
+           {                 "synth.clock.tree.leaf_drive_steps",      "4"},
+           {                       "synth.clock.tree.fast_trunk",   "true"},
+           {                          "synth.clock.tree.balance",   "auto"},
+           {                            "synth.clock.tree.cells",    "all"},
+           {                         "synth.clock.tree.after_gr",  "false"},
+           {                           "synth.place.meet_limits",     "20"},
+           {              "synth.place.virtual_buffers.after_gr",   "auto"},
+           {                          "synth.place.recover_area",      "2"},
            {                                "synth.dr.post_size",  "false"},
            {                         "synth.dr.post_size_rounds",      "2"},
            {                      "synth.dr.retry_failed_branch",   "true"},
@@ -1184,24 +1253,31 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                            "synth.dr.verify_repair",      "3"},
            {                        "synth.place.channel_refine",   "true"},
            {                         "synth.dr.shared_pin_first",      "0"},
-           {                      "synth.dr.post_size_target_ps",      "0"},
+           {                      "synth.dr.post_size_target_percent",      "0"},
            {                          "synth.dr.post_size_cells",    "100"},
+           {                         "synth.dr.post_size_trials",      "0"},
            {                              "synth.dr.hold_repair",   "true"},
            {                       "synth.dr.hold_repair_rounds",      "3"},
            {                       "synth.dr.hold_on_incomplete",  "false"},
            {                      "synth.dr.hold_skip_unfixable",  "false"},
-           {                         "synth.dr.hold_min_gain_ps",      "0"},
+           {                         "synth.dr.hold_min_gain_percent",      "0"},
            {                       "synth.dr.hold_min_gain_frac",      "0"},
-           {                           "synth.dr.hold_target_ps",     "10"},
-           {                     "synth.dr.hold_setup_margin_ps",     "10"},
+           {                           "synth.dr.hold_target_percent",     "1"},
+           {                     "synth.dr.hold_setup_margin_percent",     "1"},
            {                           "synth.dr.hold_max_chain",     "16"},
            {                           "synth.dr.hold_min_share",      "2"},
            {                           "synth.dr.hold_max_cells",      "0"},
            {                      "synth.dr.hold_route_attempts",      "8"},
            {                            "synth.dr.hold_keep_wns",   "true"},
            {                       "synth.dr.hold_max_area_frac",   "0.05"},
-           {                  "synth.dr.hold_setup_tolerance_ps",      "1"},
-           {                              "synth.dr.hold_buffer",   "auto"}
+           {                  "synth.dr.hold_setup_tolerance_percent",      "0.1"},
+           {                           "synth.dr.hold_path_setup",  "false"},
+           {                              "synth.dr.hold_buffer",   "auto"},
+           {                                "synth.dr.fill_cost",      "0"},
+           {                               "synth.dr.space_frac",      "0"},
+           {                               "synth.dr.drive_cost",  "false"},
+           {                             "synth.dr.short_search",  "false"},
+           {                        "synth.dr.budget_retry_mult",     "10"}
   }) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
@@ -1214,7 +1290,7 @@ TEST(LhdOptions, AutomaticValuesAreSpelledAuto) {
   const auto listed = lhd::list_set_options();
   for (const auto* key : {"synth.place.gui.explore.memory_gb", "synth.place.gui.explore.session_memory_gb", "synth.place.gui.explore.timeout.t1",
                           "synth.place.fp.color_minimum", "synth.place.macro.filler_fraction", "synth.place.local_density_target",
-                          "synth.place.region.boundarypins.pitch_um", "synth.place.preroute.hold_margin", "synth.block_size"}) {
+                          "synth.place.region.boundarypins.pitch_tracks", "synth.place.preroute.hold_margin_percent", "synth.block_size"}) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
     EXPECT_EQ(option->default_value, "auto") << key;
@@ -1279,7 +1355,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {        "synth.place.legroute.plan.route_model",         "legacy"},
       {     "synth.place.legroute.plan.route_interval",             "50"},
       {     "synth.place.legroute.plan.route_net_pops",           "2000"},
-      { "synth.place.legroute.plan.max_degradation_ps",            "off"},
+      { "synth.place.legroute.plan.max_degradation_percent",            "off"},
       {        "synth.place.legroute.plan.local_tiles",              "0"},
       {           "synth.place.legroute.plan.net_pops",         "100000"},
       {        "synth.place.legroute.plan.max_inflate",            "1.5"},
@@ -1387,7 +1463,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
 TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
   const auto listed = lhd::list_set_options();
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
-           {                    "synth.place.macro.channel",        "auto"},
+           {                    "synth.place.macro.channel_tracks",        "auto"},
            {                        "synth.place.macro.pdn",        "auto"},
            {                 "synth.place.macro.pdn_origin",        "core"},
            {                               "synth.place.fp",        "auto"},
@@ -1397,7 +1473,7 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
            {               "synth.place.fp.auto.candidates",        "true"},
            {                "synth.place.fp.auto.tolerance",        "0.05"},
            {               "synth.place.macro.fixed_access",      "tracks"},
-           {                  "synth.place.macro.edge_snap",        "auto"},
+           {                  "synth.place.macro.edge_snap_tracks",        "auto"},
            {                 "synth.place.macro.dead_space",         "off"},
            {              "synth.place.macro.refine.rounds",           "0"},
            {          "synth.place.macro.refine.iterations",          "30"},
@@ -1422,7 +1498,7 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
            {          "synth.place.macro.anchor.milestones",    "0.15,0.1"},
            {"synth.place.macro.anchor.dead_space_refreshes",           "2"},
            {                             "synth.place.area",       "fixed"},
-           {                             "synth.place.halo",        "auto"},
+           {                             "synth.place.halo_tracks",        "auto"},
   }) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
@@ -1432,14 +1508,14 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
   lhd::Options opts;
   opts.command = "synth";
   opts.sets = {
-      {    "synth.place.macro.edge_snap",   "off"},
+      {    "synth.place.macro.edge_snap_tracks",   "off"},
       {   "synth.place.macro.dead_space",   "off"},
       {"synth.place.macro.refine.rounds",     "0"},
       {       "synth.place.macro.anchor", "false"},
   };
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
   opts.sets = {
-      {    "synth.place.macro.edge_snap", "auto"},
+      {    "synth.place.macro.edge_snap_tracks", "auto"},
       {   "synth.place.macro.dead_space", "auto"},
       {"synth.place.macro.refine.rounds",    "1"},
       {       "synth.place.macro.anchor", "true"},

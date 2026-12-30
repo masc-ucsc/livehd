@@ -54,6 +54,7 @@ void place_impl::isolate_trial(Options& o) {
   o.chunk_seed_cache = "off";
   o.growth_remap = {};
   o.learn.reset();
+  o.difficulties.reset();
   if (o.calibration) {
     o.calibration = std::make_shared<Calibration>(*o.calibration);
   }
@@ -99,7 +100,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   const auto& tech = options.technology().lef;
   const auto hard = std::ranges::count_if(macro.floorplan.components, [&](const auto& c) {
     const auto m = tech.macros.find(c.macro);
-    return m != tech.macros.end() && ph::hard_macro(m->second);
+    return m != tech.macros.end() && ph::hard_macro(m->second) && c.place.status != Status::FIXED && c.place.status != Status::LOCKED;
   });
   if (hard < (options.arrangement_search == "true" ? 1 : 2)) {
     return;
@@ -113,7 +114,9 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   Explore_scope explore_scope(options);
   const flow_trace::Step search_step("arrangement_search");
   const flow_trace::Stages candidate_stages(false);
-  using Slack = std::pair<double, double>;
+  struct Slack {
+    double wns_ps = 0, tns_ps = 0, critical_path_ps = 0;
+  };
   struct Score {
     unsigned iterations = 0;
     std::optional<Slack> slack;
@@ -127,7 +130,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
     if (!t.wns || !std::isfinite(*t.wns * t.time_unit_ps)) {
       return std::nullopt;
     }
-    return Slack{*t.wns * t.time_unit_ps, t.tns && std::isfinite(*t.tns) ? *t.tns * t.time_unit_ps : 0.};
+    return Slack{*t.wns * t.time_unit_ps, t.tns && std::isfinite(*t.tns) ? *t.tns * t.time_unit_ps : 0., t.critical_path_ps()};
   };
   const auto clock = [] { return std::chrono::steady_clock::now(); };
   const auto since = [&](auto t0) { return std::chrono::duration<double>(clock() - t0).count(); };
@@ -177,7 +180,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
     if (by_hpwl) {
       return a.hpwl() > 0 && b.hpwl() > 0 && b.hpwl() < a.hpwl() * (1 - options.arrangement_search_margin_pct / 100);
     }
-    return a.slack() && b.slack() && b.slack()->first > a.slack()->first + options.arrangement_search_margin_ps;
+    return a.slack() && b.slack() && b.slack()->wns_ps > a.slack()->wns_ps + options.arrangement_search_margin.ps(a.slack()->critical_path_ps);
   };
   const auto root = macro_options.output_dir + "/explore";
   std::vector<Trial> trials;
@@ -228,7 +231,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
         t.scores = score(r, dir, dir);
         if (!by_hpwl && !t.slack()) {
           t.error = "no constrained setup slack";
-        } else if (better(trials.front(), t) && (best == 0 || (by_hpwl ? t.hpwl() < trials[best].hpwl() : t.slack()->first > trials[best].slack()->first))) {
+        } else if (better(trials.front(), t) && (best == 0 || (by_hpwl ? t.hpwl() < trials[best].hpwl() : t.slack()->wns_ps > trials[best].slack()->wns_ps))) {
           // beats free by the margin and every earlier generator outright
           best = trials.size();
           selected = name;
@@ -252,9 +255,9 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   const auto slack = [&](const char* wns, const char* tns, const std::optional<Slack>& s) {
     w.Key(wns);
-    s ? w.Double(s->first) : w.Null();
+    s ? w.Double(s->wns_ps) : w.Null();
     w.Key(tns);
-    s ? w.Double(s->second) : w.Null();
+    s ? w.Double(s->tns_ps) : w.Null();
   };
   w.StartObject();
   w.Key("schema_version");
@@ -268,7 +271,7 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   w.Key("metric");
   w.String(options.arrangement_search_metric.c_str());
   w.Key("margin_ps");
-  w.Double(options.arrangement_search_margin_ps);
+  w.Double(options.arrangement_search_margin.ps(trials.front().slack().value_or(Slack{}).critical_path_ps));
   w.Key("margin_pct");
   w.Double(options.arrangement_search_margin_pct);
   w.Key("candidates");
@@ -312,10 +315,38 @@ static void search_macro_arrangements(hhds::Graph& source, const Options& option
   std::string line;
   for (const auto& t : trials) {
     const auto s = t.slack();
-    line += t.error.empty() ? std::format(" {} hpwl {:.4g} um wns {} ps ({:.0f} s)", t.name, t.hpwl(), s ? std::format("{:.1f}", s->first) : "-", t.seconds)
+    line += t.error.empty() ? std::format(" {} hpwl {:.4g} um wns {} ps ({:.0f} s)", t.name, t.hpwl(), s ? std::format("{:.1f}", s->wns_ps) : "-", t.seconds)
                             : std::format(" {} -- ({})", t.name, t.error);
   }
   livehd::diag::stat("pass.place", "macro-explore", "progress").msg("macro plan explore: selected {};{}", selected, line).emit();
+}
+// The hard macros of a design, by occurrence and not by definition body, and those that its floorplan has fixed.
+struct Macro_count {
+  size_t all = 0, fixed = 0;
+};
+static Macro_count count_macros(hhds::Graph& source, const Options& options) {
+  const auto& tech = options.technology().lef;
+  auto policy = [&](const hhds::Instance_site& site) {
+    return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
+  };
+  Macro_count count;
+  const auto hierarchy = source.grouped_hierarchy(hhds::Hierarchy_policy{policy});
+  for (const auto& occurrence : hierarchy.nodes()) {
+    const auto node = occurrence.base_node();
+    if (auto io = node.get_subnode_io()) {
+      const auto m = tech.macros.find(std::string(io->get_name()));
+      count.all += m != tech.macros.end() && ph::hard_macro(m->second);
+    } else if (gu::type_op_of(node) == Ntype_op::Memory) {
+      ++count.all;
+    }
+  }
+  if (count.all && !options.floorplan.empty() && !options.own_frame) {
+    for (const auto& c : ph::read_def(options.floorplan).components) {
+      const auto m = tech.macros.find(c.macro);
+      count.fixed += (c.place.status == Status::FIXED || c.place.status == Status::LOCKED) && m != tech.macros.end() && ph::hard_macro(m->second);
+    }
+  }
+  return count;
 }
 static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, const Options& requested, const std::function<void()>& release_source) {
   if (area_fit_applies(requested)) {  // place.area=auto: the smallest routable region of the imported core
@@ -392,23 +423,22 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   if (options.final_iterations < 0) {
     throw std::invalid_argument("invalid final cell iteration budget");
   }
-  bool stage_macros = false;
-  if (!options.fp_place && options.full && !options.timing_seed && !options.cell_stage && !options.lefs.empty()) {
-    const auto technology = options.technology().lef;
+  bool blocks = false, soft = false;
+  if (options.full && !options.cell_stage && !options.timing_seed && !options.lefs.empty()) {
+    const auto& technology = options.technology().lef;
     for (const auto& graph : source.definitions().graphs()) {
       for (auto node : graph->body().nodes()) {
-        if (gu::type_op_of(node) == Ntype_op::Memory) {
-          stage_macros = true;
-        }
+        blocks |= gu::type_op_of(node) == Ntype_op::Memory;
         if (auto io = node.get_subnode_io()) {
-          const auto found = technology.macros.find(std::string(io->get_name()));
-          if (found != technology.macros.end() && !found->second.klass.starts_with("CORE")) {
-            stage_macros = true;
+          if (const auto found = technology.macros.find(std::string(io->get_name())); found != technology.macros.end()) {
+            blocks |= !found->second.klass.starts_with("CORE");
+            soft |= ph::soft_block(found->second);
           }
         }
       }
     }
   }
+  const bool stage_macros = blocks && !options.fp_place && !options.cell_stage;
   if (options.cell_halo && !options.cell_stage && !options.fp_place && !stage_macros && !options.timing_seed && !options.retain_placement) {
     *resolved_options = final_cell_options(options);  // CORE-only solve has no macro-spacing ambiguity.
   }
@@ -432,40 +462,19 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     }
     return place_single(source, library, macro_options, release_source);
   }
-  // One memory needs a legal location, but no relative macro arrangement.
-  // Count actual occurrences, not definition bodies in a repeated hierarchy.
-  bool singleton = false;
-  if (stage_macros && !options.fp_place && options.learn && !options.learn->started && !options.previous) {
-    const auto& tech = options.technology().lef;
-    auto policy = [&](const hhds::Instance_site& site) {
-      return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
-    };
-    const auto hierarchy = source.grouped_hierarchy(hhds::Hierarchy_policy{policy});
-    unsigned count = 0;
-    for (const auto& occurrence : hierarchy.nodes()) {
-      const auto node = occurrence.base_node();
-      if (auto io = node.get_subnode_io()) {
-        const auto m = tech.macros.find(std::string(io->get_name()));
-        if (m != tech.macros.end() && ph::soft_block(m->second)) {
-          count = 2;  // needs deferred cell legalization
-          break;
-        }
-        count += m != tech.macros.end() && ph::hard_macro(m->second);
-      } else if (gu::type_op_of(node) == Ntype_op::Memory) {
-        ++count;
-      }
-      if (count > 1) {
-        break;
-      }
-    }
-    singleton = count == 1;
+  // One memory needs a legal location, but no relative macro arrangement. Macros that the floorplan has fixed need neither.
+  Macro_count macros;
+  if (stage_macros && options.learn && !options.learn->started && !options.previous) {
+    macros = count_macros(source, options);
   }
+  const bool singleton = macros.all == 1 && !soft;
+  const bool fixed_frame = macros.all > 1 && macros.fixed == macros.all && !soft;
   if ((!stage_macros || singleton) && !options.fp_place && options.learn && !options.learn->started) {
     auto chosen = options;
     if (singleton && chosen.final_iterations) {
       chosen.iterations = chosen.final_iterations;
     }
-    if (learn_placement(source, chosen) && (!singleton || chosen.learned_seed)) {
+    if (learn_start(source, chosen)) {
       chosen.completed_stage = Placement_stage::final;
       return place_single(source, library, chosen, release_source);
     }
@@ -478,23 +487,11 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   auto macro_options = options;
   macro_options.final_cells = false;
   macro_options.completed_stage = Placement_stage::macro;
-  if (!options.lefs.empty()) {
+  if (soft) {
     // Soft blocks cannot be row-legalized: macro planning defers its cell legalization/detail, and the
     // final cell pass re-places every cell and soft block from the macro-stage GP seed anyway.
-    const auto& technology = options.technology().lef;
-    bool soft = false;
-    for (const auto& graph : source.definitions().graphs()) {
-      for (auto node : graph->body().nodes()) {
-        if (auto io = node.get_subnode_io()) {
-          const auto found = technology.macros.find(std::string(io->get_name()));
-          soft |= found != technology.macros.end() && ph::soft_block(found->second);
-        }
-      }
-    }
-    if (soft) {
-      macro_options.macro_legalize_cells = false;
-      macro_options.macro_detailed_place = false;
-    }
+    macro_options.macro_legalize_cells = false;
+    macro_options.macro_detailed_place = false;
   }
   macro_options.cache_dir.clear();
   if (screen) {
@@ -587,11 +584,18 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     cell_options.iterations = options.final_iterations ? options.final_iterations : options.iterations;
     return cell_options;
   };
-  // Probe in scratch before the production macro solve. Only the selected
-  // sparse seed crosses this boundary. Production keeps its full GP budget.
-  const bool learned = learn_placement(source, macro_options, final_input);
-  auto macro_library = std::make_unique<hhds::GraphLibrary>();
-  auto macro = place_single(source, *macro_library, macro_options);
+  Macro_stage stage;
+  stage.solve = [&](hhds::GraphLibrary& result, const Options& settings) { return place_single(source, result, settings); };
+  // Probe in scratch before the production solve of movable macros. Only the
+  // selected sparse seed crosses this boundary. Production keeps its full GP
+  // budget. With fixed macros the stage is itself the start of the cells.
+  const bool learned = fixed_frame ? learn_start(source, macro_options, &stage) : learn_macros(source, macro_options, final_input);
+  if (!stage.placed) {
+    stage.library = std::make_unique<hhds::GraphLibrary>();
+    stage.placed = stage.solve(*stage.library, macro_options);
+  }
+  auto& macro = *stage.placed;
+  auto& macro_library = stage.library;
   if (!macro.kept_macros && !learned) {
     search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
   }
@@ -630,13 +634,13 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   }
   int fixed_macros = 0;
   auto cell_options = final_input(macro, macro_options.output_dir, fixed_macros);
+  if (learned && fixed_frame) {
+    after_quick_solve(cell_options);
+  }
   if (channels.cell_halo) {
     cell_options.cell_halo = channels.cell_halo;
     cell_options.legroute_options.macro_halos = channels.macro_halos;
     cell_options = final_cell_options(cell_options);
-  }
-  if (options.learn && !options.learn->started && !macro.kept_macros && !fixed_macros) {
-    learn_placement((macro.fp_resized_cells || macro.fp_repair_edits) ? *macro.graph : source, cell_options);
   }
   if (fixed_macros && options.on_macro_handoff) {
     options.on_macro_handoff(cell_options);

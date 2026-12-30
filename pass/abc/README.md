@@ -625,10 +625,10 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `threads` | maximum ABC workers (`0` = automatic cap of 8 or available CPUs when fewer); `lhd synth` sets this through `abc.threads`, which defaults to `0` | `1` |
 | `block_size` | CSKA/CLA block width (`synth.block_size`; `auto` derives it from the width) | `auto` |
 | `multiplier` | `auto` starts with `tdm`. An explicit `array`, `tree`, `csa`, `tdm` (alias `sn`) or `dadda` locks the multiplier family | `auto` |
-| `delay` / `load` | the timing BUDGET in ps / the load: `{D}` / `{L}` expand to the full flag (`-D <val>` / `-L <val>`) when set, to nothing when empty — `&nf {D}` needs `-D`, a bare value is silently ignored by ABC. `delay` is also the target the built-in objective sizes to and judges the area candidate against (see below); `{B}` is the per-region budget (`delay` minus `reg_margin` when the region holds flops) as `-D <ps>` | empty |
+| `delay` / `load` | the timing BUDGET in ps / the load: `{D}` / `{L}` expand to the full flag (`-D <val>` / `-L <val>`) when set, to nothing when empty — `&nf {D}` needs `-D`, a bare value is silently ignored by ABC. `delay` is also the target the built-in objective sizes to and judges the area candidate against (see below); `{B}` is the per-region budget (`delay` minus `reg_margin_percent` when the region holds flops) as `-D <ps>` | empty |
 | `synth.area_relax` | max percent of a MET delay budget to trade back for area, via ABC's `&nf -R` (bounded by the real slack too); `0` disables that remap — see below; shared with BSYN | `100` |
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
-| `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables, a number = that many ps, `0` = no margin — see below | `auto` |
+| `reg_margin_percent` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables, a number = that percentage of the region delay budget, `0` = no margin — see below | `auto` |
 | `synth.boundary` (shared with BSYN) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
 | `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_data_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
 | `fanout_replicate` | `synth.fanout.replicate`: replicas allowed per register whose Q fans out past `max_fanout` (0 to 64), added before the regions are cut and only when the logic after Q is deeper than the logic before D (see "Fanout buffering and placement" in pass/synth/README.md). Region inputs are always fanout-treed (the former `boundary_buffer` is retired): a crossing net's region keeps its share of `max_fanout`, a primary input's the whole cap | `0` |
@@ -687,7 +687,7 @@ Two caveats, both about `{D}` itself:
   per-output required time would still have to come from ABC's
   `read_constr`/`Scl_Con` channel.
 
-### A budget is a budget in BOTH directions (`reg_margin`, `area_relax`, `area_flow`)
+### A budget is a budget in BOTH directions (`reg_margin_percent`, `area_relax`, `area_flow`)
 
 Because `&nf -D` is inert, the built-in flow used to map every region for
 **minimum delay** and then keep it, no matter how much timing slack the target
@@ -699,7 +699,7 @@ speed nothing asked for.
 period OpenSTA checks also pays the launch flop's clk→Q and the capture flop's
 setup. Measured on the lhdtrack netlists (OpenSTA minus the SCL comb delay), that
 overhead is close to the mapped flop's clk→Q plus setup. So a region that holds flops gets the budget `delay −
-reg_margin`, where `reg_margin=auto` reads the mapped DFF cell's clk→Q
+reg_margin_percent`, where `reg_margin_percent=auto` reads the mapped DFF cell's clk→Q
 (`cell_rise`/`cell_fall` of the CLK `rising_edge` arc at zero clock slew and
 the middle load) plus setup (`setup_rising` `rise/fall_constraint`, table
 center) off its Liberty timing tables, scaled by `time_unit` to ps

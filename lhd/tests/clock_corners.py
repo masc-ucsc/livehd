@@ -45,7 +45,7 @@ settings = [
     "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
-    *placement(),
+    *placement(hold=0.8),
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80" if sys.argv[1:] == ["data"] else "synth.place.iterations=60",
@@ -105,7 +105,7 @@ def run(scale, warm, damage=None, late_data=False):
         "--set", "synth.clock.fallback.plan_first=true",
         # Late data leaves bypass at 9.65 or 10.15 ps across builds.
         # Keep both below the reserve while keep has over 24 ps.
-        *(["--set", "synth.clock.fallback.hold_ps=1.5"] if late_data else []),
+        *(["--set", "synth.clock.fallback.hold_percent=0.6"] if late_data else []),
         *[arg for value in settings for arg in ("--set", value)],
     ]
     proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "macro_clearance.hpp"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,14 @@ public:
     }
     d.net_weights.assign(nets.size(), 1);
     d.net_mask.assign(nets.size(), 1);
+  }
+  void macro(double x, double y, double w, double h) {
+    d.node_x.push_back(x);
+    d.node_y.push_back(y);
+    d.node_size_x.push_back(w);
+    d.node_size_y.push_back(h);
+    d.node_macro.push_back(1);
+    d.flat_node2pin_start.push_back(d.flat_node2pin_start.back());
   }
   // The second pin of this net is late: it pulls its driver.
   void pull(size_t net, double weight) {
@@ -110,6 +119,54 @@ TEST(MacroClearance, AWideCellStaysOffTheMacroBesideItsBin) {
   EXPECT_EQ(clear_macros(floor.d, .7), 1u);
   const double x = floor.d.node_x[0], y = floor.d.node_y[0];
   EXPECT_TRUE(x + 10 <= 32 || x >= 64 || y + 2 <= 32 || y >= 64) << x << ' ' << y;
+}
+
+// Only the macros near a cell are looked at. None may be missed, whatever their sizes, and the cell may be wider than a small macro.
+TEST(MacroClearance, AmongManyMacrosEveryCellEndsBesideAllOfThem) {
+  std::vector<std::pair<double, double>> cells;
+  for (int i = 0; i < 400; ++i) {
+    cells.emplace_back(i * 211 % 620, i * 97 % 620);
+  }
+  Floor floor(cells, {});
+  floor.d.layout.xh = floor.d.layout.yh = 640;
+  for (size_t i = 0; i < cells.size(); i += 3) {
+    floor.d.node_size_x[i] = 20;
+  }
+  for (int r = 0; r < 9; ++r) {
+    for (int c = 0; c < 9; ++c) {
+      if (r > 0 || c > 0) {  // the first one is there
+        floor.macro(32 + 64 * c, 32 + 64 * r, 4 + (7 * c + 3 * r) % 40, 4 + (5 * r + c) % 40);
+      }
+    }
+  }
+  floor.macro(8, 610, 600, 6);  // along the whole core
+  const auto on_any = [&](size_t cell) {
+    const auto& d = floor.d;
+    for (size_t m = cells.size(); m < d.node_x.size(); ++m) {
+      if (d.node_x[cell] < d.node_x[m] + d.node_size_x[m] && d.node_x[cell] + d.node_size_x[cell] > d.node_x[m]
+          && d.node_y[cell] < d.node_y[m] + d.node_size_y[m] && d.node_y[cell] + d.node_size_y[cell] > d.node_y[m]) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto before = floor.d;
+  std::vector<size_t> on;
+  for (size_t i = 0; i < cells.size(); ++i) {
+    if (on_any(i)) {
+      on.push_back(i);
+    }
+  }
+  ASSERT_GT(on.size(), 50u);
+  ASSERT_LT(on.size(), 350u);
+  EXPECT_EQ(clear_macros(floor.d, .7), on.size());
+  for (size_t i = 0; i < cells.size(); ++i) {
+    EXPECT_FALSE(on_any(i)) << i << ' ' << floor.d.node_x[i] << ' ' << floor.d.node_y[i];
+    if (!std::ranges::binary_search(on, i)) {
+      EXPECT_EQ(floor.d.node_x[i], before.node_x[i]);
+      EXPECT_EQ(floor.d.node_y[i], before.node_y[i]);
+    }
+  }
 }
 
 TEST(MacroClearance, ACellLeavesTowardsItsNets) {
@@ -210,7 +267,8 @@ TEST(MacroClearance, OnlyTheInitialPlacementLeavesASoftBlockage) {
   const std::vector<std::pair<int, int>> nets{
       {2, 3}
   };
-  const std::vector<bool> late{false, true, true, false};
+  Late_cells late;
+  late.cell = {false, true, true, false};
   Floor soft(cells, nets);
   soft.block(80, Mask::soft);
   EXPECT_EQ(clear_macros(soft.d, .7, late), 2u);
@@ -224,11 +282,75 @@ TEST(MacroClearance, OnlyTheInitialPlacementLeavesASoftBlockage) {
   EXPECT_EQ(clear_macros(all.d, .7), 3u);
   Floor hard(cells, nets);
   hard.block(80, Mask::hard);
+  late.closed.push_back({64, 32, 80, 64});
   EXPECT_EQ(clear_macros(hard.d, .7, late), 3u);
   for (size_t i = 0; i < 3; ++i) {
     const double x = hard.d.node_x[i], y = hard.d.node_y[i];
     EXPECT_TRUE(x + 2 <= 32 || x >= 80 || y + 2 <= 32 || y >= 64) << i << ": " << x << ' ' << y;
   }
+}
+
+// The halo keeps space for the wires to the pins of the macro. The clock tree and the repeaters of long wires have to pass there, and
+// global placement keeps the other cells out. Only the macro itself is in the way of these cells.
+TEST(MacroClearance, LateCellsStayInTheHalo) {
+  Floor floor(
+      {
+          {66, 47}, // logic
+          {66, 40}, // a clock buffer in the halo
+          {64, 50}, // a repeater right beside the macro
+          {63, 60}, // one that overlaps the macro
+          {90, 50}
+  },
+      {{0, 4}});
+  floor.d.node_halo_x.assign(floor.d.node_x.size(), 0);
+  floor.d.node_halo_y.assign(floor.d.node_x.size(), 0);
+  floor.d.node_halo_x.back() = floor.d.node_halo_y.back() = 8;
+  Late_cells late;
+  late.cell = {false, true, true, true, false};
+  EXPECT_EQ(clear_macros(floor.d, .7, late), 2u);
+  EXPECT_FALSE(floor.on_macro(0, 8));
+  EXPECT_EQ(floor.d.node_x[1], 66);
+  EXPECT_EQ(floor.d.node_x[2], 64);
+  EXPECT_EQ(floor.d.node_x[3], 64) << "it only leaves the macro";
+  // A place without sites in the halo is closed for them too.
+  late.closed.push_back({64, 32, 70, 45});
+  EXPECT_EQ(clear_macros(floor.d, .7, late), 1u);
+  EXPECT_TRUE(floor.d.node_x[1] >= 70 || floor.d.node_y[1] >= 45) << floor.d.node_x[1] << ' ' << floor.d.node_y[1];
+}
+
+// Where the legalizer keeps the halos free of every cell, a late cell has to move before anything measures it there. A soft blockage still
+// only keeps the initial placement out.
+TEST(MacroClearance, LateCellsLeaveAHaloThatTheLegalizerCloses) {
+  Floor floor(
+      {
+          {66, 40},
+          {84, 40}
+  },
+      {});
+  floor.block(90, DreamPlace::native::PlacementMask::soft);
+  floor.d.node_halo_x.assign(floor.d.node_x.size(), 0);
+  floor.d.node_halo_x[2] = 8;  // of the macro
+  floor.d.node_halo_y = floor.d.node_halo_x;
+  Late_cells late;
+  late.cell = {true, true};
+  late.halos = false;
+  EXPECT_EQ(clear_macros(floor.d, .7, late), 1u);
+  EXPECT_FALSE(floor.on_macro(0, 8)) << floor.d.node_x[0] << ' ' << floor.d.node_y[0];
+  EXPECT_EQ(floor.d.node_x[1], 84);
+  // The wider side of a halo is an exclusion beside the macro.
+  Floor wide(
+      {
+          {66, 40},
+          {84, 40}
+  },
+      {});
+  wide.block(80, DreamPlace::native::PlacementMask::hard);
+  late.halos = true;
+  EXPECT_EQ(clear_macros(wide.d, .7, late), 0u);
+  late.halos = false;
+  EXPECT_EQ(clear_macros(wide.d, .7, late), 1u);
+  EXPECT_TRUE(wide.d.node_y[0] + 2 <= 32 || wide.d.node_y[0] >= 64 || wide.d.node_x[0] >= 80) << wide.d.node_x[0] << ' ' << wide.d.node_y[0];
+  EXPECT_EQ(wide.d.node_x[1], 84);
 }
 
 TEST(MacroClearance, KeepsTheHaloTheDensityAndTheAllowedArea) {

@@ -755,7 +755,7 @@ TEST(RoutingOccupancy, PowerGridReuseMatchesRebuildAndRefreshesPinOwnership) {
         "pair", {{"M1", {-10, -10, 10, 10}}, {"V1", {-5, -5, 5, 5}}, {"M2", {-12, -8, 12, 8}}},
          {}
     });
-    selected_frame.special_nets.front().wires.front().paths.front().steps.push_back(Route_via{"pair"});
+    selected_frame.special_nets.front().wires.edit().front().paths.front().steps.push_back(Route_via{"pair"});
     const auto all = canonical(routing_occupancy(selected_tech, selected_frame, 64));
     for (const std::string layer : {"M1", "M2", "V1"}) {
       auto expected = all;
@@ -776,7 +776,7 @@ TEST(RoutingOccupancy, PowerGridReuseMatchesRebuildAndRefreshesPinOwnership) {
   EXPECT_EQ(trial.query("M1", {110, 220, 130, 240}, 0, "old").size(), 1);
   EXPECT_TRUE(trial.query("M2", {0, 990, 1000, 1010}, 0, "VDD").empty());
   auto changed = frame;
-  changed.special_nets.front().wires.front().paths.front().width = 22;
+  changed.special_nets.front().wires.edit().front().paths.front().width = 22;
   EXPECT_THROW(routing_occupancy(tech, changed, 64, {}, &seed), std::invalid_argument);
   changed = frame;
   changed.vias.push_back({"new_via", {}, {}});
@@ -809,7 +809,7 @@ TEST(RoutingOccupancy, PowerGridRejectsUnknownPathAndViaLayers) {
   Floorplan frame;
   frame.special_nets.push_back({"VDD", {}, {{"FIXED", {{"missing", 20, {}, {Route_point{0, 100, 0}, Route_point{200, 100, 0}}}}}}, "POWER"});
   EXPECT_THROW((Routing_power_grid(tech, frame, 64)), std::runtime_error);
-  auto& path = frame.special_nets.front().wires.front().paths.front();
+  auto& path = frame.special_nets.front().wires.edit().front().paths.front();
   path.layer = "M2";
   path.steps.push_back(Route_via{"pair"});
   frame.vias.push_back({

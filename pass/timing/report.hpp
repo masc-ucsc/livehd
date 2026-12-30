@@ -31,11 +31,11 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
 class Star_estimate {
 public:
   Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {},
-                std::span<const physical::Place> places = {});
+                std::span<const physical::Place> places = {}, std::span<const uint8_t> retired = {});
   // Assign each appended trial cell to the color and the place of the one it replaces. The baseline color areas stay fixed during a trial.
   void inherit_color(uint32_t cell, uint32_t original);
   // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
-  [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_.regions; }
+  [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_->regions; }
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) { return metal(netlist, driver, sinks).total(); }
   // cap_ff: one value per corner. res_kohm: Wire_model::sink_res_kohm of each sink.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> res_kohm);
@@ -54,10 +54,13 @@ public:
   [[nodiscard]] double way(const Netlist& netlist, const Metal& metal, uint32_t sink) const;
   // Whether a pin can be a long way from the cells it is connected to: one of a macro, or a port of the design.
   [[nodiscard]] bool far(const Netlist& netlist, uint32_t pin) const { return far_[netlist.type_of(netlist.cell_of(pin))]; }
+  // What the net that was measured last is spread over. Empty with places, and where some of its metal does not belong to a tree.
+  [[nodiscard]] const Wire_model::Virtual_tree::Region& region() const { return region_; }
+  [[nodiscard]] const std::shared_ptr<const physical::Unplaced_wire>& estimate() const { return estimate_; }
 
 private:
   double tree_length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
-  physical::Unplaced_wire estimate_;
+  std::shared_ptr<const physical::Unplaced_wire> estimate_;
   std::vector<double> area_;       // per type, um2
   std::vector<bool> far_;          // per type
   std::vector<uint32_t> reached_;  // the readers of a tree, while metal() measures it
@@ -66,6 +69,7 @@ private:
   std::vector<uint32_t> color_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
+  Wire_model::Virtual_tree::Region region_;
 };
 // The nets of star_wire, without evaluating timing or reading placed attributes: the metal of each and the way to every reader, um.
 void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate,
@@ -73,6 +77,7 @@ void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate
 struct Bound_graph;
 struct Fanout_binding;
 struct Report_inputs;
+struct Tree_plan;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
 std::string setup_summary_json(const Engine&, const Bound_graph&, bool include_corner = false);
 // The propagated post-route binding after repair and the corresponding pin feedback.
@@ -88,6 +93,7 @@ class Synth_library_cache {
   Sdc_reading sdc;
   std::mutex mutex;
   std::string setup, hold, setup_name, hold_name;
+  Timing_model model;
   Sdc_units units;
   std::shared_ptr<const Cell_types> types;
 };
@@ -120,7 +126,7 @@ struct Clock_plan {
 // schema pass.opentimer writes (schema_version, kind "sta", time_unit, designs[0] with area, cells, max_delay,
 // critical_pin/src, path, endpoints and the per-region `colors` rows), plus "engine":"fast" and the "unsupported"
 // list: what the engine does not time yet (latches, memories, clock gates, ...) is listed there, never dropped
-// silently.
+// silently. "approximated" lists the constraints that it checks in a simpler form.
 //
 // Placed parasitics that carry a virtual buffer model (physical::Parasitics::virtual_roots: the placement has not
 // realized those buffers) are timed with it, as the placement timed them, and the report says so in
@@ -159,9 +165,8 @@ struct Report_inputs {
   std::string virtual_input_buffer;
   uint32_t virtual_input_fanout = 16;
   std::vector<std::string> virtual_input_strengths;  // the other buffer strengths the realization may use
-  // Time each of those trees with its most urgent loads on the root, as the realization builds it
-  // (Wire_model::virtual_deadline). false: every load behind all the levels of a balanced tree.
-  bool virtual_deadline = false;
+  // Which loads of those trees stay on the driver: what the step that builds them does.
+  Tree_order virtual_order = Tree_order::balanced;
   // Per-net deferred data fanout. Zero keeps the physical connection
   // (e.g. a clock). Recompute after every hierarchy rebind.
   struct Data_limits {
@@ -174,10 +179,14 @@ struct Report_inputs {
     std::vector<bool> reset;                                  // [net] reset distribution, including polarity changes
   };
   std::function<Data_limits(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;
+  bool virtual_crossings = true;  // these limits give a net that enters another color a stage there: part of the identity of a result
+  // The step that builds these trees also puts a buffer in front of each output port that logic reads too
+  // (fanout.output_buffers). The driver of such a net has the input of the buffer for a load until then, and the port is later by its delay.
+  bool virtual_outputs = false;
   std::string hold_corner_name;
   // synth.route.timing_si: the coupling pairs of the routed nets; with them a placed report applies the window-aware
   // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.
-  std::shared_ptr<const std::vector<Si_coupling>> si_couplings{};
+  std::shared_ptr<const Si_couplings> si_couplings{};
   Si_options si{};
   bool report_depth = false;
   uint32_t depth_max = 0;
@@ -191,7 +200,17 @@ struct Report_inputs {
   std::shared_ptr<const physical::Parasitics> placed;
   unsigned threads = 1;  // Options::threads of the engine
   float limit_margin = 0;  // Options::limit_margin of the engine of a Synth_timing
+  Timing_model model;
 };
+// The buffer in front of an output port, and what is behind it.
+struct Output_stage {
+  uint32_t type = no_index;
+  float input_ff = 0, load_ff = 0, delay_ps = 0;
+};
+// The stage for a load on the output `pin` of a cell: of these strengths of a buffer the smallest one that gets there at most 20% later than the
+// fastest one. A small saving in area buys only its share of that. None without a characterized delay.
+std::optional<Output_stage> output_stage(const Cell_types& types, uint32_t driver, uint32_t pin, std::span<const uint32_t> strengths, float load_ff);
+
 // Structural report only, without evaluating STA or inventing a clock.
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
@@ -216,7 +235,24 @@ public:
   using Wire_adjust = std::function<void(const Bound_graph&, Wire_model&)>;
   // Reload the corners if the caller has appended models for newly generated macros.
   void rebind(hhds::Graph& top, const Report_inputs& inputs, const Wire_adjust& adjust = {}, Fanout_binding* fanout = nullptr, bool reload = false);
-  void evaluate(const Wire_adjust& adjust = {});
+  // A topology trial can leave cells disconnected until write-back. Exclude
+  // their footprint when rebuilding the actual color and design areas.
+  void evaluate(const Wire_adjust& adjust = {}, std::span<const uint8_t> retired = {});
+  // The buffer that this session times in front of an output port that is still without one (Report_inputs::virtual_outputs), else null.
+  [[nodiscard]] const Output_stage* output_stage(uint32_t port_cell) const;
+  // The buffer trees of an unplaced netlist. Whether this session has some that a graph can keep (Tree_plan):
+  [[nodiscard]] bool plans_trees() const;
+  // The trees that every evaluation of this session has. A binding takes those that its graph keeps. Null: each evaluation plans them
+  // for its slacks.
+  [[nodiscard]] const Tree_plan* tree_plan() const;
+  void use_trees(std::optional<Tree_plan> plan);  // from the next evaluation on
+  void keep_trees();                              // those of the last evaluation
+  // Time the netlist again with these trees put in order for the slacks of the last evaluation, and go on with them.
+  void order_trees(const Wire_adjust& adjust = {}, std::span<const uint8_t> retired = {});
+  // The same, but only if the worst slack or then the total one gets better. Returns whether it did.
+  bool improve_trees(const Wire_adjust& adjust = {}, std::span<const uint8_t> retired = {});
+  // Let the graph keep the trees of this session. It cannot keep every choice, so its next binding can be slower.
+  void store_trees(hhds::Graph& top, const Fanout_binding& binding);
   [[nodiscard]] Engine& engine();
   [[nodiscard]] const Bound_graph& bound() const;
   // How fast each clock can be before this netlist misses setup. The session goes on with its own clocks, but with

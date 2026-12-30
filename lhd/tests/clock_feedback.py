@@ -43,8 +43,8 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def search(late):
-    flags = [*options, "synth.place.iterations=100", "synth.place.grid.density=8", "synth.clock.tree.after_gr=" + str(late).lower()]
+def search(late, *, iterations=100):
+    flags = [*options, f"synth.place.iterations={iterations}", "synth.place.grid.density=8", "synth.clock.tree.after_gr=" + str(late).lower()]
     proc = subprocess.run(
         [
             compiler,
@@ -99,8 +99,8 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
 }
 """)
 if sys.argv[1:] != ["pilot"]:
-    # On this grid the feedback arm improves on both keep and parent.
-    winner, arms, forecast = search(False)
+    # At this placement budget feedback improves setup over keep, short and parent.
+    winner, arms, forecast = search(False, iterations=120)
     assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
     assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
     donor = next(iter(forecast["copies"].values()))

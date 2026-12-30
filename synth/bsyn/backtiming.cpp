@@ -17,6 +17,7 @@
 #include "diag.hpp"
 #include "node_util.hpp"
 #include "pass/synth/physical_record.hpp"
+#include "pass/timing/tree_plan.hpp"
 #include "synth/ware/identity.hpp"
 
 namespace livehd::bsyn {
@@ -40,11 +41,14 @@ bool less_timed(const Score& next, const Score& ref) {
 }
 
 // `trade`: a design that meets setup gives slack away for area. It has to keep meeting setup and may otherwise get slower.
+// `allowance`: each path may get slower by this much. One with more slack than that stays on time, and without
+// Options::band_passing every one that is on time does. The caller prices the total slack.
+// `late`: each path that fails may get slower by the critical band of its own budget.
 bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr, float allowance = 0,
-              bool trade = false, std::optional<std::string_view>* late_pin = nullptr, const Score* current = nullptr) {
+              bool trade = false, bool late = false) {
   const bool yields = !options.strict && ref.worst < 0 && next.total > ref.total + eps;
   const auto worst_floor = std::min(trade ? std::min(ref.worst, 0.f) : ref.worst, yields ? options.least_worst : ref.worst) - allowance;
-  const auto tns_floor = allowance > 0 ? ref.total * (1 + options.critical_band) : ref.total;
+  const auto tns_floor = allowance > 0 ? -std::numeric_limits<float>::infinity() : ref.total;
   // Clocks are ideal here. Any short path misses hold by a few ps, whatever drives it, and is padded once the clock tree is
   // known. The worst hold slack may fall by the critical band of the longest path, so that only a new kind of violation, like
   // one against the skew of a clock, refuses an edit. Measured only when an endpoint needs it.
@@ -63,19 +67,19 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
   };
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
-  // Where the timer cuts a combinational loop, and in how many places, depends on the order of the pins. With hundreds of
-  // loops the count moves by a few between two netlists of one design. A design without loops may not gain one.
-  const auto cuts = ref.cuts + ref.cuts / 100;
-  if (next.over > ref.over || next.excess > ref.excess || next.cuts > cuts || less_timed(next, ref) || next.total + eps < tns_floor
-      || next.worst + eps < worst_floor) {
+  // Where the timer cuts a combinational loop, and in how many places, depends on the order of the pins and on the cells it is
+  // made of. Only a loop more is less timing, and with hundreds of loops their number moves by a few between two netlists.
+  const bool opened = next.loops > ref.loops && next.cuts > ref.cuts + ref.cuts / 100;
+  if (next.over > ref.over || next.excess > ref.excess || opened || less_timed(next, ref) || next.total + eps < tns_floor || next.worst + eps < worst_floor) {
     if (reason) {
-      *reason = next.total + eps < tns_floor     ? "TNS"
-                : next.worst + eps < worst_floor ? "WNS"
-                : next.over > ref.over           ? std::format("nets over the fanout limit {} -> {}", ref.over, next.over)
-                : next.excess > ref.excess
-                    ? std::format("fanout excess {} -> {}", ref.excess, next.excess)
-                    : std::format("coverage: cuts {} -> {}, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", ref.cuts, next.cuts, ref.unresolved,
-                                  next.unresolved, ref.unsupported, next.unsupported, ref.unclocked, next.unclocked);
+      *reason
+          = next.total + eps < tns_floor     ? "TNS"
+            : next.worst + eps < worst_floor ? "WNS"
+            : next.over > ref.over           ? std::format("nets over the fanout limit {} -> {}", ref.over, next.over)
+            : next.excess > ref.excess
+                ? std::format("fanout excess {} -> {}", ref.excess, next.excess)
+                : std::format("coverage: loops {} -> {}, cuts {} -> {}, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", ref.loops, next.loops,
+                              ref.cuts, next.cuts, ref.unresolved, next.unresolved, ref.unsupported, next.unsupported, ref.unclocked, next.unclocked);
     }
     return false;
   }
@@ -109,32 +113,39 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
         return false;
       }
     }
-    float floor = allowance > 0 ? (e.setup < 0 ? e.setup - allowance : 0.f) : setup_floor(e, ref, next, options);
+    // Ordinary strict timing lets a positive slack fall to zero. When a
+    // clock shift relies on some of that slack, only the rest is free.
+    if (!options.lent.empty()) {
+      if (const auto it = options.lent.find(name); it != options.lent.end()) {
+        const auto lost = [](float before, float after, double reserve) {
+          return reserve > 0 && std::isfinite(before) && (!std::isfinite(after) || after + eps < std::min<double>(before, reserve));
+        };
+        if (lost(e.setup, n.setup, it->second.setup_ps) || lost(e.hold, n.hold, it->second.hold_ps)) {
+          if (reason) {
+            *reason = "clock credit at " + name;
+          }
+          return false;
+        }
+      }
+    }
+    float floor = setup_floor(e, ref, next, options);
+    if (allowance > 0) {
+      floor = e.setup < 0 || options.band_passing ? std::min(0.f, e.setup - allowance) : 0.f;
+    }
     if (!options.strict && e.setup < 0) {
       floor = std::min(floor, control->second.setup);
     }
     if (!options.strict && e.budget_ps > 0 && std::isfinite(e.budget_ps)) {
       floor -= static_cast<float>(options.wire_drift * e.budget_ps);
     }
-    // A later edit need not repair the cover's deferred pin in one step.
-    // Keep all progress on that pin, even when the wire estimate changes.
-    if (current && !options.strict && options.covers && options.covers->winner && options.covers->winner->deferred_pin == name) {
-      if (const auto pin = current->endpoints.find(name); pin != current->endpoints.end() && std::isfinite(pin->second.setup)) {
-        floor = std::min(0.f, pin->second.setup);
-      }
+    if (late && e.setup < 0 && e.budget_ps > 0 && std::isfinite(e.budget_ps)) {
+      floor = std::min(floor, e.setup - static_cast<float>(options.critical_band * e.budget_ps));
     }
     if (std::isfinite(e.setup) && (!std::isfinite(n.setup) || n.setup + eps < floor)) {
-      // A cover can trade a single already failing pin inside the band. Keep it
-      // within one band of its old slack. All hold and coverage checks still run.
-      if (late_pin && (!*late_pin || **late_pin == name) && e.setup < 0 && e.budget_ps > 0 && std::isfinite(e.budget_ps) && std::isfinite(n.setup)
-          && n.setup + eps >= e.setup - options.critical_band * e.budget_ps) {
-        *late_pin = name;
-      } else {
-        if (reason) {
-          *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
-        }
-        return false;
+      if (reason) {
+        *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
       }
+      return false;
     }
     if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))
         && (options.strict || !std::isfinite(n.hold) || n.hold + eps < hold_envelope())) {
@@ -219,23 +230,16 @@ float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next,
   return held;
 }
 
-bool improves_cover(const Score& base, const Score& incumbent, const Score& next, const Options& options, std::optional<std::string>* deferred) {
+bool improves_cover(const Score& base, const Score& incumbent, const Score& next, const Options& options) {
   if (options.strict || options.mode == Mode::cells || !(options.critical_band > 0) || !std::isfinite(next.worst) || !std::isfinite(next.total)
       || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
-  std::optional<std::string_view> late_pin;
   const auto improves = [&](const Score& ref) {
     return next.worst > ref.worst + eps && next.total > ref.total + eps && next.priced_area() < ref.priced_area() - 1e-6 && next.violations <= ref.violations
-           && protects(ref, ref, next, options, nullptr, 0, false, &late_pin);
+           && protects(ref, ref, next, options, nullptr, 0, false, true);
   };
-  if (!improves(base) || (&base != &incumbent && !improves(incumbent))) {
-    return false;
-  }
-  if (deferred) {
-    *deferred = late_pin;
-  }
-  return true;
+  return improves(base) && (&base == &incumbent || improves(incumbent));
 }
 
 bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
@@ -324,7 +328,7 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
-  if (!protects(seed, seed_stretched, next, options, reason, 0, trade, nullptr, &current)
+  if (!protects(seed, seed_stretched, next, options, reason, 0, trade)
       || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options, reason, 0, trade))) {
     return false;
   }
@@ -377,7 +381,7 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
     const auto& covers = *limits.covers;
     reference = covers.base.area;
     reference_buffer_area = covers.base.buffer_area;
-    const bool same = spread(standard_area(timing.bound()) + (in.virtual_data_limits ? timing.engine().virtual_buffer_area() : 0)) == 1;
+    const bool same = fixed_spacing() || spread(standard_area(timing.bound()) + (in.virtual_data_limits ? timing.engine().virtual_buffer_area() : 0)) == 1;
     initial = same && !geometry ? capture() : measure(top);
     const auto& timed = covers.winner ? *covers.winner : covers.base;
     if (!same_cover(timed, initial)) {
@@ -390,11 +394,15 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
   reference_buffer_area = initial.buffer_area;
 }
 
-double Timer::spread(double area) const {
+bool Timer::fixed_spacing() const {
   // Final cell choices must pass at the wire scale used by the published STA.
   // Do not credit a smaller design with hypothetical shorter wires here.
   // Color lengths already follow the area of each color.
-  if (options.mode == Mode::cells || reference <= 0 || in.wire.color) {
+  return options.mode == Mode::cells || reference <= 0 || in.wire.color;
+}
+
+double Timer::spread(double area) const {
+  if (fixed_spacing()) {
     return 1;
   }
   const double ratio = area / reference;
@@ -427,6 +435,15 @@ Score Timer::respace(double factor, Loads loads) {
   return capture(loads);
 }
 
+namespace {
+// Any other cell of the design is logic. Such a cell is only checked where it gates a clock in place of a clock gate cell.
+bool has_state(const fast::Bound_graph& bound, uint32_t cell) {
+  const auto& type = bound.netlist->types().type(bound.netlist->type_of(cell));
+  return type.sequential || type.latch || type.memory || type.clock_gate;
+}
+bool gates_clock(const fast::Bound_graph& bound, uint32_t cell) { return bound.cell_node[cell].is_valid() && !has_state(bound, cell); }
+}  // namespace
+
 void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const {
   const auto& b = timing.bound();
   const auto& nl = *b.netlist;
@@ -434,7 +451,8 @@ void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)
   for (const auto& p : nl.ports()) {
     ports.emplace(p.cell, p.name);
   }
-  const auto pins = const_cast<fast::Synth_timing&>(timing).engine().endpoint_pins();
+  const auto& engine = const_cast<fast::Synth_timing&>(timing).engine();
+  const auto pins = engine.endpoint_pins();
   // The default name of unnamed state is its type and node id (`latch_31624`), and that id moves when a cover adds or
   // drops other nodes. Its rank among such names on the same path does not: use that, so covers compare like with like.
   std::map<std::string, std::map<std::pair<uint64_t, uint32_t>, std::string*>> minted;  // path and type -> by id
@@ -489,14 +507,47 @@ void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)
       }
     }
   }
+  const auto name_of = [&](uint32_t c) {
+    const auto at = renamed.find(c);
+    return at != renamed.end() ? at->second : b.cell_node[c].is_valid() ? std::string(b.name(c)) : std::format("port:{}", ports.at(c));
+  };
+  // Such a gate is cells of a region, and every mapping numbers those again. What it clocks stays: the first of those
+  // names is the name of the gate, for each of its inputs and for the gates in a row with it.
+  std::map<uint32_t, std::string> gates;
+  const auto first_clocked = [&](const auto& self, uint32_t c) -> std::string {
+    if (!gates_clock(b, c)) {
+      return name_of(c);
+    }
+    const auto [at, fresh] = gates.try_emplace(c);
+    if (!fresh) {
+      return at->second;
+    }
+    std::string first;
+    for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+      const auto pin = nl.pin(c, local), net = nl.net_of(pin);
+      if (net == fast::no_index || nl.driver_of(net) != pin) {
+        continue;
+      }
+      for (const auto sink : nl.sinks_of(net)) {
+        if (!engine.clock_network(sink)) {
+          continue;
+        }
+        if (auto name = self(self, nl.cell_of(sink)); !name.empty() && (first.empty() || name < first)) {
+          first = std::move(name);
+        }
+      }
+    }
+    return at->second = std::move(first);
+  };
   for (const auto pin : pins) {
     const auto c = nl.cell_of(pin);
-    if (!b.cell_node[c].is_valid()) {
-      visit(pin, std::format("port:{}", ports.at(c)));
-      continue;
+    if (gates_clock(b, c)) {
+      if (const auto name = first_clocked(first_clocked, c); !name.empty()) {
+        visit(pin, name + ":gate");
+        continue;
+      }
     }
-    const auto at = renamed.find(c);
-    visit(pin, std::format("{}:{}", at == renamed.end() ? std::string(b.name(c)) : at->second, nl.pin_type(pin).name));
+    visit(pin, b.cell_node[c].is_valid() ? std::format("{}:{}", name_of(c), nl.pin_type(pin).name) : name_of(c));
   }
 }
 
@@ -528,6 +579,7 @@ Score Timer::capture(Loads loads) {
     s.area += s.buffer_area;
   }
   s.cuts = nl.loop_pins().size();
+  s.loops = nl.loops();
   s.unresolved = b.unresolved_sinks + b.multiple_driver_sinks + b.undriven_sinks;
   s.unsupported = timing.unsupported().size() + rep.unsupported.size() + nl.untimed_cells();
   // A trial may introduce a master that was absent from the verified seed.
@@ -549,17 +601,37 @@ Score Timer::capture(Loads loads) {
     s.repair_area = static_cast<double>(nets.size()) * repair_buffer_area;
   }
   each_endpoint([&](uint32_t pin, const std::string& name) {
-    auto [at, fresh] = s.endpoints.try_emplace(name, Endpoint{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}});
-    if (!fresh) {
-      throw std::runtime_error("ambiguous backward timing endpoint " + name);
+    Endpoint next{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}};
+    if (options.critical_band > 0 && !options.strict && (next.setup < 0 || options.band_passing)) {
+      next.budget_ps = e.setup_budget_ps(pin);
     }
-    if (options.critical_band > 0 && !options.strict && (at->second.setup < 0 || options.band_passing)) {
-      at->second.budget_ps = e.setup_budget_ps(pin);
-    }
+    next.arrivals.reserve(2 * e.groups());
+    next.required.reserve(2 * e.groups());
     for (size_t group = 0; group < e.groups(); ++group) {
       for (unsigned t = 0; t < 2; ++t) {
-        at->second.arrivals.push_back(e.arrival(pin, 0, t, group));
-        at->second.required.push_back(e.required(pin, 0, t, group));
+        next.arrivals.push_back(e.arrival(pin, 0, t, group));
+        next.required.push_back(e.required(pin, 0, t, group));
+      }
+    }
+    const auto [at, fresh] = s.endpoints.try_emplace(name, next);
+    if (fresh) {
+      return;
+    }
+    if (!gates_clock(b, nl.cell_of(pin))) {
+      throw std::runtime_error("ambiguous backward timing endpoint " + name);
+    }
+    // The checks in front of the same registers count as one, the tightest.
+    auto& worst = at->second;
+    if (next.setup < worst.setup) {
+      worst.setup = next.setup;
+      worst.budget_ps = next.budget_ps;
+    }
+    worst.hold = std::min(worst.hold, next.hold);
+    const auto timed = [](const Endpoint& p, size_t i) { return std::isfinite(p.arrivals[i]) && std::isfinite(p.required[i]); };
+    for (size_t i = 0; i < next.arrivals.size(); ++i) {
+      if (timed(next, i) && (!timed(worst, i) || next.required[i] - next.arrivals[i] < worst.required[i] - worst.arrivals[i])) {
+        worst.arrivals[i] = next.arrivals[i];
+        worst.required[i] = next.required[i];
       }
     }
   });
@@ -680,7 +752,7 @@ absl::flat_hash_map<uint32_t, Timer::Crossing> Timer::crossings() const {
       continue;
     }
     const bool always = !options.fanout.direct_data || (roles[net] & attrs::signal_reset);
-    if (!always && !tmap::fixed_driver(b, fanout, gate, driver, options.fanout.register_ladders)) {
+    if (!always && (options.fanout.planned_crossings || !tmap::fixed_driver(b, fanout, gate, driver, options.fanout.register_ladders))) {
       continue;
     }
     if (const auto from = gate[nl.type_of(nl.cell_of(driver))]; from != fast::no_index && cells.cells().is_identity(from)) {
@@ -708,15 +780,16 @@ void Timer::record_loads(Score& s) {
   for (const auto& p : nl.ports()) {
     ports.emplace(p.cell, p.name);
   }
+  s.loads.reserve(nl.nets());
   for (uint32_t n = 0; n < nl.nets(); ++n) {
     const auto d = nl.driver_of(n);
     if (d == fast::no_index) {
       continue;
     }
     const auto c = nl.cell_of(d);
-    const auto key = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(d).name) : std::format("port:{}", ports.at(c));
-    if (!s.loads.emplace(key, e.net_load_ff(n, 0)).second) {
-      throw std::runtime_error("ambiguous backward driver " + key);
+    auto key = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(d).name) : std::format("port:{}", ports.at(c));
+    if (const auto [it, fresh] = s.loads.try_emplace(std::move(key), e.net_load_ff(n, 0)); !fresh) {
+      throw std::runtime_error("ambiguous backward driver " + it->first);
     }
   }
 }
@@ -827,11 +900,12 @@ Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
     }
     space(wires);
   };
-  // The first pass uses the seed's buffer area.
+  // Only area-dependent spacing needs an area pass before timing and a possible buffer correction.
+  const bool fixed = geometry || fixed_spacing();
   timing.rebind(
       top, in,
       [&](const fast::Bound_graph& b, fast::Wire_model& wires) {
-        scale = geometry ? 1 : spread(scale_area > 0 ? scale_area : standard_area(b) + reference_buffer_area);
+        scale = fixed ? 1 : spread(scale_area > 0 ? scale_area : standard_area(b) + reference_buffer_area);
         adjust(b, wires);
       },
       &fanout, reload_models);
@@ -841,7 +915,7 @@ Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
   }
   // One correction for a different buffer budget. Evaluate from fresh
   // unscaled wires both times.
-  if (in.virtual_data_limits && !geometry && scale_area <= 0) {
+  if (in.virtual_data_limits && !fixed && scale_area <= 0) {
     const auto actual = spread(standard_area(timing.bound()) + timing.engine().virtual_buffer_area());
     if (actual != scale) {
       ++stats.calls;
@@ -852,14 +926,46 @@ Score Timer::measure(hhds::Graph& top, double scale_area, Loads loads) {
   return capture(loads);
 }
 
+void Timer::fit(const fast::Bound_graph& b, fast::Wire_model& wires) {
+  if (geometry) {
+    geometry->apply(b, wires, false);
+  } else {
+    space(wires);
+  }
+}
+
 fast::Clock_reaches Timer::clock_reach() {
-  return timing.clock_reach([&](const fast::Bound_graph& b, fast::Wire_model& wires) {
-    if (geometry) {
-      geometry->apply(b, wires, false);
-    } else {
-      space(wires);
-    }
-  });
+  return timing.clock_reach([&](const fast::Bound_graph& b, fast::Wire_model& wires) { fit(b, wires); });
+}
+
+Score Timer::keep_trees(hhds::Graph& top) {
+  if (!timing.tree_plan()) {
+    timing.keep_trees();
+  }
+  timing.store_trees(top, fanout);
+  return measure(top);
+}
+
+std::optional<Score> Timer::order_trees(hhds::Graph& top, const std::function<bool(const Score&)>& good) {
+  if (!timing.tree_plan()) {
+    return {};
+  }
+  const auto before = *timing.tree_plan();
+  const auto adjust = [&](const fast::Bound_graph& b, fast::Wire_model& wires) { fit(b, wires); };
+  timing.order_trees(adjust);
+  if (!good(capture(Loads::defer))) {
+    timing.use_trees(before);
+    timing.evaluate(adjust);
+    return {};
+  }
+  auto next = keep_trees(top);
+  if (good(next)) {
+    return next;
+  }
+  // The graph could not keep what made the difference.
+  timing.use_trees(before);
+  keep_trees(top);
+  return {};
 }
 
 Cover_search::Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib,
@@ -1133,6 +1239,34 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan, const 
       keep_due(*at->second.choice, std::format("{}[{}]", port, bit.bit), deadline);
     }
   }
+  // The mapper gives every register the whole period. Name the ones that read their input before it ends, as on the other
+  // edge of the clock. What the design leaves them belongs to the region alone too.
+  const auto period = longest_period();
+  for (const auto pin : engine.endpoint_pins()) {
+    const auto c = nl.cell_of(pin);
+    if (c == fast::no_index || !nl.types().type(nl.type_of(c)).sequential) {
+      continue;
+    }
+    const auto& node = binding.cell_node[c];
+    const auto at = node.is_invalid() ? regions.end() : regions.find(node.get_definition_index().gid);
+    if (at == regions.end()) {
+      continue;
+    }
+    if (const auto budget = engine.setup_budget_ps(pin); !(budget > 0 && budget + unit < period)) {
+      continue;
+    }
+    float deadline = std::numeric_limits<float>::infinity();
+    for (size_t group = 0; group < engine.groups(); ++group) {
+      for (unsigned t = 0; t < 2; ++t) {
+        if (const auto required = engine.required(pin, 0, t, group); std::isfinite(engine.arrival(pin, 0, t, group)) && std::isfinite(required)) {
+          deadline = std::min(deadline, required);
+        }
+      }
+    }
+    if (std::isfinite(deadline)) {
+      keep_due(*at->second.choice, "=" + std::string(node.get_name()), deadline);
+    }
+  }
 }
 
 Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& available, bool balanced, bool widen_late) {
@@ -1227,11 +1361,43 @@ double rounded(double value, int bits) {
 }
 }  // namespace
 
-float Cover_search::price_of_a_ps(float period, int bits) const {
-  // One ps of a design of area A and delay D is worth 2A/D under area x delay^2.
-  const auto& score = leading();
-  return static_cast<float>(rounded(2 * score.area / (period - score.worst), bits));
+std::map<std::string, uint32_t, std::less<>> Cover_search::copies() const {
+  struct Definition {
+    uint64_t cell;  // the first one seen stands for all of them
+    std::string_view name;
+    uint32_t count = 0;
+  };
+  std::map<hhds::Gid, Definition> definitions;
+  for (const auto& node : timer.timing.bound().cell_node) {
+    if (node.is_invalid()) {
+      continue;
+    }
+    const auto [gid, cell] = node.get_definition_index();
+    auto at = definitions.find(gid);
+    if (at == definitions.end()) {
+      at = definitions.emplace(gid, Definition{static_cast<uint64_t>(cell), node.get_graph()->get_name()}).first;
+    }
+    at->second.count += at->second.cell == static_cast<uint64_t>(cell);
+  }
+  std::map<std::string, uint32_t, std::less<>> counts;
+  for (const auto& [gid, definition] : definitions) {
+    counts.emplace(definition.name, definition.count);
+  }
+  return counts;
 }
+
+float Cover_search::price_of_a_ps(float period, int bits, uint32_t copies) const {
+  // One ps of a design of area A and delay D is worth 2A/D under area x delay^2. Every copy of a region pays for its area.
+  const auto& score = leading();
+  return static_cast<float>(rounded(2 * score.area / (period - score.worst) / std::max(1U, copies), bits));
+}
+
+namespace {
+uint32_t count_of(const std::map<std::string, uint32_t, std::less<>>& copies, std::string_view region) {
+  const auto at = copies.find(region);
+  return at == copies.end() ? 1 : at->second;
+}
+}  // namespace
 
 std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_plan& plan, const synth::Cone_plan& available, double fraction) {
   const auto period = longest_period();
@@ -1241,7 +1407,7 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_
   if (!(target > 0) || std::ranges::none_of(plan.regions, [&](const auto& r) { return timed(r.second); })) {
     return {};
   }
-  const auto price = price_of_a_ps(period, 8);
+  const auto counts = copies();
   auto next = std::make_shared<synth::Cone_plan>(plan);
   for (auto& [name, choice] : next->regions) {
     const auto open = available.regions.find(name);
@@ -1256,7 +1422,7 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_
               .late = std::move(choice.late),
               .target = target,
               .due = std::move(choice.due),
-              .price = price};
+              .price = price_of_a_ps(period, 8, count_of(counts, name))};
   }
   return next;
 }
@@ -1267,11 +1433,24 @@ void Cover_search::work_towards(fast::Clock_periods periods) {
   timer.initial = timer.measure(*baseline->find_io(top)->get_graph());
   retired.reset();
   if (winner) {
-    auto pin = std::move(winner->deferred_pin);
+    const bool traded = winner->traded;
     winner = timer.measure(*bound->find_io(top)->get_graph());
-    winner->deferred_pin = std::move(pin);
+    winner->traded = traded;
   }
   stats.calls = calls;
+}
+
+void Cover_search::restore(std::optional<Score> previous, std::unique_ptr<Library> netlist) {
+  winner = std::move(previous);
+  if (winner && netlist && !inputs.setup_periods.empty()) {
+    const auto calls = stats.calls;
+    const bool traded = winner->traded;
+    winner = timer.measure(*netlist->find_io(top)->get_graph());
+    winner->traded = traded;
+    stats.calls = calls;
+  }
+  retired.reset();
+  bound = std::move(netlist);
 }
 
 fast::Clock_reaches Cover_search::clock_reach() {
@@ -1292,10 +1471,10 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::whole_design(const synth::
     return {};
   }
   auto measured = std::make_shared<synth::Cone_plan>();
-  const auto price = price_of_a_ps(period, 5);  // coarser: every region depends on it
+  const auto counts = copies();
   for (const auto& [name, seed] : mapped.regions) {
-    if (seed) {
-      measured->regions.emplace(name, synth::Cone_choice{.target = period, .price = price, .form = seed->form});
+    if (seed) {  // coarser prices: every region depends on the whole design
+      measured->regions.emplace(name, synth::Cone_choice{.target = period, .price = price_of_a_ps(period, 5, count_of(counts, name)), .form = seed->form});
     }
   }
   add_arrivals(*baseline, *measured);
@@ -1305,14 +1484,14 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::whole_design(const synth::
   return plan;
 }
 
-std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth::Backsynth_seeds& mapped, const Library& library) {
+std::map<std::string, Cover_search::Region_share, std::less<>> Cover_search::region_shares(const synth::Backsynth_seeds& mapped, const Library& library) {
   std::map<hhds::Gid, std::string> names;
   for (const auto gid : library.all_gids()) {
     if (const auto graph = library.get_graph(gid); graph && mapped.regions.contains(std::string(graph->get_name()))) {
       names.emplace(gid, graph->get_name());
     }
   }
-  std::map<std::string, float, std::less<>> worst;
+  std::map<std::string, Region_share, std::less<>> shares;
   const auto& binding = timer.timing.bound();
   const auto& nl = *binding.netlist;
   auto& engine = timer.timing.engine();
@@ -1322,7 +1501,12 @@ std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth
     if (at == names.end()) {
       continue;
     }
-    for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+    auto& share = shares[at->second];
+    const auto& type = nl.types().type(nl.type_of(c));
+    if (!type.memory) {
+      share.area += type.area;
+    }
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
       const auto pin = nl.pin(c, local);
       if (!nl.is_driver(pin)) {
         continue;
@@ -1330,14 +1514,13 @@ std::map<std::string, float, std::less<>> Cover_search::worst_slacks(const synth
       for (size_t group = 0; group < engine.groups(); ++group) {
         for (unsigned edge = 0; edge < 2; ++edge) {
           if (const auto slack = engine.required(pin, 0, edge, group) - engine.arrival(pin, 0, edge, group); std::isfinite(slack)) {
-            const auto [entry, fresh] = worst.try_emplace(at->second, slack);
-            entry->second = std::min(entry->second, slack);
+            share.slack = std::min(share.slack, slack);
           }
         }
       }
     }
   }
-  return worst;
+  return shares;
 }
 
 std::vector<std::vector<std::string>> Cover_search::join_spare(const synth::Backsynth_seeds& mapped, const synth::Cone_plan* rest, size_t limit,
@@ -1345,15 +1528,15 @@ std::vector<std::vector<std::string>> Cover_search::join_spare(const synth::Back
   if (limit == 0) {
     return {};
   }
-  const auto worst = worst_slacks(mapped, *baseline);
+  const auto shares = region_shares(mapped, *baseline);
   const float window = static_cast<float>(limits.match_window_percent / 100);
   const float period = longest_period(), slowest = std::max(period, period - initial().worst);
   const bool met = initial().worst >= 0;
   // Whether every path through a color is at least this many timing windows shorter than the slowest one. In a design that
   // meets its clock no path is too slow for that: the group is asked for the times that the design measures.
   const auto spare = [&](const std::string& name, const synth::Backsynth_seeds::Place& place, float windows) {
-    const auto slack = worst.find(name);
-    return (met || slack == worst.end() || slack->second >= period - (1 - windows * window) * slowest)
+    const auto share = shares.find(name);
+    return (met || share == shares.end() || share->second.slack >= period - (1 - windows * window) * slowest)
            && (!rest || std::ranges::none_of(rest->groups, [&](const auto& group) {
                 return !group.spare && group.definition == place.definition && std::ranges::contains(group.colors, place.color);
               }));
@@ -1717,17 +1900,23 @@ void Cover_search::join(const synth::Backsynth_seeds& mapped, const std::vector<
     }
   }
   add_arrivals(*baseline, measured, together);
-  const auto price = price_of_a_ps(period, 5);
+  const auto counts = copies();
+  using Source_bit = std::pair<synth::Source_pin, int>;
   for (const auto& members : groups) {
+    uint32_t count = 1;  // the same for all members, except for one without a cell
+    for (const auto& name : members) {
+      count = std::max(count, count_of(counts, name));
+    }
     synth::Cone_group next{.definition = mapped.places.at(members.front()).definition,
                            .target = static_cast<float>(fraction * period),
-                           .price = price,
+                           .price = price_of_a_ps(period, 5, count),
                            .spare = spare};
+    std::map<Source_bit, Source_bit> passed;
     for (const auto& name : members) {
       const auto& place = mapped.places.at(name);
       next.colors.push_back(place.color);
       rest.regions.erase(name);  // the joined region can have the name of a member, whose form and times are not the group's
-      const auto source_bit = [&](const std::string& bit) -> std::optional<std::pair<synth::Source_pin, int>> {
+      const auto source_bit = [&](const std::string& bit) -> std::optional<Source_bit> {
         if (const auto at = place.drivers.find(bit); at != place.drivers.end()) {
           return std::pair{at->second, 0};
         }
@@ -1743,11 +1932,46 @@ void Cover_search::join(const synth::Backsynth_seeds& mapped, const std::vector<
         }
       }
       for (const auto& [bit, units] : request.due) {
-        if (const auto at = source_bit(bit)) {
-          const auto share = static_cast<int32_t>(units * fraction);
+        const auto share = static_cast<int32_t>(units * fraction);
+        if (bit.starts_with('=')) {
+          next.registers.emplace(bit, share);
+        } else if (const auto at = source_bit(bit)) {
           const auto [due, fresh] = next.due.try_emplace(*at, share);
           due->second = fresh ? share : std::min(due->second, share);
         }
+      }
+      const auto io = baseline->find_io(name);
+      if (!io || !io->get_graph()) {
+        continue;  // the design does not use this region
+      }
+      for (const auto& [output, input] : synth::passed_bits(*io->get_graph())) {
+        const auto to = source_bit(output), from = source_bit(input);
+        if (to && from) {
+          passed.emplace(*to, *from);
+        }
+      }
+    }
+    // A bit that a member only passes on has no cell in it that tells its times. Joined, it is logic of another member or an
+    // input of the region: it is due when that logic is, and that input is as late as the readers of the bit saw it.
+    const auto source_of = [&](Source_bit bit) {
+      for (size_t left = passed.size(); left > 0; --left) {
+        const auto at = passed.find(bit);
+        if (at == passed.end()) {
+          break;
+        }
+        bit = at->second;
+      }
+      return bit;
+    };
+    for (const auto& [bit, from] : passed) {
+      const auto source = source_of(from);
+      if (const auto late = next.late.find(bit); late != next.late.end()) {
+        const auto units = late->second;
+        auto& latest = next.late[source];
+        latest = std::max(latest, units);
+      }
+      if (const auto due = next.due.find(source); due != next.due.end()) {
+        next.due.insert_or_assign(bit, due->second);
       }
     }
     // A member that is a group already brings all of its colors.
@@ -1771,28 +1995,121 @@ void Cover_search::include_macro(std::string_view name, std::string_view liberty
   }
 }
 
-std::set<std::string, std::less<>> Cover_search::late_regions(const synth::Backsynth_seeds& seeds, const fast::Clock_reaches& before) {
-  auto aims = inputs.setup_periods;
-  for (const auto& [name, clock] : before) {
-    const auto slowest = std::max(clock.shortest_ps, clock.requested_ps);
-    inputs.setup_periods[name] = slowest;
-    if (!clock.port_key.empty()) {
-      inputs.setup_periods[clock.port_key] = slowest;
+namespace {
+bool in_group(const synth::Cone_group& group, const synth::Backsynth_seeds::Place& place) {
+  return group.definition == place.definition && std::ranges::contains(group.colors, place.color);
+}
+}  // namespace
+
+std::optional<Cover_search::Rival::Mix> Cover_search::best_mix(const synth::Backsynth_seeds& lead, const synth::Backsynth_seeds& seeds,
+                                                               const fast::Clock_reaches& reach, const Rival& rival) {
+  constexpr double kBeyond = .05;      // how much faster than both designs their mix may be
+  constexpr double kWorthwhile = .01;  // of area x delay^exponent: less than that is not worth another mapping
+  // Time both designs at two shares of the periods that the baseline passes. The slack of a path moves with the period, so
+  // that of a region at a period between the two is at least the one on the straight line.
+  using Slacks = std::array<float, 2>;
+  const std::array scales{std::max(1., rival.period), std::min(1., rival.period) * (1 - kBeyond)};
+  const auto scaled = [&](double scale) {
+    auto next = reach;
+    for (auto& [name, clock] : next) {
+      clock.shortest_ps = std::max(clock.requested_ps, static_cast<float>(scale * std::max(clock.shortest_ps, clock.requested_ps)));
+    }
+    return next;
+  };
+  const auto aims = inputs.setup_periods;
+  const auto timed = [&](const synth::Backsynth_seeds& of, Library& library) {
+    std::array<std::map<std::string, Region_share, std::less<>>, scales.size()> shares;
+    for (size_t i = 0; i < scales.size(); ++i) {
+      for (const auto& [name, clock] : scaled(scales[i])) {
+        inputs.setup_periods[name] = clock.shortest_ps;
+        if (!clock.port_key.empty()) {
+          inputs.setup_periods[clock.port_key] = clock.shortest_ps;
+        }
+      }
+      timer.measure(*library.find_io(top)->get_graph(), 0, Timer::Loads::defer);
+      shares[i] = region_shares(of, library);
+    }
+    inputs.setup_periods = aims;
+    return shares;
+  };
+  const auto theirs = timed(seeds, *retired), ours = timed(lead, *(winner ? bound : baseline));
+
+  struct Region {
+    const std::string* name;
+    double grown;        // its area less that of the same logic in the baseline
+    Slacks was{}, is{};  // the least slack in the baseline, and now
+  };
+  std::vector<Region> regions;
+  constexpr auto inf = std::numeric_limits<float>::infinity();
+  for (const auto& [name, share] : theirs.front()) {
+    Region region{
+        .name = &name, .grown = share.area, .is = {share.slack, theirs.back().at(name).slack}
+    };
+    region.was.fill(-inf);  // without logic there: it cannot go back
+    const auto place = seeds.places.find(name);
+    const auto* request = seeds.available.rest.get();
+    const synth::Cone_group* group = nullptr;
+    if (request && place != seeds.places.end()) {
+      const auto at = std::ranges::find_if(request->groups, [&](const auto& g) { return in_group(g, place->second); });
+      group = at == request->groups.end() ? nullptr : &*at;
+    }
+    for (const auto& [old, at] : lead.places) {
+      if (group ? !in_group(*group, at) : old != name) {
+        continue;
+      }
+      for (size_t i = 0; i < scales.size(); ++i) {
+        const auto found = ours[i].find(old);
+        const auto slack = found == ours[i].end() ? inf : found->second.slack;
+        region.was[i] = region.was[i] == -inf ? slack : std::min(region.was[i], slack);
+      }
+      if (const auto found = ours.front().find(old); found != ours.front().end()) {
+        region.grown -= found->second.area;
+      }
+    }
+    regions.push_back(region);
+  }
+
+  // Of the clocks where a form gets late or in time, the best one. Each region takes the smaller form that is in time.
+  const auto exponent = limits.delay_exponent < 0 ? 2. : limits.delay_exponent;
+  const auto tolerance = 1e-3F * longest_period();
+  std::set<double> clocks{1., rival.period};
+  for (const auto& region : regions) {
+    for (const auto* slack : {&region.was, &region.is}) {
+      if ((slack->front() < 0) != (slack->back() < 0)) {
+        clocks.insert(std::lerp(scales.front(), scales.back(), double{slack->front()} / (slack->front() - slack->back())));
+      }
     }
   }
-  timer.measure(*retired->find_io(top)->get_graph(), 0, Timer::Loads::defer);
-  std::set<std::string, std::less<>> late;
-  for (const auto& [region, slack] : worst_slacks(seeds, *retired)) {
-    if (slack < 0) {
-      late.insert(region);
+  std::optional<Rival::Mix> best;
+  for (const auto clock : clocks) {
+    const auto in_time = [&](const Slacks& slack) {
+      const auto share = (clock - scales.front()) / (scales.back() - scales.front());
+      return std::isinf(slack.front()) || std::isinf(slack.back()) ? slack.back() > 0
+                                                                   : std::lerp(double{slack.front()}, double{slack.back()}, share) >= -tolerance;
+    };
+    Rival::Mix next{.back = {}, .area = rival.area, .period = period_ratio(reach, scaled(clock))};
+    bool possible = true;
+    for (const auto& region : regions) {
+      const bool was = in_time(region.was), is = in_time(region.is);
+      possible = possible && (was || is);
+      if (was && (!is || region.grown > 0)) {
+        next.back.insert(*region.name);
+        next.area -= region.grown / initial().priced_area();
+      }
+    }
+    if (possible && (!best || worth(next.area / best->area, next.period / best->period, exponent))) {
+      best = std::move(next);
     }
   }
-  inputs.setup_periods = std::move(aims);
-  return late;
+  const auto beats = [&](double area, double period) { return worth(best->area / area / (1 - kWorthwhile), best->period / period, exponent); };
+  if (!best || best->back.empty() || !beats(1, 1) || (rival.wins && !beats(rival.area, rival.period))) {
+    return {};
+  }
+  return best;
 }
 
 std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Cone_plan& plan, const synth::Backsynth_seeds& lead,
-                                                                const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& late,
+                                                                const synth::Backsynth_seeds& seeds, const std::set<std::string, std::less<>>& back,
                                                                 double budget) {
   if (!plan.rest) {
     return {};
@@ -1808,15 +2125,12 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Con
       rest->regions.erase(region);
     }
   };
-  const auto holds = [](const synth::Cone_group& group, const synth::Backsynth_seeds::Place& place) {
-    return group.definition == place.definition && std::ranges::contains(group.colors, place.color);
-  };
-  for (const auto& region : late) {
+  for (const auto& region : back) {
     const auto place = seeds.places.find(region);
     if (place == seeds.places.end()) {
       continue;
     }
-    const auto group = std::ranges::find_if(rest->groups, [&](const auto& g) { return holds(g, place->second); });
+    const auto group = std::ranges::find_if(rest->groups, [&](const auto& g) { return in_group(g, place->second); });
     if (group == rest->groups.end()) {
       if (lead.places.contains(region)) {
         keep(region);
@@ -1827,11 +2141,11 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Con
     const auto joined = std::move(*group);
     rest->groups.erase(group);
     for (const auto& [name, at] : lead.places) {
-      if (!holds(joined, at)) {
+      if (!in_group(joined, at)) {
         continue;
       }
       if (was) {
-        if (const auto old = std::ranges::find_if(was->groups, [&](const auto& g) { return holds(g, at); }); old != was->groups.end()) {
+        if (const auto old = std::ranges::find_if(was->groups, [&](const auto& g) { return in_group(g, at); }); old != was->groups.end()) {
           rest->groups.push_back(*old);
           continue;
         }
@@ -1847,7 +2161,7 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::keep_lead(const synth::Con
   return next;
 }
 
-Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* seeds) {
+Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other, const synth::Backsynth_seeds* lead, const synth::Backsynth_seeds* seeds) {
   const auto calls = stats.calls;
   const auto trace_paths = [&](const char* which) {
     const char* wanted = debug::env<"LHD_TMP_PATH">();
@@ -1917,47 +2231,53 @@ Cover_search::Rival Cover_search::compare(std::unique_ptr<Library> other, const 
   trace_paths("baseline");
   Rival rival;
   rival.period = period_ratio(before, after);
-  if (seeds && rival.period > 1) {
-    rival.late = late_regions(*seeds, before);
+  rival.area = score.priced_area() / initial().priced_area();
+  const bool comparable = [&] {
+    // An endpoint whose logic became constant is gone, and that is no loss. The loops of another netlist are cut elsewhere.
+    if (!(rival.period > 0 && rival.area > 0)) {
+      rival.refusal = "no comparable period or area";
+      return false;
+    }
+    if (less_timed(score, initial())) {
+      const auto& base = initial();
+      rival.refusal = std::format("timing coverage, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", base.unresolved, score.unresolved,
+                                  base.unsupported, score.unsupported, base.unclocked, score.unclocked);
+      return false;
+    }
+    if (limits.max_area > 0 && score.area > limits.max_area) {
+      rival.refusal = std::format("area {:.4f} exceeds {:.4f}", score.area, limits.max_area);
+      return false;
+    }
+    if (std::ranges::any_of(before, [](const auto& clock) { return clock.second.shortest_ps > clock.second.requested_ps; })) {
+      rival.wins = prefers(rival, {.area = 1, .period = 1});
+      if (!rival.wins) {
+        rival.refusal = "area and delay cost";
+      }
+      return true;
+    }
+    // The search and the last sizing gain more than this, so a design that is a little late still ends in time.
+    constexpr double kLate = .01;
+    double late = std::max(1., 1 - double{score.worst} / longest_period());
+    for (const auto& [name, clock] : after) {
+      late = std::max(late, double{clock.shortest_ps} / clock.requested_ps);
+    }
+    rival.wins = late <= 1 + kLate && rival.area * late * late < 1;
+    if (!rival.wins) {
+      rival.refusal = late > 1 + kLate ? "misses a met clock" : "area and delay cost";
+    }
+    return true;
+  }();
+  if (comparable && lead && seeds) {
+    rival.mix = best_mix(*lead, *seeds, before, rival);
     timer.measure(*(winner ? bound : baseline)->find_io(top)->get_graph(), 0, Timer::Loads::defer);
   }
   retired.reset();
   stats.calls = calls;
-  rival.area = score.priced_area() / initial().priced_area();
-  // An endpoint whose logic became constant is gone, and that is no loss. The loops of another netlist are cut elsewhere.
-  if (!(rival.period > 0 && rival.area > 0)) {
-    rival.refusal = "no comparable period or area";
-    return rival;
-  }
-  if (less_timed(score, initial())) {
-    const auto& base = initial();
-    rival.refusal = std::format("timing coverage, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", base.unresolved, score.unresolved,
-                                base.unsupported, score.unsupported, base.unclocked, score.unclocked);
-    return rival;
-  }
-  if (limits.max_area > 0 && score.area > limits.max_area) {
-    rival.refusal = std::format("area {:.4f} exceeds {:.4f}", score.area, limits.max_area);
-    return rival;
-  }
-  const bool passes = std::ranges::all_of(before, [](const auto& clock) { return clock.second.shortest_ps <= clock.second.requested_ps; });
-  if (!passes) {
-    rival.wins = worth(rival.area, rival.period, limits.delay_exponent < 0 ? 2. : limits.delay_exponent);
-    if (!rival.wins) {
-      rival.refusal = "area and delay cost";
-    }
-    return rival;
-  }
-  // The search and the last sizing gain more than this, so a design that is a little late still ends in time.
-  constexpr double kLate = .01;
-  double late = std::max(1., 1 - double{score.worst} / longest_period());
-  for (const auto& [name, clock] : after) {
-    late = std::max(late, double{clock.shortest_ps} / clock.requested_ps);
-  }
-  rival.wins = late <= 1 + kLate && rival.area * late * late < 1;
-  if (!rival.wins) {
-    rival.refusal = late > 1 + kLate ? "misses a met clock" : "area and delay cost";
-  }
   return rival;
+}
+
+bool Cover_search::prefers(const Rival& a, const Rival& b) const {
+  return worth(a.area / b.area, a.period / b.period, limits.delay_exponent < 0 ? 2. : limits.delay_exponent);
 }
 
 bool Cover_search::relaxed_setup(double window) {
@@ -2073,13 +2393,13 @@ bool only_adds_checks(Timer& timer, const Score& base, const Score& score, const
   const bool gates = nominal && clock_checks_complete(timer);
   const auto& bound = timer.timing.bound();
   const auto& nl = *bound.netlist;
-  size_t extra = 0;
+  std::map<std::string, bool> extra;  // the checks that `base` does not have, and whether they are of the allowed kind
   timer.each_endpoint([&](uint32_t pin, const std::string& name) {
     if (base.endpoints.contains(name)) {
       return;
     }
+    auto& allowed = extra.try_emplace(name, true).first->second;
     if (!clock_control(nl, pin)) {
-      ++extra;
       return;
     }
     const auto cell = nl.cell_of(pin);
@@ -2091,9 +2411,9 @@ bool only_adds_checks(Timer& timer, const Score& base, const Score& score, const
       return it != timed.endpoints.end() && std::isfinite(it->second.setup) && it->second.setup >= 0 && std::isfinite(it->second.hold) && it->second.hold >= 0;
     };
     // A tied test-enable pin on the same gate has no timing check.
-    extra += gates && generated && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(*nominal)));
+    allowed = allowed && gates && generated && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(*nominal)));
   });
-  return base.endpoints.size() + extra == score.endpoints.size();
+  return base.endpoints.size() + static_cast<size_t>(std::ranges::count(extra, true, &std::pair<const std::string, bool>::second)) == score.endpoints.size();
 }
 }  // namespace
 
@@ -2208,21 +2528,32 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
       }
     }
     // Budget the trade once against the original whole design. Never
-    // compound the allowance between covers or spend it on a local edit.
-    const bool trade = wires != Wires::local && !met && !limits.strict && limits.mode != Mode::cells && base.worst < 0 && period > 0 && std::isfinite(period)
+    // compound the allowance between covers or spend it on a local edit
+    // that has to meet the requested clock. Where clocks or ports have
+    // targets of their own, the limiting check has the price of one ps.
+    const double target = period > 0 ? period : base.limiting_budget();
+    // The paths behind the worst one count too, or what the next steps can gain there is sold as well.
+    const auto pays = [&] {
+      auto priced = limits;
+      priced.trade_period = target;
+      priced.trade_failing = static_cast<size_t>(std::ranges::count_if(base.endpoints, [](const auto& e) { return e.second.setup < 0; }));
+      return trade_cost(ranked.worst, ranked.total, ranked.priced_area(), priced) < trade_cost(base.worst, base.total, base.priced_area(), priced);
+    };
+    const bool trade = (wires != Wires::local || aimed) && !met && !limits.strict && limits.mode != Mode::cells && base.worst < 0 && target > 0
                        && ranked.area < base.area - 1e-6 && std::isfinite(limits.delay_exponent)
                        && (limits.delay_exponent >= 0 || limits.match_window_percent > 0) && limits.critical_band > 0
-                       && prefer_cover(ranked, base, period, limits) && ranked.violations <= base.violations;
+                       && prefer_cover(ranked, base, period, limits) && ranked.violations <= base.violations && pays();
     const auto& reference = met ? *passing : base;
-    if (accept(reference, reference, ranked, control, control, limits, &trial.reason)
-        || (!met && improves_cover(base, incumbent, ranked, limits, &score.deferred_pin))
+    const bool fits = accept(reference, reference, ranked, control, control, limits, &trial.reason);
+    if (fits || (!met && improves_cover(base, incumbent, ranked, limits))
         || (trade && std::isfinite(ranked.worst) && std::isfinite(ranked.total)
-            && protects(base, control, ranked, limits, &trial.reason, (period - base.worst) * limits.critical_band))) {
+            && protects(base, control, ranked, limits, &trial.reason, static_cast<float>((target - base.worst) * limits.critical_band)))) {
       trial.keep = true;
       trial.reason = "leading";
       if (displaced) {
         *displaced = std::move(winner);
       }
+      score.traded = !fits;
       winner = std::move(score);
     }
   }
@@ -2239,7 +2570,8 @@ bool Cover_search::would_lead(double delay, double area) {
 }
 
 Cover_selection Cover_search::finish() && {
-  auto original = winner ? std::move(baseline) : nullptr;
+  // No later edit brings back what a cover gave away in a trade. The endpoints of the first cover would refuse all of them.
+  auto original = winner && !winner->traded ? std::move(baseline) : nullptr;
   return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original)};
 }
 }  // namespace livehd::bsyn

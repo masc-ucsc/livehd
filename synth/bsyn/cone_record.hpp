@@ -16,6 +16,9 @@
 
 namespace livehd::bsyn {
 
+// Ends the name of a mapping that was tried once more, with the better of two requests for each region.
+inline constexpr std::string_view kMixed = "_mixed";
+
 // What the last run with a workdir worked towards and asked of each region.
 //
 // The requests of a region follow the times of the whole design. Any edit moves those: sizing answers it with other sizes
@@ -25,8 +28,9 @@ namespace livehd::bsyn {
 // says that the design around the region is another one.
 class Cone_record {
 public:
-  // Reads `file` if it was written for `identity`, the design. Under another Liberty, clock or option no region comes from the
-  // cache, so all of them count as changed (start). Without a file it remembers nothing.
+  // Reads `file` if it was written for `identity`, the design. A run with another Liberty or option has records of its own
+  // (switch_records). A region that another clock gives another budget does not come from the cache, so it counts as changed (start).
+  // Without a file it remembers nothing.
   explicit Cone_record(std::string file = {}, std::string_view identity = {});
 
   // The seeds of the first mapping: a region that did not come from the cache has new logic.
@@ -109,6 +113,7 @@ private:
     bool spare = false;
     std::map<Port, uint32_t> late;
     std::map<Port, int32_t> due;
+    std::map<std::string, int32_t, std::less<>> registers;
   };
   struct Mapping {
     std::map<std::string, synth::Cone_choice, std::less<>> regions;

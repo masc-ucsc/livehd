@@ -41,14 +41,20 @@ void relation(double launch_period, double launch_rise, double capture_period, d
   hold = static_cast<float>(closest);
 }
 
-// The setup relation given for some endpoints: +inf for a false path, a delay for set_max_delay. A false path
-// wins over a delay, and of two delays the smaller.
-using Relations = std::map<uint32_t, float>;
-void merge(Relations& into, uint32_t key, float value) {
-  const auto [it, fresh] = into.emplace(key, value);
-  if (!fresh) {
-    it->second = value == inf || it->second == inf ? inf : std::min(it->second, value);
-  }
+// Of two setup relations given for the same paths: a false path (+inf) wins over a delay, and of two delays the smaller.
+// NaN is no relation.
+float tighter(float a, float b) { return a == inf || b == inf ? inf : std::fmin(a, b); }
+
+// The setup relations given for some endpoints: +inf for a false path, a delay for set_max_delay. One that counts the
+// latency of the clocks, as the arrivals and the checks do, and one that ignores it.
+struct Relation {
+  float counted = std::numeric_limits<float>::quiet_NaN(), ignoring = counted;
+  auto operator<=>(const Relation&) const = default;
+};
+using Relations = std::map<uint32_t, Relation>;
+void merge(Relations& into, uint32_t key, float value, bool ignoring = false) {
+  auto& slot = ignoring ? into[key].ignoring : into[key].counted;
+  slot = tighter(slot, value);
 }
 
 // What a start point launches into: its relation to every capture clock, and the endpoints that have a relation
@@ -57,13 +63,27 @@ struct Launch {
   std::vector<float> setup, hold, nominal;
   std::vector<uint8_t> fixed_setup;
   std::vector<std::pair<uint32_t, float>> relations;
+  // Where a deadline of each kind starts: after the latency in these arrivals that it does not count.
+  Relation origin{0, 0};
+  // The deadline to an output without a delay. The first clock checks it, but no latency counts there.
+  float open = inf;
+  // The relation for these arrivals and a check with `capture` ps of clock latency.
+  [[nodiscard]] float limit(const Relation& r, float capture = 0) const { return tighter(r.counted + origin.counted, r.ignoring + origin.ignoring - capture); }
+  // A deadline in place of the relation to a capture clock with this latency, or a false path.
+  void replace(uint32_t clock, const Relation& r, float latency) {
+    setup[clock] = limit(r, latency);
+    fixed_setup[clock] = setup[clock] != inf;
+    if (clock == 0) {
+      open = limit(r);
+    }
+  }
   auto operator<=>(const Launch&) const = default;
 };
 
 class Resolver {
 public:
-  Resolver(const Sdc& sdc, const Netlist& netlist, const Design_names* names, size_t physical_clocks = 0)
-      : physical_clocks_(physical_clocks), sdc_(sdc), netlist_(netlist), types_(netlist.types()), names_(names) {
+  Resolver(const Sdc& sdc, const Netlist& netlist, const Design_names* names, bool clock_tree, size_t physical_clocks = 0)
+      : physical_clocks_(physical_clocks), clock_tree_(clock_tree), sdc_(sdc), netlist_(netlist), types_(netlist.types()), names_(names) {
     out_.unsupported = sdc.unsupported;
     out_.clock_derates = sdc.clock_derates;
     out_.has_absolute_setup = !sdc.max_delays.empty();
@@ -122,9 +142,10 @@ public:
   }
 
 private:
-  void note(std::string text) {
+  void note(std::string text) { note(std::move(text), out_.unsupported); }
+  void note(std::string text, std::vector<std::string>& list) {
     if (noted_.insert(text).second) {
-      out_.unsupported.push_back(std::move(text));
+      list.push_back(std::move(text));
     }
   }
   void missing(const Sdc_object& object, std::string_view what) {
@@ -185,10 +206,41 @@ private:
     return false;
   }
 
+  // The explicit source latency of a clock edge. A propagated generated clock without one has that of the edge of its master
+  // that it is made from: its registers get it through the clock path, and the ports that name the clock from here.
+  [[nodiscard]] float source_latency(size_t clock, unsigned edge) const {
+    const auto& clocks = sdc_.clocks;
+    for (size_t step = 0; step < clocks.size(); ++step) {
+      const auto& c = clocks[clock];
+      const auto master = c.generated && (c.propagated || clock_tree_) && !c.source_given[edge] ? clock_of(c.master) : no_index;
+      if (master == no_index) {
+        break;
+      }
+      const auto& m = clocks[master];
+      const unsigned fall = edge % 2;
+      const auto meets = [&](unsigned other) {
+        const double cycles = ((fall ? c.fall_ps : c.rise_ps) - (other ? m.fall_ps : m.rise_ps)) / m.period_ps;
+        return std::abs(cycles - std::round(cycles)) < 1e-6;
+      };
+      if (!meets(fall) && meets(!fall)) {
+        edge ^= 1;
+      }
+      clock = master;
+    }
+    return clocks[clock].source_latency[edge];
+  }
+
   void clocks() {
     for (const auto& clock : sdc_.clocks) {
       Clock c{clock.name, "", static_cast<float>(clock.period_ps), clock.uncertainty_ps.value_or(0.f), clock.slew_ps.value_or(0.f), {}, 0};
       c.propagated = clock.propagated;
+      c.network_latency = clock.network_latency;
+      c.source_given = clock.source_given;
+      // A companion clock has the latencies of the clock that it belongs to.
+      const auto id = physical_clocks_ ? out_.clocks.size() % physical_clocks_ : out_.clocks.size();
+      for (unsigned edge = 0; edge < c.source_latency.size(); ++edge) {
+        c.source_latency[edge] = source_latency(id, edge);
+      }
       if (clock.waveform_given || clock.generated) {
         const auto high = clock.fall_ps - clock.rise_ps;
         c.high_ps = static_cast<float>(high < 0 ? high + clock.period_ps : high);
@@ -553,33 +605,75 @@ private:
     }
   }
 
+  // Whether the relations can leave the latency of the clocks out of the paths between these points. A relation can take
+  // the explicit latency of a clock back, but not the arrival at a pin of a propagated clock or the latency of one pin.
+  bool can_ignore_latency(const Points& from, const Points& to) {
+    const auto physical = static_cast<uint32_t>(physical_clocks_ ? physical_clocks_ : out_.clocks.size());
+    std::set<uint32_t> involved, uneven;
+    for (const auto* points : {&from, &to}) {
+      for (uint32_t c = 0; c < physical && !points->given; ++c) {
+        involved.insert(c);
+      }
+      for (const auto c : points->clocks) {
+        involved.insert(c % physical);
+      }
+    }
+    for (const auto pin : from.pins) {
+      if (launches(pin)) {
+        involved.insert(clock_of_pin(pin));
+      }
+    }
+    for (const auto pin : to.pins) {
+      if (const auto clock = capture_clock(pin); clock != no_index) {
+        involved.insert(clock);
+        const auto& c = out_.clocks[clock];
+        if (c.source_latency[0] + c.network_latency[0] != c.source_latency[1] + c.network_latency[1]) {
+          return false;  // the relation of an endpoint does not know which edge captures there
+        }
+      }
+    }
+    for (const auto& [name, out] : outs_) {
+      // The relation of a capture clock takes the latency of the clock out, so the output delay must hold that one.
+      const auto clock = !out.delay ? no_index : out.clock.empty() ? 0 : clock_of(out.clock);
+      if (clock != no_index && out.latency != latency(clock, true) && (!to.given || std::ranges::contains(to.clocks, clock))) {
+        return false;
+      }
+    }
+    for (const auto& [pin, delays] : out_.sink_latencies) {
+      uneven.insert(clock_of_pin(pin));
+    }
+    return std::ranges::none_of(involved, [&](uint32_t c) { return network(c) && (clock_tree_ || out_.clocks[c].propagated || uneven.contains(c)); });
+  }
+
   // set_max_delay: the paths it names may take that long from their launch edge. Between clocks it is the
   // relation of the two; from or to points it is a relation of those endpoints, for every group or for the
   // group of the start points. An output port without an output delay is an endpoint of such a path too.
   void path_delays() {
     const size_t n = sdc_.clocks.size();
     command_ = "set_max_delay";
-    delayed_.assign(n * n, 0);
-    const auto between = [&](size_t launch, size_t capture, float v) {
-      auto& relation = setup_[launch * n + capture];
-      if (relation != inf) {
-        relation = delayed_[launch * n + capture] ? std::min(relation, v) : v;
-        delayed_[launch * n + capture] = 1;
+    const bool latencies = clock_tree_ || !out_.sink_latencies.empty() || std::ranges::any_of(out_.clocks, [](const Clock& c) {
+                             const auto given = [](float v) { return v != 0; };
+                             return c.propagated || std::ranges::any_of(c.source_latency, given) || std::ranges::any_of(c.network_latency, given);
+                           });
+    bool ignoring = false;  // the current command leaves the latencies out
+    const auto between = [&](uint32_t launch, uint32_t capture, float v) {
+      if (setup_[launch * n + capture] != inf) {
+        merge(between_[launch], capture, v, ignoring);
       }
     };
     const auto relate = [&](Relations& into, uint32_t pin, float v) {
-      merge(into, pin, v);
+      merge(into, pin, ignoring ? v - capture_latency(pin) : v, ignoring);
       if (netlist_.type_of(netlist_.cell_of(pin)) == Cell_types::output_port_type) {
         delay_ports_.insert(pin);
       }
     };
-    // The output ports no clock checks: reached by a delay that names no end point.
+    // The output ports no clock checks: reached by a delay that names no end point. A pin of a memory has its clock.
     std::optional<std::vector<uint32_t>> open_outputs;
     const auto unclocked = [&]() -> const std::vector<uint32_t>& {
       if (!open_outputs) {
         open_outputs.emplace();
         for (const auto& port : netlist_.ports()) {
-          if (const auto it = outs_.find(port.name); !port.input && (it == outs_.end() || !it->second.delay)) {
+          if (const auto it = outs_.find(port.name); !port.input && !port.internal && (it == outs_.end() || !it->second.delay)) {
             open_outputs->push_back(netlist_.pin(port.cell, 0u));
           }
         }
@@ -602,9 +696,15 @@ private:
         note("set_max_delay without -from or -to (not modelled)");
         continue;
       }
+      ignoring = d.ignore_latency && latencies && can_ignore_latency(from, to);
+      if (d.ignore_latency && latencies && !ignoring) {
+        // Every path keeps its deadline. That is no reason to stop a step for.
+        note("set_max_delay -ignore_clock_latency on a propagated clock or with a latency of single pins or edges: the latency counts", out_.approximated);
+      }
+      ignores_ |= ignoring;
       if (!to.given) {
         for (const auto l : from.clocks) {
-          for (size_t c = 0; c < n; ++c) {
+          for (uint32_t c = 0; c < n; ++c) {
             between(l, c, v);
           }
           for (const auto out : unclocked()) {
@@ -612,17 +712,17 @@ private:
           }
         }
         for (const auto pin : from.pins) {
-          merge(start_all_, pin, v);
+          merge(start_all_, pin, v, ignoring);
           for (const auto out : unclocked()) {
             relate(start_relations_[pin], out, v);
           }
         }
       } else if (!from.given) {
         for (const auto c : to.clocks) {
-          for (size_t l = 0; l < n; ++l) {
+          for (uint32_t l = 0; l < n; ++l) {
             between(l, c, v);
           }
-          merge(any_to_, c, v);
+          merge(any_to_, c, v, ignoring);
         }
         for (const auto pin : to.pins) {
           relate(end_all_, pin, v);
@@ -651,7 +751,7 @@ private:
             relate(start_relations_[pin], end, v);
           }
           for (const auto c : to.clocks) {
-            merge(start_clocks_[pin], c, v);
+            merge(start_clocks_[pin], c, v, ignoring);
           }
           start_relations_[pin];
         }
@@ -678,47 +778,62 @@ private:
       launches.push_back(std::move(launch));
       return id;
     };
-    const auto of_clock = [&](size_t l) {
+    // The starts of a clock, whose arrivals have `late` ps of its latency.
+    const auto of_clock = [&](uint32_t l, float late) {
       Launch launch;
+      launch.origin.ignoring = ignores_ ? late : 0.f;
       if (physical_clocks_) {
         launch.nominal.assign(nominal_.begin() + l * n, nominal_.begin() + (l + 1) * n);
       }
       launch.setup.assign(setup_.begin() + static_cast<long>(l * n), setup_.begin() + static_cast<long>((l + 1) * n));
-      launch.fixed_setup.assign(delayed_.begin() + l * n, delayed_.begin() + (l + 1) * n);
+      launch.fixed_setup.assign(n, 0);
+      if (const auto it = between_.find(l); it != between_.end()) {
+        for (const auto& [c, relation] : it->second) {
+          launch.replace(c, relation, latency(c, true));
+        }
+      }
       launch.hold.assign(hold_.begin() + static_cast<long>(l * n), hold_.begin() + static_cast<long>((l + 1) * n));
-      if (const auto it = clock_relations_.find(static_cast<uint32_t>(l)); it != clock_relations_.end()) {
-        launch.relations.assign(it->second.begin(), it->second.end());
+      if (const auto it = clock_relations_.find(l); it != clock_relations_.end()) {
+        for (const auto& [end, relation] : it->second) {
+          launch.relations.emplace_back(end, launch.limit(relation));
+        }
       }
       return launch;
     };
     // A clock with a network launches the flip-flops it reaches. A virtual clock, or one made on an output port
     // (a forwarded clock), launches only the input ports whose delay names it: its group is made then.
-    for (size_t l = 0; l < n; ++l) {
-      const bool network = std::ranges::any_of(out_.clocks[l].source_pins,
-                                               [&](uint32_t pin) { return netlist_.type_of(netlist_.cell_of(pin)) != Cell_types::output_port_type; });
-      if (network || physical_clocks_) {
-        out_.clocks[l].group = id_of(of_clock(l), 0);
+    for (uint32_t l = 0; l < n; ++l) {
+      if (network(l) || physical_clocks_) {
+        out_.clocks[l].group = id_of(of_clock(l, latency(l, false)), 0);
       }
     }
-    // A port without an input delay launches against every capture clock as that clock itself would.
-    Launch any;
-    for (size_t c = 0; c < n; ++c) {
-      const auto given = any_to_.find(static_cast<uint32_t>(c));
-      const auto period = static_cast<float>(sdc_.clocks[c].period_ps);
-      const float edge = physical_clocks_ ? nominal_[(c % physical_clocks_) * n + c] : period;
-      if (physical_clocks_) {
-        any.nominal.push_back(edge);
+    // A port without an input delay launches against every capture clock as that clock itself would, and so does the read
+    // data of a memory. The deadlines of such a port count no latency.
+    const auto any = [&](float late, bool port) {
+      Launch launch;
+      launch.origin = {port && !sdc_.max_delays.empty() ? late : 0.f, ignores_ ? late : 0.f};
+      for (uint32_t c = 0; c < n; ++c) {
+        const auto period = static_cast<float>(sdc_.clocks[c].period_ps);
+        const float edge = physical_clocks_ ? nominal_[(c % physical_clocks_) * n + c] : period;
+        if (physical_clocks_) {
+          launch.nominal.push_back(edge);
+        }
+        launch.setup.push_back(edge);
+        launch.fixed_setup.push_back(0);
+        if (const auto given = any_to_.find(c); given != any_to_.end()) {
+          launch.replace(c, given->second, latency(c, true));
+        }
+        launch.hold.push_back(launch.setup.back() == inf ? inf : edge - period);
       }
-      any.setup.push_back(given == any_to_.end() ? edge : given->second);
-      any.fixed_setup.push_back(given != any_to_.end() && given->second != inf);
-      any.hold.push_back(given != any_to_.end() && given->second == inf ? inf : edge - period);
-    }
+      return launch;
+    };
 
     // Each analysis and data transition keeps its last matching input delay.
     struct Input {
       std::array<float, 2> late{-inf, -inf}, early{inf, inf};
       std::optional<float> slew;
       std::string clock;
+      float latency = 0;  // in the late arrivals
       const Sdc::Drive* drive = nullptr;
       bool delayed = false, two_clocks = false;
     };
@@ -741,12 +856,13 @@ private:
       }
       in.clock = d.clock;
       in.delayed = true;
+      in.latency = d.max ? port_latency(d, false) : in.latency;
       for (unsigned t = 0; t < 2; ++t) {
         if (d.transitions[t] && d.max) {
-          in.late[t] = d.delay_ps;
+          in.late[t] = d.delay_ps + port_latency(d, false);
         }
         if (d.transitions[t] && d.min) {
-          in.early[t] = d.delay_ps;
+          in.early[t] = d.delay_ps + port_latency(d, true);
         }
       }
     }
@@ -760,30 +876,42 @@ private:
         inputs[drive.port.name].drive = &drive;
       }
     }
+    // A start without an input delay launches with the explicit latency of a clock, as the check of an end without
+    // an output delay has it (complete_constraints): of its memory for read data, of the first clock for a port.
+    const auto launch_latency = [&](const Port& port, bool early) {
+      return port.internal ? out_.clocks[clock_at(port.clock)].latency(early ? 0 : 2, clock_tree_) : latency(0, early);
+    };
+    if (n != 0) {
+      for (const auto& port : netlist_.ports()) {
+        if (port.input && (launch_latency(port, false) != 0 || launch_latency(port, true) != 0)) {
+          inputs[port.name];
+        }
+      }
+    }
     const auto apply_start = [&](uint32_t pin, Launch launch) {
       if (const auto it = start_all_.find(pin); it != start_all_.end()) {
-        for (size_t c = 0; c < n; ++c) {
+        for (uint32_t c = 0; c < n; ++c) {
           if (launch.setup[c] != inf) {
-            launch.setup[c] = it->second;
-            launch.fixed_setup[c] = 1;
+            launch.replace(c, it->second, latency(c, true));
           }
         }
       }
       if (const auto it = start_clocks_.find(pin); it != start_clocks_.end()) {
-        for (const auto& [c, v] : it->second) {
-          if (v == inf) {
-            launch.setup[c] = launch.hold[c] = inf;
-            launch.fixed_setup[c] = 0;
-          } else if (launch.setup[c] != inf) {
-            launch.setup[c] = v;
-            launch.fixed_setup[c] = 1;
+        for (const auto& [c, relation] : it->second) {
+          if (launch.setup[c] != inf) {
+            launch.replace(c, relation, latency(c, true));
+          }
+          if (launch.limit(relation) == inf) {
+            launch.hold[c] = inf;
           }
         }
       }
       if (const auto it = start_relations_.find(pin); it != start_relations_.end() && !it->second.empty()) {
-        Relations merged(launch.relations.begin(), launch.relations.end());
-        for (const auto& [end, v] : it->second) {
-          merge(merged, end, v);
+        std::map<uint32_t, float> merged(launch.relations.begin(), launch.relations.end());
+        for (const auto& [end, relation] : it->second) {
+          const auto v = launch.limit(relation);
+          auto& slot = merged.emplace(end, v).first->second;
+          slot = tighter(slot, v);
         }
         launch.relations.assign(merged.begin(), merged.end());
       }
@@ -803,11 +931,12 @@ private:
       }
       auto& groups = out_.register_groups[pin];
       for (uint32_t clock = 0; clock < n; ++clock) {
-        groups.push_back(id_of(apply_start(pin, of_clock(clock)), out_.clocks[clock].group));
+        groups.push_back(id_of(apply_start(pin, of_clock(clock, latency(clock, false))), out_.clocks[clock].group));
       }
     }
     for (const auto& [name, in] : inputs) {
-      const auto pin = netlist_.pin(ports_.at(name)->cell, 0u);
+      const auto& port = *ports_.at(name);
+      const auto pin = netlist_.pin(port.cell, 0u);
       const bool clock_source = clock_sources_.contains(pin);
       if (clock_source && !in.slew && !in.drive) {
         continue;
@@ -828,6 +957,10 @@ private:
         if (in.late[0] != in.late[1] || in.early[0] != in.early[1]) {
           entry.edge_delays_ps = {in.early[0], in.early[1], in.late[0], in.late[1]};
         }
+      } else if (!clock_source && n != 0) {
+        entry.delay_ps = launch_latency(port, false);
+        entry.early_delay_ps = launch_latency(port, true);
+        entry.early_set = entry.early_delay_ps != entry.delay_ps;
       }
       entry.slew_ps = in.slew.value_or(out_.default_input_slew_ps);
       if (in.drive != nullptr) {
@@ -861,13 +994,13 @@ private:
       }
       // The launch group: the port's clock, less what its own exceptions remove.
       const auto clock = in.clock.empty() ? (in.delayed && n != 0 ? 0u : no_index) : clock_of(in.clock);
-      Launch launch = clock == no_index ? any : of_clock(clock);
+      Launch launch = clock == no_index ? any(in.delayed ? 0.f : entry.delay_ps, !port.internal) : of_clock(clock, in.latency);
       entry.group = id_of(apply_start(pin, std::move(launch)), clock == no_index ? 0 : out_.clocks[clock].group);
       out_.inputs.push_back(std::move(entry));
     }
     // A clock without a network has the group its input ports made, if any.
-    for (size_t l = 0; l < n; ++l) {
-      if (const auto it = ids.find(of_clock(l)); it != ids.end()) {
+    for (uint32_t l = 0; l < n; ++l) {
+      if (const auto it = ids.find(of_clock(l, latency(l, false))); it != ids.end()) {
         out_.clocks[l].group = it->second;
       }
     }
@@ -877,7 +1010,7 @@ private:
       plain_inputs += port.input && !clock_sources_.contains(netlist_.pin(port.cell, 0u)) && !inputs.contains(port.name);
     }
     if (plain_inputs != 0) {
-      out_.default_input_group = id_of(any, 0);
+      out_.default_input_group = id_of(any(0, true), 0);
     }
     if (overflow) {
       note("more than 32 launch groups: the false paths of some start points are not modelled");
@@ -906,8 +1039,30 @@ private:
         out_.endpoint_relations.push_back({pin, static_cast<uint32_t>(g), v});
       }
     }
-    for (const auto& [pin, v] : end_all_) {
-      out_.endpoint_relations.push_back({pin, no_index, v});
+    // complete_constraints gives an output without a delay the latency of the first clock, which a deadline does not count.
+    if (const float given = latency(0, true); given != 0) {
+      for (const auto& port : netlist_.ports()) {
+        const auto pin = netlist_.pin(port.cell, 0u);
+        const auto out = outs_.find(port.name);
+        if (port.input || port.internal || delay_ports_.contains(pin) || (out != outs_.end() && (out->second.delay || out->second.min_delay))) {
+          continue;
+        }
+        for (size_t g = 0; g < launches.size(); ++g) {
+          if (launches[g].open != inf) {
+            out_.endpoint_relations.push_back({pin, static_cast<uint32_t>(g), launches[g].open - given});
+          }
+        }
+      }
+    }
+    const bool alike = std::ranges::all_of(launches, [](const Launch& launch) { return launch.origin == Relation{0, 0}; });
+    for (const auto& [pin, relation] : end_all_) {
+      if (alike) {
+        out_.endpoint_relations.push_back({pin, no_index, Launch{}.limit(relation)});
+        continue;
+      }
+      for (size_t g = 0; g < launches.size(); ++g) {
+        out_.endpoint_relations.push_back({pin, static_cast<uint32_t>(g), launches[g].limit(relation)});
+      }
     }
   }
 
@@ -919,6 +1074,66 @@ private:
       }
     }
     return 0;
+  }
+
+  // The clock that reaches a driver, the first one where that is none.
+  uint32_t clock_at(uint32_t driver) {
+    const auto [at, fresh] = clock_at_.try_emplace(driver, 0);
+    if (fresh && driver != no_index) {
+      if (const auto found = clock_behind(out_.clocks, netlist_, driver); found != no_index) {
+        at->second = physical_clocks_ ? static_cast<uint32_t>(found % physical_clocks_) : found;
+      }
+    }
+    return at->second;
+  }
+  // The clock at a clock pin, and the one that captures at a data pin of a register (no_index: at a port).
+  uint32_t clock_of_pin(uint32_t pin) {
+    const auto net = netlist_.net_of(pin);
+    return clock_at(net == no_index ? no_index : netlist_.driver_of(net));
+  }
+  uint32_t capture_clock(uint32_t pin) {
+    const auto cell = netlist_.cell_of(pin);
+    for (const auto& arc : types_.arcs_into(netlist_.type_of(cell), netlist_.local_of(pin))) {
+      if (arc.kind == Arc_kind::setup) {
+        return clock_of_pin(netlist_.pin(cell, static_cast<uint32_t>(arc.from)));
+      }
+    }
+    return no_index;
+  }
+  // The clock latency in the requirement of an endpoint: of its register, or in the delay of an output port.
+  float capture_latency(uint32_t pin) {
+    const auto [at, fresh] = capture_latency_.try_emplace(pin, 0.f);
+    if (fresh) {
+      if (const auto clock = capture_clock(pin); clock != no_index) {
+        at->second = latency(clock, true);
+      } else if (netlist_.type_of(netlist_.cell_of(pin)) == Cell_types::output_port_type) {
+        const auto out = outs_.find(netlist_.ports()[port_index(pin)].name);
+        at->second = out == outs_.end() ? 0.f : out->second.latency;
+      }
+    }
+    return at->second;
+  }
+  // Whether a clock has a network. A virtual clock has none, nor one made on an output port.
+  [[nodiscard]] bool network(uint32_t clock) const {
+    return std::ranges::any_of(out_.clocks[clock].source_pins,
+                               [&](uint32_t pin) { return netlist_.type_of(netlist_.cell_of(pin)) != Cell_types::output_port_type; });
+  }
+  // The explicit latency of a clock edge: the rising one, or the falling one that a companion clock stands for.
+  [[nodiscard]] float latency(uint32_t clock, bool early) const {
+    const auto edge = (early ? 0 : 2) + (physical_clocks_ && clock >= physical_clocks_);
+    return out_.clocks[clock].source_latency[edge] + out_.clocks[clock].network_latency[edge];
+  }
+
+  // Resolve after reading every command. Ports reference the specified edge,
+  // including explicit latency, independently of clock tree propagation.
+  float port_latency(const Sdc::Delay& delay, bool early) const {
+    const auto id = delay.clock.empty() ? 0u : clock_of(delay.clock);
+    if (id >= sdc_.clocks.size()) {
+      return 0;
+    }
+    const auto& clock = out_.clocks[id];
+    const auto edge = (early ? 0 : 2) + delay.falling_clock;
+    return (delay.source_included ? 0 : clock.source_latency[edge]) + (delay.network_included ? 0 : clock.network_latency[edge]);
   }
 
   void outputs() {
@@ -936,11 +1151,12 @@ private:
       }
       auto& o = outs_[d.port.name];
       if (d.max) {
-        o.delay = d.delay_ps;
+        o.latency = port_latency(d, true);
+        o.delay = d.delay_ps - o.latency;
         o.clock = d.clock;
       }
       if (d.min) {
-        o.min_delay = d.delay_ps;
+        o.min_delay = d.delay_ps - port_latency(d, false);
         o.min_clock = d.clock;
       }
     }
@@ -976,6 +1192,7 @@ private:
   static constexpr size_t cone_limit = 200'000;
 
   size_t physical_clocks_;
+  const bool clock_tree_;  // see resolve
   std::vector<float> nominal_;
   const Sdc& sdc_;
   const Netlist& netlist_;
@@ -985,9 +1202,12 @@ private:
   std::set<std::string> noted_;
   std::unordered_map<std::string_view, const Port*> ports_;
   std::unordered_set<uint32_t> clock_sources_;
-  std::vector<float> setup_, hold_;  // [launch clock][capture clock]
-  std::vector<uint8_t> delayed_;     // a relation of setup_ a set_max_delay gave
-  Relations any_to_;                 // capture clock: the relation for every start
+  std::unordered_map<uint32_t, uint32_t> clock_at_;      // driver -> clock
+  std::unordered_map<uint32_t, float> capture_latency_;  // endpoint
+  std::vector<float> setup_, hold_;                      // [launch clock][capture clock]
+  std::map<uint32_t, Relations> between_;                // launch clock: capture clock: what a set_max_delay puts in place of setup_
+  bool ignores_ = false;                                 // some set_max_delay ignores the latency of the clocks
+  Relations any_to_;                                     // capture clock: the relation for every start
   // Endpoints with a relation of their own: for a launch clock, for an input port, for every start.
   std::map<uint32_t, Relations> clock_relations_, start_relations_;
   Relations end_all_;
@@ -995,6 +1215,7 @@ private:
   Relations start_all_;                         // input port: its delay to every endpoint
   struct Output {
     std::optional<float> delay, min_delay, load;
+    float latency = 0;  // in `delay`
     std::string clock, min_clock;
     bool path_delay = false;
   };
@@ -1006,9 +1227,9 @@ private:
 
 // Give the existing relation solver both edge phases. The companion takes part in
 // launch-group equivalence and SDC exceptions, but owns no physical clock pins.
-Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_names* names) {
+Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_names* names, bool clock_tree) {
   if (sdc.clocks.empty() || (!netlist.has_falling_clock() && !std::ranges::any_of(sdc.delays, &Sdc::Delay::falling_clock))) {
-    return Resolver(sdc, netlist, names).run();
+    return Resolver(sdc, netlist, names, clock_tree).run();
   }
   Sdc expanded = sdc;
   std::set<std::string> used;
@@ -1062,7 +1283,7 @@ Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_
       }
     }
   }
-  auto out = Resolver(expanded, netlist, names, sdc.clocks.size()).run();
+  auto out = Resolver(expanded, netlist, names, clock_tree, sdc.clocks.size()).run();
   for (size_t c = sdc.clocks.size(); c < out.clocks.size(); ++c) {
     out.falling_clocks.push_back(static_cast<uint32_t>(c));
     out.clocks[c].source_pins.clear();
@@ -1071,6 +1292,38 @@ Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_
 }
 
 }  // namespace
+
+uint32_t clock_behind(const std::vector<Clock>& clocks, const Netlist& netlist, uint32_t driver) {
+  const auto& types = netlist.types();
+  std::unordered_map<uint32_t, uint32_t> sources;
+  for (uint32_t clock = 0; clock < clocks.size(); ++clock) {
+    for (const auto pin : clocks[clock].source_pins) {
+      sources[pin] = clock;  // the last clock made on a pin owns it
+    }
+  }
+  uint32_t found = no_index;
+  std::vector<uint32_t> work{driver};
+  std::unordered_set<uint32_t> seen{driver};
+  while (!work.empty()) {
+    const auto pin = work.back();
+    work.pop_back();
+    if (const auto source = sources.find(pin); source != sources.end()) {
+      found = std::min(found, source->second);
+      continue;
+    }
+    const auto cell = netlist.cell_of(pin);
+    const auto type = netlist.type_of(cell);
+    for (const auto& arc : types.arcs_into(type, netlist.local_of(pin))) {
+      const auto from = netlist.pin(cell, static_cast<uint32_t>(arc.from));
+      const auto net = netlist.net_of(from);
+      if (arc.kind == Arc_kind::combinational && net != no_index && (!types.type(type).clock_gate || netlist.pin_type(from).clock)
+          && seen.insert(netlist.driver_of(net)).second) {
+        work.push_back(netlist.driver_of(net));
+      }
+    }
+  }
+  return found;
+}
 
 void Netlist_design::ports(const std::function<void(std::string_view, bool)>& visit) const {
   for (const auto& port : netlist_.ports()) {
@@ -1127,7 +1380,7 @@ void Netlist_design::cells(const std::function<void(std::string_view)>& visit) c
 
 bool Netlist_design::has_cell(std::string_view name) const { return names_ != nullptr && names_->cell(name) != no_index; }
 
-Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names) {
+Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names, bool clock_tree) {
   if (sdc.clocks.empty() && !sdc.max_delays.empty()) {
     // A block constrained by set_max_delay alone has no clock to report its endpoints under: a virtual one,
     // named after the command, with the longest of the delays as its period.
@@ -1140,9 +1393,9 @@ Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* 
     clock.period_ps = clock.period_ps > 0 ? clock.period_ps : 1.0;
     clock.fall_ps = clock.period_ps / 2;
     with.clocks.push_back(std::move(clock));
-    return resolve_phases(with, netlist, names);
+    return resolve_phases(with, netlist, names, clock_tree);
   }
-  return resolve_phases(sdc, netlist, names);
+  return resolve_phases(sdc, netlist, names, clock_tree);
 }
 
 void separate_port_paths(Constraints& constraints, const Netlist& netlist) {

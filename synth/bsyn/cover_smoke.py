@@ -40,7 +40,9 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
     b = data["qor"]["bsyn"]
     assert b["calls"] <= calls
     assert phases.count("pass.tmap.publish_cover") == int(not choice.endswith(".kept=base")), (choice, phases)
-    assert sum(s.startswith("synth.tmap.size.") for s in data["recipe"]) == 1
+    assert sum(s.startswith("synth.tmap.size.up=") for s in data["recipe"]) == 1
+    # Covers that compete are sized along their worst paths. The one that stays gets the rest of its sizes once.
+    assert sum(s.startswith("synth.tmap.size.chosen.") for s in data["recipe"]) <= 1
     assert not list((work / "synth/cover").glob("*/net"))
     report = json.loads((work / "synth/qor.json").read_text())
     if warm:
@@ -76,7 +78,7 @@ def multiplier(bit):  # a bit whose baseline cover is not the best one
 
 for key, body in (
     ("gate", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a^b;"),
-    ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
+    ("sum", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
     ("mul", multiplier(7)),
     ("mul_xag", multiplier(8)),

@@ -100,7 +100,7 @@ struct Tmap_options {
   // architecture. False keeps such chains as written.
   bool seed_prefix = true;
   bool prove_seed = false;
-  std::string reg_margin = "auto";  // `auto` or non-negative ps
+  std::string reg_margin_percent = "auto";  // `auto` or a nonnegative percentage of the delay budget
   std::string cache_directory;  // internal; empty disables mapped reuse
   // What a placement of this design measured at the roots of an earlier mapping. It applies to a region whose logic is
   // the one that was measured. Null: none.

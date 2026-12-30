@@ -72,6 +72,8 @@ struct Sdc {
     bool generated = false;
     std::string master;  // of a generated clock, once found
     bool propagated = false;
+    std::array<float, 4> source_latency{}, network_latency{};
+    std::array<bool, 4> source_given{};  // the edges with a set_clock_latency -source
   };
   struct Delay {
     Sdc_object port;
@@ -80,6 +82,7 @@ struct Sdc {
     bool input = true;
     bool min = true, max = true;  // which analysis the number is for
     bool falling_clock = false;
+    bool source_included = false, network_included = false;
     std::array<bool, 2> transitions{true, true};  // rising and falling data, independent of the reference clock edge
   };
   struct Load {
@@ -106,6 +109,7 @@ struct Sdc {
   struct Path_delay {
     std::vector<Sdc_object> from, to;
     float delay_ps = 0;
+    bool ignore_latency = false;  // the latencies of the launch and capture clocks do not count
   };
   // set_clock_groups: no path is timed between clocks of two different groups.
   struct Clock_group {
@@ -214,8 +218,13 @@ private:
 
 // The engine constraints for a netlist: objects resolved to pins, clocks to their source pins, false paths and
 // clock groups to cut pins, excluded endpoints and launch groups (see Constraints). What names nothing in the
-// netlist, and what the engine cannot express, is recorded in `unsupported` of the result.
-Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names = nullptr);
+// netlist, and what the engine cannot express, is recorded in `unsupported` of the result, and what it expresses in a
+// simpler form in `approximated`. With `clock_tree` the caller times every clock through a built or planned tree, also one
+// that the file leaves ideal.
+Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names = nullptr, bool clock_tree = false);
+
+// The clock that reaches a driver, through buffers and clock gates: the first one where several do, no_index where none does.
+uint32_t clock_behind(const std::vector<Clock>& clocks, const Netlist& netlist, uint32_t driver);
 
 // Keep the launch side of paths from primary inputs distinct from register launches.
 void separate_port_paths(Constraints& constraints, const Netlist& netlist);
@@ -247,6 +256,6 @@ using Clock_reaches = std::map<std::string, Clock_reach, std::less<>>;
 void complete_clock_phases(Constraints& constraints, const Netlist& netlist);
 
 // read_sdc against the netlist, then resolve.
-Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names = nullptr);
+Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names = nullptr, bool clock_tree = false);
 
 }  // namespace livehd::timing::fast

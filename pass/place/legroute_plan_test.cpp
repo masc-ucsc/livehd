@@ -149,6 +149,10 @@ TEST(LegroutePlan, ExtractionRetainsAccessTilesWithoutDetailedRouteRepair) {
   for (const auto tile : guide.access_tiles) {
     EXPECT_NE(std::ranges::find(guide.edges, tile), guide.edges.end());
   }
+  // Every plan that is kept holds such lists for all nets of the design: none has spare room.
+  EXPECT_GT(guide.gcells.size(), 2u);
+  const auto exact = [](const auto&... list) { return ((list.capacity() == list.size()) && ...); };
+  EXPECT_TRUE(exact(guide.access_tiles, guide.gcells, guide.edges, guide.tree_xy, guide.tree_edges, guide.tree_pins));
 }
 
 TEST(LegroutePlan, SharedBufferMeasuresBothBranchesAndKeepsTheFallbackAcrossReplay) {
@@ -164,6 +168,7 @@ TEST(LegroutePlan, SharedBufferMeasuresBothBranchesAndKeepsTheFallbackAcrossRepl
   }
   f.net(pins);
   Legroute_options opt;
+  f.timing.clock_period = 1;  // ns: what a tree has to gain is a share of it
   opt.keep_edge_capacity = true;
   opt.clock_charge = false;
   opt.tile_rows = 8;
@@ -345,7 +350,7 @@ TEST(LegroutePlan, TheNetWithLessSlackIsFundedFirstOutsideTheCriticalWindow) {
 }
 
 TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
-  const auto stages = [](double limit_ff) {
+  const auto stages = [](double limit_ff, double buffer_limit_ff = 0., double wire_ohm_dbu = 0., double source_ohm = 10000., double slack = 1000.) {
     Fixture f;
     f.tech.macros["buf"] = f.tech.macros.at("inv");
     std::vector<std::pair<size_t, std::string>> pins{
@@ -354,7 +359,7 @@ TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
     for (int i = 0; i < 4; ++i) {
       pins.emplace_back(f.cell("inv", 200 + i * 200, 1000), "A");
     }
-    f.net(pins, 1000);
+    f.net(pins, slack);
     // the design's worst net, so that the one above is off the critical paths; its source has no drive model
     f.net(
         {
@@ -369,11 +374,16 @@ TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
     opt.tile_flops = 8;
     opt.buffer_drive = {"buf", "A", "Y", 8, 1e9};
     opt.buffer_drive.max_cells = 100;
+    opt.buffer_drive.wire_ohm_dbu = wire_ohm_dbu;
     opt.buffer_drive.strengths = {
-        {"buf", 1., 10., 100., .025, 0., 8}
+        {"buf", 1., 10., 100., .025, buffer_limit_ff, 8, 20}
     };
+    if (wire_ohm_dbu > 0) {
+      f.tech.macros["wide"] = f.tech.macros.at("inv");
+      opt.buffer_drive.strengths.push_back({"wide", 2., 10., 50., .025, buffer_limit_ff, 8, 1000});
+    }
     auto models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
-    models->output_ohm[{Name("inv"), Name("Y")}] = 10000;
+    models->output_ohm[{Name("inv"), Name("Y")}] = source_ohm;
     models->input_ff[{Name("inv"), Name("A")}] = 10;
     if (limit_ff > 0) {
       models->output_max_ff[{Name("inv"), Name("Y")}] = limit_ff;
@@ -382,9 +392,18 @@ TEST(LegroutePlan, AShortQuietNetPastItsSourceMaxCapacitanceGetsAStage) {
     gcell::Hints hints;
     const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
     EXPECT_EQ(verdict.unrouted, 0u);
+    if (wire_ohm_dbu > 0 && !hints.buffers.empty()) {
+      EXPECT_EQ(hints.buffers.begin()->second.masters.front(), wire_ohm_dbu < 1 ? "buf" : "wide");
+    }
     return hints.buffers.empty() ? size_t(0) : hints.buffers.begin()->second.masters.size();
   };
+  EXPECT_EQ(stages(30, 50, .001), 1u);
+  EXPECT_EQ(stages(30, 50, 5), 1u) << "wire transition at the distant pin requires the stronger stage";
   EXPECT_EQ(stages(30), 1u) << "four 10 fF pins on a 30 fF limit";
+  EXPECT_EQ(stages(30, 50, 0, 150), 1u) << "isolation can cost delay on a quiet overloaded net";
+  EXPECT_EQ(stages(30, 50, 0, 150, -1000), 0u) << "the same stage cannot slow a critical sink";
+  EXPECT_GE(stages(15, 22), 2u) << "neither the source nor one buffer can drive all four pins";
+  EXPECT_EQ(stages(50, 22), 0u) << "a strong enough source still drives the net directly";
   EXPECT_EQ(stages(50), 0u);
   EXPECT_EQ(stages(0), 0u) << "no limit in the liberty: as before";
 }
@@ -538,9 +557,201 @@ TEST(LegroutePlan, RepeatersStandInAChannelThatTheMarginsFill) {
   }
 }
 
-// The free sites are for all cells. The open part of a margin is for repeaters only.
-TEST(LegroutePlan, OnlyRepeatersFillAMacroMargin) {
-  const auto fits = [](int logic, int repeaters, bool open) {
+// The buffers of a clock tree that does not exist yet may stand in a closed margin, as its cells will.
+TEST(LegroutePlan, EstimatedClockBuffersMayTakeTheMargins) {
+  Fixture f(20, 4);  // one gcell: the macro, 8 sites of margin and 32 other sites, which the cells fill
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = .5;
+  ram.height = 1;
+  f.fp.components[f.cell("ram", 0, 0)].place.status = ph::Status::FIXED;
+  std::vector<std::pair<size_t, std::string>> clock;
+  for (int x = 600; x < 1000; x += 100) {
+    const auto id = f.cell("inv", x, 750);
+    if (clock.empty()) {
+      clock.emplace_back(id, "Y");
+    }
+  }
+  for (int row = 0; row < 3; ++row) {
+    clock.emplace_back(f.cell("dff", 600, 250 * row), "CLK");
+  }
+  f.net(clock, 1, "CLOCK");
+  Legroute_options opt;
+  opt.hard_pin_limit = 0;
+  opt.retained_tile_width = 1000;
+  opt.macro_halo_x_dbu = 100;
+  opt.virtual_clock_master = "inv";
+  opt.virtual_clock_leaf_fanout = 4;
+  for (const bool late_sites : {true, false}) {
+    opt.margin_repeaters = late_sites;
+    const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(plan.density_full_gcells == 0, late_sites) << plan.density_peak;
+  }
+}
+
+// Cells beside a macro. The right half of their tile is its margin, the left half has room for 8 of them.
+struct Beside_a_margin : Fixture {
+  Legroute_options closed;
+  explicit Beside_a_margin(int cells) : Fixture(20, 4) {
+    auto& ram = tech.macros["ram"];
+    ram.klass = "BLOCK";
+    ram.width = .5;
+    ram.height = 1;
+    fp.components[cell("ram", 500, 0)].place.status = ph::Status::FIXED;
+    std::vector<size_t> ids;
+    for (int i = 0; i < cells; ++i) {
+      ids.push_back(cell("inv", 100 * (i / 4), 250 * (i % 4)));
+    }
+    net({
+        {ids.front(), "Y"},
+        { ids.back(), "A"}
+    });
+    closed.clock_charge = false;
+    closed.hard_pin_limit = 0;
+    closed.retained_tile_width = 500;
+    closed.macro_halo_x_dbu = 300;
+    closed.margin_repeaters = true;
+  }
+};
+
+// Logic that finds no room beside the margins gets them in a second plan, and the later plans follow it.
+TEST(LegroutePlan, MarginsOpenForCellsThatNeedThem) {
+  Beside_a_margin f(12);
+  auto closed = f.closed;
+  closed.repair_moves = 10;
+  gcell::Hints hints;
+  Legroute_congestion map;
+  auto plan = legroute_plan(f.tech, f.fp, f.timing, closed, {}, nullptr, 0, &map, nullptr, &hints);
+  EXPECT_TRUE(plan.closed_margins);
+  EXPECT_GT(plan.density_full_gcells, 0u);
+  EXPECT_FALSE(hints.open_margins);
+  auto options = closed;
+  ASSERT_TRUE(legroute_open_margins(f.tech, f.fp, f.timing, options, {}, nullptr, 0, plan, &map, nullptr, &hints));
+  EXPECT_TRUE(options.open_margins);
+  EXPECT_TRUE(plan.open_margins);
+  EXPECT_EQ(plan.unrouted + plan.overflow_tracks + plan.density_full_gcells + plan.pin_full_gcells, 0u);
+  EXPECT_FALSE(legroute_open_margins(f.tech, f.fp, f.timing, options, {}, nullptr, 0, plan)) << "they are open";
+  std::stringstream saved;
+  gcell::write_hints(hints, saved);
+  auto later = closed;
+  later.follow(gcell::read_hints(saved));
+  EXPECT_TRUE(later.open_margins);
+  EXPECT_EQ(later.retained_tile_width, 500);
+
+  // The verdict on the plan that is realized does the same. The gate of a flow whose cells are legal before the route does not.
+  for (const bool late_sites : {true, false}) {
+    SCOPED_TRACE(late_sites);
+    options = closed;
+    options.margin_repeaters = late_sites;
+    options.keep_edge_capacity = true;
+    options.repair_moves = 0;
+    options.buffer_drive = {"inv", "A", "Y", 4, 1e6};
+    hints = {};
+    const auto verdict = legroute_buffer_verdict(f.tech, f.fp, f.timing, options, {}, nullptr, 0, &hints);
+    EXPECT_EQ(verdict.open_margins, late_sites);
+    EXPECT_EQ(hints.open_margins, late_sites);
+    EXPECT_EQ(verdict.density_full_gcells == 0, late_sites);
+  }
+
+  // Nothing is short, and an open net alone says nothing about room: they stay closed.
+  f = Beside_a_margin(8);
+  options = closed;
+  plan = legroute_plan(f.tech, f.fp, f.timing, options);
+  plan.unrouted = 1;
+  EXPECT_FALSE(legroute_open_margins(f.tech, f.fp, f.timing, options, {}, nullptr, 0, plan));
+  EXPECT_FALSE(options.open_margins);
+  EXPECT_FALSE(plan.open_margins);
+
+  // Only the tracks are short: no other plan of the same cells finds more of them, but the next steps may use the margins.
+  plan.overflow_tracks = 3;
+  hints = {};
+  EXPECT_TRUE(legroute_open_margins(f.tech, f.fp, f.timing, options, {}, nullptr, 0, plan, nullptr, nullptr, &hints));
+  EXPECT_TRUE(options.open_margins && plan.open_margins && hints.open_margins);
+  EXPECT_EQ(plan.overflow_tracks, 3u);
+
+  // More cells than the margins can take: they open too. An open net counts more than full gcells.
+  f = Beside_a_margin(28);
+  options = closed;
+  plan = legroute_plan(f.tech, f.fp, f.timing, options);
+  const auto full = plan.density_full_gcells + plan.pin_full_gcells;
+  EXPECT_GT(full, 0u);
+  for (const bool open_net : {false, true}) {
+    options = closed;
+    auto other = plan;
+    if (open_net) {
+      other.unrouted = 1;
+      other.pin_full_gcells = 0;
+      other.density_full_gcells = 1;
+    }
+    EXPECT_TRUE(legroute_open_margins(f.tech, f.fp, f.timing, options, {}, nullptr, 0, other));
+    EXPECT_TRUE(options.open_margins && other.open_margins);
+    EXPECT_EQ(other.unrouted, 0u);
+    EXPECT_GT(other.density_full_gcells + other.pin_full_gcells, 0u);
+    EXPECT_LE(other.density_full_gcells + other.pin_full_gcells, full);
+  }
+}
+
+// A revision that lacks room is not taken, so the margins of the plan that it revises do not open for it.
+TEST(LegroutePlan, ARevisionLeavesTheMarginsClosed) {
+  Beside_a_margin roomy(8), crowded(12);
+  auto options = roomy.closed;
+  options.keep_edge_capacity = true;
+  options.buffer_drive = {"inv", "A", "Y", 4, 1e6};
+  auto best = std::make_shared<gcell::Hints>();
+  EXPECT_EQ(legroute_buffer_verdict(roomy.tech, roomy.fp, roomy.timing, options, {}, nullptr, 0, best.get()).density_full_gcells, 0u);
+  for (const bool revised : {true, false}) {
+    SCOPED_TRACE(revised);
+    options.buffer_drive.revision = revised ? std::make_shared<const Plan_revision>(best) : nullptr;
+    gcell::Hints hints;
+    const auto plan = legroute_buffer_verdict(crowded.tech, crowded.fp, crowded.timing, options, {}, nullptr, 0, &hints);
+    EXPECT_EQ(plan.density_full_gcells > 0, revised);
+    EXPECT_EQ(plan.open_margins, !revised);
+    EXPECT_EQ(hints.open_margins, !revised);
+  }
+}
+
+// The cells of a gcell take the free sites of the gcells around it. One without cells has nothing to legalize, even if the gcells that are
+// around it are too small for the cells there.
+TEST(LegroutePlan, AnEmptyGcellIsNotFull) {
+  Fixture f(60, 4);  // six gcells of 40 sites in a row, the last two under a macro
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 1;
+  f.fp.components[f.cell("ram", 2000, 0)].place.status = ph::Status::FIXED;
+  Legroute_options options;
+  options.clock_charge = false;
+  options.hard_pin_limit = 0;
+  options.retained_tile_width = 500;
+  std::vector<size_t> ids;
+  const auto full = [&](int cells) {  // two sites wide, all in the third gcell
+    while (int(ids.size()) < cells) {
+      ids.push_back(f.cell("inv", 1000 + 100 * (int(ids.size()) / 4 % 5), 250 * (int(ids.size()) % 4)));
+    }
+    return legroute_plan(f.tech, f.fp, f.timing, options).density_full_gcells;
+  };
+  ids.push_back(f.cell("inv", 1000, 0));
+  ids.push_back(f.cell("inv", 1100, 0));
+  f.net({
+      {ids[0], "Y"},
+      {ids[1], "A"}
+  });
+  EXPECT_EQ(full(70), 0u) << "160 sites for cells of 140, although the gcells beside see only 120";
+  EXPECT_EQ(full(90), 1u) << "cells of 180 sites";
+}
+
+TEST(LegroutePlan, LateCellsAreKnownByTheirNames) {
+  for (const auto* name : {"__gr_buffer_3", "u_core.u_alu.__gr_buffer_3", "__gr_fork_0_1", "__pcrs_l_12", "a.b.__pcrs_t"}) {
+    EXPECT_TRUE(gcell::placed_late(name)) << name;
+  }
+  for (const auto* name : {"", "u1", "__pcrs_x.u1", "my__pcrs_x", "__gr_buffer"}) {
+    EXPECT_FALSE(gcell::placed_late(name)) << name;
+  }
+}
+
+// The free sites are for all cells, the margins for the repeaters and the clock tree.
+TEST(LegroutePlan, OnlyLateCellsFillAMacroMargin) {
+  const auto fits = [](int logic, int late, bool open, std::string_view prefix = gcell::kRepeater_prefix, bool all = false) {
     Fixture f(20, 4);
     auto& ram = f.tech.macros["ram"];
     ram.klass = "BLOCK";
@@ -548,10 +759,10 @@ TEST(LegroutePlan, OnlyRepeatersFillAMacroMargin) {
     ram.height = 1;
     f.fp.components[f.cell("ram", 0, 0)].place.status = ph::Status::FIXED;
     size_t last = 0;
-    for (int i = 0; i < logic + repeaters; ++i) {  // columns of four, two sites wide, from the right edge
+    for (int i = 0; i < logic + late; ++i) {  // columns of four, two sites wide, from the right edge
       const auto c = f.cell("inv", 900 - 100 * (i / 4), 250 * (i % 4));
       if (i >= logic) {
-        f.fp.components[c].name = std::string(gcell::kRepeater_prefix) + std::to_string(i);
+        f.fp.components[c].name = std::string(prefix) + std::to_string(i);
       }
       if (i) {
         f.net({
@@ -565,16 +776,20 @@ TEST(LegroutePlan, OnlyRepeatersFillAMacroMargin) {
     opt.clock_charge = false;
     opt.hard_pin_limit = 0;
     opt.retained_tile_width = 500;
-    opt.macro_halo_x_dbu = 400;  // 8 sites are left free, and 24 of the margin are open
+    opt.macro_halo_x_dbu = 400;  // 8 sites are left free, and 32 are margin
     opt.margin_repeaters = open;
+    opt.open_margins = all;
     const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
     return plan.density_full_gcells == 0 && plan.pin_full_gcells == 0;
   };
   EXPECT_TRUE(fits(4, 0, false));
   EXPECT_FALSE(fits(4, 1, false));
-  EXPECT_TRUE(fits(4, 12, true));
-  EXPECT_FALSE(fits(4, 13, true));
+  for (const std::string_view prefix : {gcell::kRepeater_prefix, std::string_view("__pcrs_")}) {
+    EXPECT_TRUE(fits(4, 16, true, prefix)) << prefix;
+    EXPECT_FALSE(fits(4, 17, true, prefix)) << prefix;
+  }
   EXPECT_FALSE(fits(5, 3, true));
+  EXPECT_TRUE(fits(20, 0, true, "", true)) << "with the margins open";
 }
 
 // A repeater in the margin of a macro makes no room for the cells beside it. So the repair moves these cells, and it leaves
@@ -834,6 +1049,40 @@ TEST(LegroutePlan, ARevisionChangesOnlyWhatItIsMadeFor) {
   EXPECT_TRUE(f.same(best, f.revise(best, measured, true, {"c2:Y"}), 1));
 }
 
+TEST(LegroutePlan, OneRevisionCanGrowAndShrinkDifferentTrees) {
+  Long_nets f;
+  const auto best = f.plan({10, 180, 900});
+  f.fp.components.pop_back();  // the obstruction no longer blocks the shorter way
+  f.opt.retained_guides = best;
+  f.opt.buffer_drive.revision = std::make_shared<const Plan_revision>(best, std::set<std::string, std::less<>>{"c0:Y"}, false, true);
+  const auto both = f.plan({10, 900, 12});
+  EXPECT_TRUE(f.same(best, both, 0));
+  EXPECT_LT(f.larges(both, 1), f.larges(best, 1));
+  EXPECT_GT(f.larges(both, 2), f.larges(best, 2));
+  EXPECT_EQ(f.larges(both, 2), std::ssize(f.tree(both, 2).masters));
+}
+
+// The third net is late, and all the room is taken. The second one has time to give, and its smaller tree leaves some.
+TEST(LegroutePlan, TheRoomOfASmallerTreeServesALateNetOfTheSameRevision) {
+  Long_nets f;
+  f.opt.buffer_drive.timed_trees = false;
+  const auto best = f.plan({10, 180, 180});
+  ASSERT_EQ(best->buffers.size(), 3u);
+  double room = 0;
+  for (int i = 0; i < 3; ++i) {
+    room += f.area(best, i);
+  }
+  ASSERT_LT(f.larges(best, 2), std::ssize(f.tree(best, 2).masters));
+  f.opt.buffer_drive.area_budget = room + 1e-6;
+  f.opt.retained_guides = best;
+  f.opt.buffer_drive.revision = std::make_shared<const Plan_revision>(best, std::set<std::string, std::less<>>{"c0:Y"}, false, true);
+  const auto next = f.plan({10, 900, 12});
+  EXPECT_TRUE(f.same(best, next, 0));
+  EXPECT_LT(f.area(next, 1), f.area(best, 1));
+  EXPECT_GT(f.larges(next, 2), f.larges(best, 2));
+  EXPECT_LE(f.area(next, 0) + f.area(next, 1) + f.area(next, 2), room + 1e-6);
+}
+
 // The nets that are planned again share the room that the others leave, and none of them loses its tree to one before it.
 TEST(LegroutePlan, ARevisionTakesNoRoomFromAStandingTree) {
   Long_nets f;
@@ -939,6 +1188,61 @@ TEST(LegroutePlan, ARevisionKeepsTheSitesOfAStandingTree) {
   const auto fitted = plan(10);
   EXPECT_EQ(masters(*fitted, 0), Masters{"small"});
   EXPECT_EQ(masters(*fitted, 1), Masters{"small"});
+}
+
+// Two nets that each want a repeater, and room for one. The slack of a net assumes that it has its repeaters: the first one has less, but
+// can do without. The second one is late alone, because its source is weak.
+TEST(LegroutePlan, ScarceRoomGoesToTheNetThatIsWorstWithoutIt) {
+  for (const int weak : {0, 1}) {
+    SCOPED_TRACE(weak);
+    Legroute_test_frame f(60, 4);
+    f.tech.macros["buf"] = f.tech.macros.at("inv");
+    f.tech.macros["weak"] = f.tech.macros.at("inv");
+    f.timing.time_unit_ps = 1;
+    f.timing.clock_period = 1000;
+    for (int i = 0; i < 2; ++i) {
+      f.net(
+          {
+              {f.cell(i == weak ? "weak" : "inv",    0, 500 * i), "Y"},
+              {                     f.cell("inv", 2900, 500 * i), "A"}
+      },
+          i == weak ? 60 : 50);
+    }
+    for (const int sites : {8, 9, 10}) {
+      auto& fill = f.tech.macros["fill" + std::to_string(sites)] = f.tech.macros.at("inv");
+      fill.width = .05 * sites;
+    }
+    for (int row = 0; row < 4; ++row) {  // all sites but two, in one tile
+      for (int tile = 0; tile < 6; ++tile) {
+        const bool pins = row % 2 == 0 && tile % 5 == 0;
+        f.cell(pins ? "fill8" : tile == 2 && row < 2 ? "fill9" : "fill10", 500 * tile + (pins && !tile ? 100 : 0), 250 * row);
+      }
+    }
+    auto models = std::make_shared<Legroute_options::Buffer_drive::Pin_models>();
+    models->output_ohm[{Name("inv"), Name("Y")}] = 1000;
+    models->output_ohm[{Name("weak"), Name("Y")}] = 40000;
+    models->input_ff[{Name("inv"), Name("A")}] = 1;
+    Legroute_options opt;
+    opt.keep_edge_capacity = true;
+    opt.clock_charge = false;
+    opt.retained_tile_width = 500;
+    opt.buffer_drive = {"buf", "A", "Y", 4, 1500};
+    opt.buffer_drive.timed_trees = false;
+    opt.buffer_drive.wire_ohm_dbu = .5;
+    opt.buffer_drive.wire_cap_ff_dbu = .002;
+    opt.buffer_drive.pins = models;
+    opt.buffer_drive.strengths = {
+        {"buf", 1., 5., 3000., .0250, 0., 4}
+    };
+    gcell::Hints hints;
+    const auto free_choice = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &hints);
+    ASSERT_EQ(hints.buffers.size(), 2u);
+    EXPECT_GT(free_choice.density_full_gcells, 0u);
+    const auto fitted = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+    EXPECT_EQ(fitted.density_full_gcells, 0u);
+    ASSERT_EQ(hints.buffers.size(), 1u);
+    EXPECT_EQ(hints.buffers.begin()->first, std::format("c{}:Y", 2 * weak));
+  }
 }
 
 // Two of its stages stand in one cell with two buffers. It is no other tree because of that.
@@ -1151,6 +1455,10 @@ TEST(LegroutePlan, FixedLogicPinsUseTheirOccupiedSitesAndMovablePinsStillNeedFre
   const auto crowded = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_DOUBLE_EQ(crowded.pin_peak, 1.5);
   EXPECT_EQ(crowded.pin_full_gcells, 1u);
+  const auto full_pins = std::ranges::find(crowded.full_gcells, "pins", &Legroute_plan_report::Gcell_over::term);
+  ASSERT_NE(full_pins, crowded.full_gcells.end());
+  EXPECT_GT(full_pins->have, 0);
+  EXPECT_DOUBLE_EQ(full_pins->need, 1.5 * full_pins->have);
 }
 
 TEST(LegroutePlan, SpreadsOnlyMovableCellsFromPinFullGcellsAndRemeasuresTheProposal) {
@@ -1344,6 +1652,10 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
   opt.repair_moves = 1000;
   const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(before.density_full_gcells, 0u);
+  const auto& pile = before.full_gcells.front();
+  EXPECT_EQ(pile.term, "density");
+  EXPECT_DOUBLE_EQ(pile.need, 160);  // sites of the piled cells
+  EXPECT_DOUBLE_EQ(pile.need, pile.value * pile.have);
   ASSERT_FALSE(before.repairs.empty());
   EXPECT_EQ(before.repair_left, 0u);
   for (const auto& m : before.repairs) {
@@ -1358,6 +1670,47 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
   EXPECT_EQ(after.density_full_gcells, 0u);
   EXPECT_LE(after.density_peak, 1.0 + 1e-6);
   EXPECT_TRUE(after.repairs.empty());
+}
+
+TEST(LegroutePlan, ProposedMovesStayOnTheirSideOfAWall) {
+  // A full pocket at the right of a wall. The nearest free gcells are behind the wall, but there is room on this side.
+  constexpr int64_t wall = 2000;
+  const auto across = [](const auto& moves) { return std::ranges::count_if(moves, [](const auto& m) { return m.x < wall; }); };
+  for (const bool pins : {false, true}) {
+    SCOPED_TRACE(pins);
+    Fixture f(200, 16);
+    const size_t cells = pins ? 8 : 80;
+    for (size_t i = 0; i < cells; ++i) {
+      f.cell("inv", wall, 500);
+    }
+    for (size_t i = 0; i < (pins ? cells : 1); ++i) {
+      f.net({
+          {              i, "Y"},
+          {(i + 1) % cells, "A"}
+      });
+    }
+    Legroute_options opt;
+    opt.tile_rows = 2;
+    opt.tile_flops = 1;
+    opt.clock_charge = false;
+    opt.repair_moves = 1000;
+    opt.spread_full_pins = pins;
+    const auto open = legroute_plan(f.tech, f.fp, f.timing, opt);
+    ASSERT_GT(pins ? open.pin_full_gcells : open.density_full_gcells, 0u);
+    EXPECT_GT(across(open.repairs), 0);
+    EXPECT_EQ(across(open.pin_moves) > 0, pins);
+    opt.move_allowed = [](size_t, int64_t x, int64_t) { return x >= wall; };
+    const auto walled = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(across(walled.repairs) + across(walled.pin_moves), 0);
+    EXPECT_EQ(walled.repair_left, 0u);
+    for (const auto& m : walled.repairs) {
+      auto& pos = f.fp.components.at(m.component).place;
+      pos.x = m.x;
+      pos.y = m.y;
+    }
+    const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(after.pin_full_gcells + after.density_full_gcells, 0u);
+  }
 }
 
 TEST(LegroutePlan, BuffersLeaveAFullPocketBeforeAnyCellDoes) {
@@ -1576,6 +1929,10 @@ TEST(LegroutePlan, ReportsOverflowPerDirectionAndCapacityPerLayer) {
   EXPECT_EQ(map.rows, plan.rows);
   EXPECT_DOUBLE_EQ(map.admission_share, .1);
   EXPECT_GT(*std::ranges::max_element(map.horizontal), 1);
+  const auto full = std::ranges::find(plan.full_gcells, "route_h", &Legroute_plan_report::Gcell_over::term);
+  ASSERT_NE(full, plan.full_gcells.end());
+  EXPECT_GT(full->have, 0);
+  EXPECT_DOUBLE_EQ(full->need, full->value * full->have);
   // The routed stack and what each layer gives over 13 x 8 tiles. A track keeps one pitch inside the die:
   // 198 M3 and 98 M5 tracks cross each of the 8 tile rows, 78 M4 and 38 M6 tracks each of the 13 columns.
   ASSERT_EQ(plan.layers.size(), 4u);

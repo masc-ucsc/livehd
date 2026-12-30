@@ -176,8 +176,13 @@ std::string memory_bit(const synth::Bbox& box, int port, int bit, bool input) {
   return box.op == Ntype_op::Memory ? std::format("{}[{}]", synth::memory_port(box.node, static_cast<uint32_t>(port), input), bit) : std::string{};
 }
 
-// The outputs of the subject as Cone_choice names them: the bits of the region outputs, what the pins of its memories read,
-// then its registers. Several pins can read one output.
+// The cell of a register bit, as the region writer names it.
+std::string register_bit(const std::string& name, int bits, int64_t first, int bit) {
+  return "=" + (bits == 1 && first == 0 ? name : livehd::bus_name::bit(name, livehd::bus_name::declared_index(first, bit)));
+}
+
+// The outputs of the subject as Cone_choice names them: the bits of the region outputs, what the pins of its memories and
+// latches read, then its registers. Several pins can read one output.
 template <typename Visit>
 void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, const Visit& visit) {
   std::vector<std::string> names(1);
@@ -190,7 +195,7 @@ void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
     names.clear();
     for (const auto& [box, input, bit] : blast.bbox_po[i]) {
       const auto& b = blast.bboxes.at(box);
-      names.push_back(memory_bit(b, b.ins.at(input).port_id, bit, true));
+      names.push_back(b.latch.map ? register_bit(b.latch.name, b.latch.bits, 0, bit) : memory_bit(b, b.ins.at(input).port_id, bit, true));
     }
     visit(blast.po_order.size() + i, names);
   }
@@ -204,8 +209,9 @@ void each_output(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
   }
   auto at = subject.outputs.size() - subject.latches;
   for (const auto& flop : blast.flops) {
+    const auto first = flop.node.attr(attrs::packed_lsb).get_or(0);
     for (int b = 0; b < flop.bits; ++b) {
-      names.front() = "=" + (flop.bits == 1 ? flop.root : livehd::bus_name::bit(flop.root, b));
+      names.front() = register_bit(flop.root, flop.bits, first, b);
       visit(at++, names);
     }
   }

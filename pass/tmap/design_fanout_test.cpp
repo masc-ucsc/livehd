@@ -8,6 +8,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include "cell.hpp"
 #include "cell_netlist.hpp"
@@ -26,14 +27,15 @@ namespace gu = livehd::graph_util;
 // regions read.
 struct Design {
   hhds::GraphLibrary          library;
-  tmap::Match_library         cells = tmap::test::timed_library_of(tmap::test::sized_library());
+  tmap::Match_library         cells;
   timing::fast::Report_inputs inputs;
 
-  Design() {
-    inputs.liberty_text = tmap::test::sized_library();
+  // `unit_ps`: a technology with that many times the delays.
+  explicit Design(int unit_ps = 1) : cells(tmap::test::timed_library_of(tmap::test::sized_library(unit_ps))) {
+    inputs.liberty_text = tmap::test::sized_library(unit_ps);
     inputs.sdc_text     = "create_clock -name v -period 1000\n";
     inputs.io_load_ff   = 1;
-    inputs.time_unit_ps = 1;
+    inputs.time_unit_ps = unit_ps;
   }
   auto cell(hhds::Graph& g, const std::string& type, const std::string& name) {
     for (uint32_t id = 0; id < cells.size(); ++id) {
@@ -46,17 +48,23 @@ struct Design {
     }
     throw std::runtime_error("no cell " + type);
   }
-  // A region reading `a` with `loads` inverters, one output each.
-  std::shared_ptr<hhds::GraphIO> reader(const std::string& name, int loads) {
+  // A region reading `a` with `loads` inverters, one output each. With several lanes it reads the second bit of that bus.
+  std::shared_ptr<hhds::GraphIO> reader(const std::string& name, int loads, int lanes = 1) {
     auto io = library.create_io(name);
     io->add_input("a", 1);
+    io->set_bits("a", lanes);
     for (int i = 0; i < loads; ++i) {
       io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
     }
     auto g = io->create_graph();
+    auto a = g->get_input_pin("a");
+    if (lanes > 1) {
+      a = gu::create_get_mask(*g, a, 1).create_driver_pin(0);
+      gu::set_ubits(a, 1);
+    }
     for (int i = 0; i < loads; ++i) {
       const auto u = cell(*g, "INVx1", std::format("g{}_INVx1", i));
-      g->get_input_pin("a").connect_sink(u.create_sink_pin("A"));
+      a.connect_sink(u.create_sink_pin("A"));
       u.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
     }
     return io;
@@ -189,6 +197,8 @@ TEST(DesignFanout, OneReaderIsolatesInsideAndBroadcastIsolatesAtDriver) {
     const auto planned = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, deferred);
     EXPECT_TRUE(planned.error.empty()) << planned.error;
     EXPECT_EQ(planned.virtual_buffers, copies == 1 ? 1u : copies == 2 ? 3u : 9u);
+    EXPECT_EQ(planned.virtual_data, planned.virtual_buffers);
+    EXPECT_EQ(planned.virtual_clock + planned.virtual_reset, 0u);
     const auto result = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
     EXPECT_GT(result.buffers, 0u);
     EXPECT_EQ(Design::buffers(*reader->get_graph()), copies == 1 ? 1 : 0);
@@ -240,7 +250,7 @@ TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
     const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
     auto in = d.inputs;
     in.virtual_input_buffer = "BUFx1";
-    in.virtual_deadline = true;
+    in.virtual_order = timing::fast::Tree_order::slots;
     in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 16, 0); };
     const auto expected = loads * copies > 1 ? 1u : 0u;
     const auto estimate = timing::fast::Synth_timing(*graph, in).engine().wns();
@@ -256,6 +266,26 @@ TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
     EXPECT_FLOAT_EQ(estimate, timing::fast::Synth_timing(*graph, d.inputs).engine().wns());
     // Rebinding with the virtual model must not charge the physical stage a second time.
     EXPECT_EQ(timing::fast::Synth_timing(*graph, in).engine().virtual_buffer_count(), 0u);
+  }
+}
+
+// A placement builds its trees from the positions and gives a color crossing no stage of its own. A design on its way there is timed without.
+TEST(DesignFanout, APlacementAddsNoStageAtAColorCrossing) {
+  Design d;
+  d.inputs.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+  const auto graph = d.top(d.reader("reader", 3), 3, 1);
+  const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
+  auto in = d.inputs;
+  in.virtual_input_buffer = "BUFx1";
+  for (const bool crossings : {true, false}) {
+    SCOPED_TRACE(crossings);
+    in.virtual_crossings = crossings;
+    in.virtual_data_limits
+        = [&, crossings](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 16, 0, crossings); };
+    timing::fast::Synth_timing session(*graph, in);
+    EXPECT_EQ(session.engine().virtual_buffer_count(), crossings ? 1u : 0u);
+    EXPECT_EQ(session.engine().wns() < direct, crossings);
+    EXPECT_EQ(tmap::check_design_fanout(*graph, in, d.cells, 16, {.color_edges = true, .virtual_all = true}).virtual_data, crossings ? 1u : 0u);
   }
 }
 
@@ -1168,6 +1198,48 @@ TEST(DesignFanout, RealizeKeepsADirectCrossingWithinItsLimits) {
   }
 }
 
+TEST(DesignFanout, ARegisterKeepsItsPlannedCrossings) {
+  // A register with one strength drives two inverters of another color. Such a crossing gets an entry buffer after the cells were sized, as
+  // the register cannot grow with its loads. A plan that timed these trees already gave it the stages that pay.
+  for (const bool planned : {false, true}) {
+    SCOPED_TRACE(planned);
+    Design d;
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+      cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+        pin(CLK) { direction : input; clock : true; }
+        pin(D) { direction : input; }
+        pin(Q) { direction : output; function : "IQ"; } }
+    )");
+    d.inputs.sdc_text = "create_clock -name clk -period 1000 [get_ports clk]\n";
+    const auto ff = d.library.create_io("FF");
+    ff->add_input("CLK", 1);
+    ff->add_input("D", 2);
+    ff->add_output("Q", 3);
+    const auto io = d.library.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("a", 2);
+    const auto graph = io->create_graph();
+    const auto flop = gu::create_typed_node(*graph, Ntype_op::Sub);
+    flop.set_subnode(ff);
+    flop.attr(hhds::attrs::name).set("state");
+    gu::set_color(flop, 1);
+    graph->get_input_pin("clk").connect_sink(flop.create_sink_pin("CLK"));
+    graph->get_input_pin("a").connect_sink(flop.create_sink_pin("D"));
+    for (int i = 0; i < 2; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, static_cast<hhds::Port_id>(i + 3));
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}", i));
+      gu::set_color(sink, 2);
+      flop.create_driver_pin("Q").connect_sink(sink.create_sink_pin("A"));
+      sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+    }
+    const tmap::Design_fanout_options policy{.timing = false, .color_edges = true, .direct_data = true, .planned_crossings = planned};
+    EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy).error.empty(), planned);
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, planned ? 0u : 1u);
+    EXPECT_TRUE(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy).error.empty());
+  }
+}
+
 TEST(DesignFanout, ANetAmongFinishedCellsStaysAsItIs) {
   // One inverter drives four loads in another module. That crossing would get a buffer at the entry.
   struct Case {
@@ -1215,6 +1287,305 @@ TEST(DesignFanout, RealizeElectricalLoadBelowFanoutLimit) {
     EXPECT_EQ(stats.buffers, stats.estimated_buffers);
     EXPECT_EQ(stats.over, 0u);
     EXPECT_EQ(Design::widest(*io->get_graph()), 1u);
+  }
+}
+
+// An inverter that drives `loads` inverters, one output port each. The first load is followed by `chain` more inverters.
+static std::shared_ptr<hhds::Graph> fan_of(Design& d, int loads, int chain) {
+  const auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  for (int i = 0; i < loads; ++i) {
+    io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+  }
+  const auto graph = io->create_graph();
+  const auto root = d.cell(*graph, "INVx1", "root");
+  graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+  for (int i = 0; i < loads; ++i) {
+    auto from = root.create_driver_pin("Y");
+    for (int c = 0; c <= (i == 0 ? chain : 0); ++c) {
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}_{}", i, c));
+      from.connect_sink(sink.create_sink_pin("A"));
+      from = sink.create_driver_pin("Y");
+    }
+    from.connect_sink(graph->get_output_pin(std::format("y{}", i)));
+  }
+  return graph;
+}
+
+TEST(DesignFanout, PlannedBranchesBelowTheCapReachTheNetlist) {
+  // Twenty loads are below the cap of 24, but their wires are so long that the plan has several branches. One buffer in front of all
+  // the loads is not the tree that the mapping was timed with.
+  for (const auto order : {timing::fast::Tree_order::balanced, timing::fast::Tree_order::shield}) {
+    SCOPED_TRACE(static_cast<int>(order));
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    d.inputs.wire.cap_ff_um = .1;
+    d.inputs.wire.res_ohm_um = 2000;
+    d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+    const auto graph = fan_of(d, 20, 0);
+    const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_input_fanout = 24;
+    in.virtual_order = order;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+    const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 24, {.realize = true});
+    EXPECT_GE(stats.estimated_buffers, 2u);
+    EXPECT_EQ(stats.buffers, stats.estimated_buffers);
+    EXPECT_EQ(stats.nets, 0u);  // none was over the cap
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_GT(timing::fast::Synth_timing(*graph, d.inputs).engine().wns(), direct);
+  }
+}
+
+TEST(DesignFanout, TheLoadsThatAPlanKeepsOnTheDriverStayThere) {
+  // One load starts a long path. The plan leaves it next to the stage that carries the others, below the cap as above it. With 49
+  // loads the others fill their branches: counted with them, it would end up behind the tree.
+  for (const int loads : {12, 40, 49}) {
+    SCOPED_TRACE(loads);
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_input_fanout = 24;
+    d.inputs.virtual_order = timing::fast::Tree_order::shield;
+    d.inputs.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+    const auto graph = fan_of(d, loads, 6);
+    size_t kept = 0;
+    {
+      timing::fast::Synth_timing before(*graph, d.inputs);
+      const auto& nl = *before.bound().netlist;
+      for (uint32_t pin = 0; pin < nl.pins(); ++pin) {
+        kept += !nl.is_driver(pin) && before.engine().virtual_root_sink(pin);
+      }
+    }
+    EXPECT_GE(kept, 1u);
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 24, {.realize = true});
+    EXPECT_GE(stats.buffers, 1u);
+    EXPECT_EQ(stats.over, 0u);
+    std::map<std::string, std::string> driver_of;
+    for (auto node : graph->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Sub) {
+        driver_of[std::string(node.get_name())] = std::string(node.get_sink_pin("A").get_driver_pin().get_master_node().get_name());
+      }
+    }
+    EXPECT_EQ(driver_of.at("r0_0"), "root");
+    size_t direct = 0;
+    for (int i = 0; i < loads; ++i) {
+      direct += driver_of.at(std::format("r{}_0", i)) == "root";
+    }
+    EXPECT_EQ(direct, kept);
+    EXPECT_EQ(stats.buffers, stats.estimated_buffers);
+  }
+}
+
+TEST(DesignFanout, ABuiltTreeTakesTheTimeOfItsPlan) {
+  // A net of a tree is as long as any other net with its number of loads, not as its share of the loads of the wide net. The loads of
+  // that one are all over the color, so a part of them needs more than a part of its metal.
+  for (const int chain : {0, 6}) {
+    SCOPED_TRACE(chain);
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    d.inputs.wire.cap_ff_um = .1;
+    d.inputs.wire.res_ohm_um = 20;
+    d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+    d.inputs.wire.color = true;
+    const auto graph = fan_of(d, 65, chain);
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_input_fanout = 8;
+    in.virtual_order = timing::fast::Tree_order::shield;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 8, 0); };
+    const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns(), planned = timing::fast::Synth_timing(*graph, in).engine().wns();
+    const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 8, {.realize = true});
+    EXPECT_EQ(stats.buffers, stats.estimated_buffers);
+    EXPECT_GE(stats.buffers, 8u);
+    EXPECT_GT(planned, direct);
+    EXPECT_NEAR(timing::fast::Synth_timing(*graph, d.inputs).engine().wns(), planned, .02 * (1 - planned));
+  }
+}
+
+TEST(DesignFanout, APlanIsBuiltAcrossModules) {
+  // The driver is in one module and the loads are in others, few in some and many in one. The timer plans one tree for all of them. A buffer
+  // for each module, with as many loads as the cap allows, is another tree. The net can also be one bit of the buses between the modules.
+  for (const auto& [late, lanes] : {
+           std::pair{false, 1},
+           { true, 1},
+           {false, 3},
+           { true, 3}
+  }) {
+    SCOPED_TRACE(std::format("late {}, {} lanes", late, lanes));
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    if (late) {
+      d.inputs.sdc_text += "set_output_delay -clock v 300 [get_ports z1_0]\n";  // this load stays on the driver
+    }
+    d.inputs.wire.cap_ff_um = .1;
+    d.inputs.wire.res_ohm_um = 100;
+    d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+    const std::vector<int> sizes{1, 2, 3, 2, 3, 1, 4, 2, 29};
+    auto drive = d.library.create_io("drive");
+    drive->add_input("a", 1);
+    drive->add_output("y", 2);
+    drive->set_bits("y", lanes);
+    {
+      const auto g = drive->create_graph();
+      const auto inv = d.cell(*g, "INVx4", "root");
+      g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+      auto y = inv.create_driver_pin("Y");
+      if (lanes > 1) {
+        const auto cat = gu::create_typed_node(*g, Ntype_op::Concat);
+        for (int lane = 0; lane < lanes; ++lane) {
+          (lane == 1 ? y : g->get_input_pin("a")).connect_sink(gu::setup_sink_pid(cat, static_cast<hhds::Port_id>(2 * lane)));
+          gu::create_const(*g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, static_cast<hhds::Port_id>(2 * lane + 1)));
+        }
+        y = cat.create_driver_pin(0);
+        gu::set_ubits(y, lanes);
+      }
+      y.connect_sink(g->get_output_pin("y"));
+    }
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    hhds::Port_id port = 2;
+    for (size_t m = 0; m < sizes.size(); ++m) {
+      for (int i = 0; i < sizes[m]; ++i) {
+        io->add_output(std::format("z{}_{}", m, i), port++);
+      }
+    }
+    const auto graph = io->create_graph();
+    auto from = gu::create_typed_node(*graph, Ntype_op::Sub);
+    from.set_subnode(drive);
+    from.attr(hhds::attrs::name).set("drive");
+    graph->get_input_pin("a").connect_sink(from.create_sink_pin("a"));
+    const auto net = from.create_driver_pin("y");
+    std::vector<hhds::Pin_class> readers;
+    for (size_t m = 0; m < sizes.size(); ++m) {
+      auto inst = gu::create_typed_node(*graph, Ntype_op::Sub);
+      inst.set_subnode(d.reader(std::format("reader{}", m), sizes[m], lanes));
+      inst.attr(hhds::attrs::name).set(std::format("r{}", m));
+      readers.push_back(inst.create_sink_pin("a"));
+      net.connect_sink(readers.back());
+      for (int i = 0; i < sizes[m]; ++i) {
+        inst.create_driver_pin(std::format("y{}", i)).connect_sink(graph->get_output_pin(std::format("z{}_{}", m, i)));
+      }
+    }
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_input_fanout = 40;
+    in.virtual_order = timing::fast::Tree_order::shield;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 40, 0, false); };
+    const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns(), planned = timing::fast::Synth_timing(*graph, in).engine().wns();
+    const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 40, {.realize = true, .color_edges = true, .direct_data = true});
+    const auto real = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
+    EXPECT_EQ(stats.as_planned, 1u);
+    EXPECT_EQ(stats.not_as_planned, 0u);
+    EXPECT_NEAR(stats.buffers, stats.estimated_buffers, 1);  // the loads of a module cannot always fill a stage
+    EXPECT_GT(planned, direct);
+    EXPECT_NEAR(real, planned, .03 * (1 - planned));
+    for (const auto& pin : readers) {
+      for (int bit = 0; bit < lanes; ++bit) {
+        EXPECT_EQ(source_of(pin.get_driver_pin(), bit), std::pair(net, bit));
+      }
+    }
+  }
+}
+
+TEST(DesignFanout, APlanTakesTheStagesThatSuitTheWire) {
+  // The cap allows one stage for all the loads, and stages with fewer of them are faster. The plan must be about as fast as the best of
+  // the trees that a lower cap would build, and the netlist gets the same one.
+  for (const double resistance : {1., 100.}) {
+    SCOPED_TRACE(resistance);
+    constexpr int loads = 30;
+    constexpr uint32_t cap = 40;
+    const auto design = [&](Design& d) {
+      d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+      d.inputs.wire.cap_ff_um = .1;
+      d.inputs.wire.res_ohm_um = resistance;
+      d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+      d.inputs.wire.color = true;
+      return fan_of(d, loads, 0);
+    };
+    const auto wns = [](const Design& d, hhds::Graph& graph) { return timing::fast::Synth_timing(graph, d.inputs).engine().wns(); };
+    float best = -std::numeric_limits<float>::infinity();
+    for (const uint32_t width : {2, 3, 4, 5, 6, 8, 10, 15, 40}) {
+      Design d;
+      const auto graph = design(d);
+      tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, width, {.realize = true});
+      best = std::max(best, wns(d, *graph));
+    }
+    Design d;
+    const auto graph = design(d);
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_input_fanout = cap;
+    in.virtual_order = timing::fast::Tree_order::shield;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, cap, 0); };
+    const auto planned = timing::fast::Synth_timing(*graph, in).engine().wns();
+    const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, cap, {.realize = true});
+    EXPECT_GE(planned, best - .02 * (1 - best));
+    EXPECT_EQ(stats.buffers, stats.estimated_buffers);
+    EXPECT_NEAR(wns(d, *graph), planned, .02 * (1 - planned));
+    EXPECT_EQ(stats.nets, 0u);
+    EXPECT_LT(Design::widest(*graph), size_t{loads});
+  }
+}
+
+TEST(DesignFanout, ATreePlannedForASlowWireBelowTheCapIsBuiltForEveryDriver) {
+  // The cap allows one net for all readers, but the timer plans buffers that shorten the way to them, and the search is timed with
+  // these. The netlist gets them too, whether a port, one bit of a bus or a cell drives the net.
+  enum class Driver { port, bit, bits, cell };
+  for (const auto kind : {Driver::port, Driver::bit, Driver::bits, Driver::cell}) {
+    for (const int readers : {40, 2}) {
+      if (readers == 2 && kind == Driver::cell) {
+        continue;
+      }
+      SCOPED_TRACE(std::format("driver {}, {} readers", static_cast<int>(kind), readers));
+      Design d;
+      d.inputs.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+      d.inputs.wire.cap_ff_um = .1;
+      d.inputs.wire.res_ohm_um = readers == 40 ? 1000 : 40000;
+      d.inputs.wire.reference_area_um2 = d.inputs.wire.reference_liberty_area = 1;
+      const bool bus = kind == Driver::bit || kind == Driver::bits;
+      const auto io = d.library.create_io("top");
+      io->add_input("a", 1);
+      io->set_bits("a", bus ? 3 : 1);
+      const auto graph = io->create_graph();
+      const auto input = [&] {
+        if (!bus) {
+          return graph->get_input_pin("a");
+        }
+        auto bit = gu::create_get_mask(*graph, graph->get_input_pin("a"), 1).create_driver_pin(0);
+        gu::set_ubits(bit, 1);
+        return bit;
+      };
+      auto source = input();
+      if (kind == Driver::cell) {
+        const auto root = d.cell(*graph, "INVx4", "root");
+        source.connect_sink(root.create_sink_pin("A"));
+        source = root.create_driver_pin("Y");
+      }
+      for (int i = 0; i < readers; ++i) {
+        const auto name = std::format("y{}", i);
+        io->add_output(name, static_cast<hhds::Port_id>(i + 2));
+        const auto reader = d.cell(*graph, "INVx1", std::format("r{}", i));
+        (kind == Driver::bits && i ? input() : source).connect_sink(reader.create_sink_pin("A"));
+        reader.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+      }
+      const auto wns = [&] { return timing::fast::Synth_timing(*graph, d.inputs).engine().wns(); };
+      const auto direct = wns();
+      auto in = d.inputs;
+      in.virtual_input_buffer = "BUFx1";
+      in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 48, 0); };
+      const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 48, {.realize = true, .color_edges = true});
+      ASSERT_EQ(built.estimated_buffers, readers == 40 ? 6u : 1u);
+      EXPECT_EQ(built.buffers, built.estimated_buffers);
+      EXPECT_EQ(built.over, 0u);
+      if (readers == 40) {
+        ASSERT_GT(built.estimated_wns_ps, direct);
+        EXPECT_GT(wns() - direct, .9F * (built.estimated_wns_ps - direct));
+        // The timer sees the tree, and has nothing more to plan.
+        EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", in, d.cells, 48, {.realize = true, .color_edges = true}).buffers, 0u);
+      }
+    }
   }
 }
 
@@ -1361,15 +1732,112 @@ TEST(DesignFanout, APortOnANetOfTheLogicGetsABuffer) {
   EXPECT_EQ(drivers(), buffered);
 }
 
+// The search times such a port with the buffer that it gets when the trees are built: the net of the logic has the input of the buffer for a
+// load, and the port is later by the buffer.
+TEST(DesignFanout, APortIsTimedWithTheBufferThatItGets) {
+  for (const auto& [load, strength] : {
+           std::pair{ 2, "BUFx1"},
+           {40, "BUFx4"}
+  }) {
+    SCOPED_TRACE(load);
+    Design d;
+    auto text = tmap::test::sized_library();
+    text.insert(text.rfind('}'), tmap::test::timed_cell("BUFx4", 8, 4, {"A"}, {20}, 1, "A"));
+    d.cells = tmap::test::timed_library_of(text);
+    d.inputs.liberty_text = text;
+    d.inputs.sdc_text = std::format(
+        "create_clock -name v -period 1\nset_input_delay 0 -clock v [all_inputs]\nset_output_delay 0 -clock v [all_outputs]\n"
+        "set_load {} [get_ports y]\nset_load 1 [get_ports {{z w}}]\n",
+        load);
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->add_output("z", 3);
+    io->add_output("w", 4);
+    auto top = io->create_graph();
+    auto first = d.cell(*top, "INVx1", "first"), second = d.cell(*top, "INVx1", "second");
+    top->get_input_pin("a").connect_sink(first.create_sink_pin("A"));
+    first.create_driver_pin("Y").connect_sink(second.create_sink_pin("A"));
+    first.create_driver_pin("Y").connect_sink(top->get_output_pin("y"));
+    second.create_driver_pin("Y").connect_sink(top->get_output_pin("z"));
+    second.create_driver_pin("Y").connect_sink(top->get_output_pin("w"));  // nothing but ports: they keep their driver
+
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_input_fanout = 16;
+    in.virtual_input_strengths = {"BUFx1", "BUFx4"};
+    in.virtual_order = timing::fast::Tree_order::shield;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 16, 0); };
+    const auto times = [&](const timing::fast::Report_inputs& inputs) {
+      timing::fast::Synth_timing session(*top, inputs);
+      const auto& netlist = *session.bound().netlist;
+      std::map<std::string, float> late;
+      for (const auto& port : netlist.ports()) {
+        const auto* stage = session.output_stage(port.cell);
+        EXPECT_EQ(stage != nullptr, inputs.virtual_outputs && port.name == "y") << port.name;
+        if (stage) {
+          EXPECT_EQ(netlist.types().type(stage->type).name, strength);
+          EXPECT_FLOAT_EQ(stage->load_ff, float(load));
+        }
+        if (!port.input) {
+          late[port.name] = session.engine().slack(netlist.first_pin(port.cell));
+        }
+      }
+      return late;
+    };
+    const auto direct = times(in);
+    in.virtual_outputs = true;
+    const auto model = times(in);
+    EXPECT_NE(model, direct);
+    const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 16, {.realize = true, .output_buffers = true});
+    EXPECT_EQ(built.outputs, 1u);
+    in.virtual_outputs = false;
+    const auto netlist = times(in);
+    for (const auto& [port, slack] : netlist) {
+      EXPECT_FLOAT_EQ(model.at(port), slack) << port;
+    }
+    in.virtual_outputs = true;
+    const timing::fast::Synth_timing after(*top, in);
+    const auto& cells = *after.bound().netlist;
+    for (const auto& port : cells.ports()) {
+      EXPECT_EQ(after.output_stage(port.cell), nullptr) << port.name;  // it has one now
+      if (port.name == "y") {
+        EXPECT_EQ(cells.types().type(cells.type_of(cells.cell_of(cells.driver_of(cells.net_of(cells.first_pin(port.cell)))))).name, strength);
+      }
+    }
+  }
+}
+
+// A stronger buffer has to pay for its area: 20% of the delay for all of it.
+TEST(DesignFanout, TheBufferOfAPortIsNoLargerThanItsLoadNeeds) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("BUFx2", 4, 2, {"A"}, {20}, 2, "A") + tmap::test::timed_cell("BUFx4", 8, 4, {"A"}, {20}, 1, "A"));
+  timing::fast::Report_inputs inputs;
+  inputs.liberty_text = text;
+  inputs.time_unit_ps = 1;
+  const auto types = timing::fast::cell_types(inputs);
+  const std::vector<uint32_t> strengths{types->find("BUFx4"), types->find("BUFx1"), types->find("BUFx2")};
+  const auto front = types->find("INVx4");  // 1 ps for each fF
+  const auto chosen = [&](float load) {
+    const auto stage = timing::fast::output_stage(*types, front, types->find_pin(front, "Y"), strengths, load);
+    return stage ? std::string(types->type(stage->type).name) : std::string("none");
+  };
+  // Behind 10 ps: 20 + 1 + 4 L, 20 + 2 + 2 L and 20 + 4 + L.
+  EXPECT_EQ(chosen(1), "BUFx1");   // 35, 34 and 35 ps
+  EXPECT_EQ(chosen(5), "BUFx2");   // 51, 42 and 39 ps
+  EXPECT_EQ(chosen(20), "BUFx4");  // 111, 72 and 54 ps
+  EXPECT_FALSE(timing::fast::output_stage(*types, front, types->find_pin(front, "Y"), {}, 5));
+}
+
 TEST(DesignFanout, APortOnAWeakInputThatMissesSetupGetsABuffer) {
   // The input goes to the port y as it is and to z through an inverter. INVx1 in front of it takes 4 ps for each fF: 178 ps to z.
   const std::string weak = "set_driving_cell -lib_cell INVx1 -pin Y [get_ports a]\n";
-  const auto buffers = [](int period, const std::string& drive, const tmap::Design_fanout_options& policy) {
-    Design d;
+  const auto buffers = [](int period, const std::string& drive, const tmap::Design_fanout_options& policy, double load = 40, int unit = 1) {
+    Design d(unit);
     d.inputs.sdc_text = std::format(
         "create_clock -name v -period {}\nset_input_delay 0 -clock v [all_inputs]\nset_output_delay 0 -clock v [all_outputs]\n"
-        "set_load 40 [get_ports y]\nset_load 1 [get_ports z]\n{}",
-        period, drive);
+        "set_load {} [get_ports y]\nset_load 1 [get_ports z]\n{}",
+        period, load, drive);
     auto io = d.library.create_io("top");
     io->add_input("a", 1);
     io->add_output("y", 2);
@@ -1393,6 +1861,12 @@ TEST(DesignFanout, APortOnAWeakInputThatMissesSetupGetsABuffer) {
   EXPECT_EQ(buffers(10, "", {.weak_inputs = true}), 0u);     // late, but nothing slows down in front of the input
   EXPECT_EQ(buffers(170, weak, {}), 0u);
   EXPECT_EQ(buffers(170, weak, {.output_buffers = true}), 0u);  // that is about the nets of cells
+  // The buffer's input is 1 fF. What it takes off the port has to be a share of the path, which takes about 32 here.
+  for (const int unit : {1, 100}) {
+    SCOPED_TRACE(unit);
+    EXPECT_EQ(buffers(20, weak, {.weak_inputs = true}, 1.01, unit), 1u);    // .04
+    EXPECT_EQ(buffers(20, weak, {.weak_inputs = true}, 1.0005, unit), 0u);  // .002
+  }
 }
 
 TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {

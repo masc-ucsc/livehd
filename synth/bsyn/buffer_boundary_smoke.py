@@ -66,6 +66,8 @@ for label, op in [("cold", "&"), ("warm", "&"), ("edit", "^"), ("restore", "&")]
         "--set",
         "synth.backsynth.virtual_buffers=true",
         "--set",
+        "synth.fanout.deadline=false",  # an entry stage in every color, so that there is one to take away
+        "--set",
         "synth.backsynth.rounds=0",
         "--set",
         "synth.timing.window_percent=0",

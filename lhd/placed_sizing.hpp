@@ -10,6 +10,7 @@
 
 #include "hhds/graph.hpp"
 #include "pass/place/place.hpp"
+#include "pass/place/repair.hpp"
 #include "pass/timing/report.hpp"
 #include "pass/tmap/design_sizer.hpp"
 
@@ -32,16 +33,13 @@ struct Placed_sizing {
   std::function<void(physical::Parasitics&)> virtual_trees;
   // Whether the placement passes the last check of its global route, which can move cells out of gcells that are too full. Null: nothing
   // checks the placement after this step.
-  struct Route_check {
-    bool passes = false, moved = false;
-  };
-  std::function<Route_check(placement::Result&)> check_route;
+  placement::Check_route check_route;
 };
 
 struct Placed_sizing_result {
   placement::Result placed;
   std::optional<placement::Timing_feedback> timing;
-  std::vector<std::unique_ptr<hhds::GraphLibrary>> owners;  // of the netlists of its rounds. They outlive `placed`
+  std::vector<std::unique_ptr<hhds::GraphLibrary>> owners;  // of the netlist of `placed`, if a round was kept. They outlive it
   std::string report;                                       // a JSON array with an object for each round. Empty: nothing to size
   Reset_loads apart;                                        // for the next step
 };

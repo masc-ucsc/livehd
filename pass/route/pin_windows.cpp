@@ -509,6 +509,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   opt.verify = true;
   opt.watchdog_s = base.watchdog_s;
   opt.budget_retry_mult = base.budget_retry_mult;
+  opt.short_search = base.short_search;
   opt.detour_max = base.detour_max;
   opt.detour_slack_ps = base.detour_slack_ps;
   opt.retry_failed_branch = base.retry_failed_branch;

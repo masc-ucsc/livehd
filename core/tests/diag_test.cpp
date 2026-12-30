@@ -65,6 +65,30 @@ TEST(diag, writes_jsonl_to_file_by_default_path) {
   std::remove(path.c_str());
 }
 
+TEST(diag, steps_share_one_fresh_jsonl_file) {
+  const auto path = testing::TempDir() + "/diag_steps.jsonl";
+  std::ofstream(path) << "previous run\n";
+  Sink s;
+  s.set_human_stderr(false);
+  for (const auto* step : {"compile", "synth"}) {
+    s.clear();
+    s.set_jsonl_path(path);
+    s.set_step(step);
+    auto diagnostic = make_error();
+    diagnostic.message = step;
+    s.emit(std::move(diagnostic));
+  }
+  s.clear();
+  std::ifstream file(path);
+  std::string line;
+  ASSERT_TRUE(std::getline(file, line));
+  EXPECT_NE(line.find("compile"), std::string::npos);
+  ASSERT_TRUE(std::getline(file, line));
+  EXPECT_NE(line.find("synth"), std::string::npos);
+  EXPECT_FALSE(std::getline(file, line));
+  std::remove(path.c_str());
+}
+
 TEST(diag, mute_scope_keeps_trial_off_the_output_channels) {
   auto path = testing::TempDir() + "/diag_muted.jsonl";
   std::remove(path.c_str());

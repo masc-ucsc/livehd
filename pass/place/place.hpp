@@ -36,6 +36,7 @@
 #include "multirow.hpp"
 #include "pass/place/gui/gui_policy.hpp"
 #include "pass/place/pcrs/pcrs.hpp"
+#include "pass/timing/window.hpp"
 #include "placement_session.hpp"
 #include "power_grid.hpp"
 #include "prects_networks.hpp"
@@ -76,6 +77,12 @@ struct Growth_budget;
 struct Result;
 struct Hint_scope;
 enum class Placement_stage { floorplan, macro, final };
+// Where the constant inputs of standard cells get their value from. Those of macros and ports always have tie cells.
+enum class Cell_constants {
+  own,      // from a tie cell of their own: nothing tells yet which cells will be neighbours
+  logical,  // from no cell yet: the netlist keeps the constants, and tie cells come when the cells have places
+  shared,   // from a tie cell that they share with their neighbours: the cells have their places
+};
 struct Placement_restart : std::exception {
   physical::Floorplan seed;
   Placement_stage stage;
@@ -141,7 +148,7 @@ struct Preroute_settings {
   bool enabled = false;
   // -1 = auto: setup = kPrerouteSetupFo4 FO4 of the Liberty's smallest NOT; hold = two HOLD_BUF delays;
   // nominal slew = the HOLD_BUF's output slew into one copy of itself
-  double setup_margin_ps = -1, hold_margin_ps = -1, nominal_slew_ps = -1;
+  double setup_margin_percent = -1, hold_margin_percent = -1, nominal_slew_percent = -1;
   double capacity_fraction = .30;
   std::string hold_buffer = "auto";
   // Work steps (deterministic; each search/timing check spends one) per net and for the whole stage; they replace the
@@ -169,33 +176,43 @@ struct Learn_phase {
   size_t affinity_macros = 0, affinity_pairs = 0;
   bool deepen(size_t components, size_t macros, size_t pairs);
   unsigned trials = 4;
-  int iterations = 200;
+  int iterations = 500;
   bool force = false, refresh = false, incremental = false;
-  bool quadratic = true, density_weight = true, repeat_seed = true, generators_only = false;
-  std::string file, identity;
+  bool repeat_seed = true, generators_only = false;
+  std::string file;
+  std::string identity;  // of the design and every option that the placement sees
+  std::string command;   // the same without what the record of difficulties added
   std::map<std::string, std::string> macro_colors;
   std::string color_density = "auto";
   std::map<std::string, double> density_targets;
   bool started = false, reused = false, pending = false;
   bool restore = false;  // The core search is returning to its winning point.
+  bool restart = false;  // The run continues a recorded placement, which it repeats even when its global route failed.
   unsigned attempted = 0;
   // A core search may restore the chosen trial without repeating probes.
   std::shared_ptr<const physical::Floorplan> seed;
   std::shared_ptr<const std::string> chunk_plan;
   std::string selected, journal;
   void observe(const Result& placed, const physical::Technology& tech);
+  // The run ends here, because the cells found no place from the selected start. The next one has to try another.
+  void stopped(std::string_view reason);
 };
+
+class Difficulties;
 
 struct Options {
   std::shared_ptr<Learn_phase> learn;
-  // Sparse starting geometry. Only macro and flop positions plus boundary pins.
+  std::shared_ptr<Difficulties> difficulties;  // the record of the real placement, never of a trial
+  // Starting geometry: the boundary pins, the macros and flops (FIXED), which stay there while the wires pull the other cells to them, and, from
+  // a design without macros, the other cells, which only start from there (PLACED).
   std::shared_ptr<const physical::Floorplan> learned_seed;
   unsigned chunk_learn_trials = 0;
   std::shared_ptr<place_impl::Density_study> density_study;  // control membership shared by the bounded trials
   std::map<std::string, double> learned_density;
   std::shared_ptr<const std::string> density_reference;  // fixed cut pins where the experiment retains the interface
-  bool learning_probe = false;                           // Short GP followed by native legalization, without detailed placement.
-  bool probe_lef_tracks = false;                         // The probe's pins are handed to a routed run: use the same LEF track grid.
+  bool learning_probe = false;                           // a trial: the cells keep the positions of global placement, nothing is published
+  // The solve that a placement with nothing but cells to move starts with (quick_solve): it ends when they are spread.
+  bool quick = false;
   std::shared_ptr<Calibration> calibration;
   // Interactive session (lhd synth --gui): live frames, stage gates, pins. Null: batch.
   std::shared_ptr<gui::Session> gui;
@@ -364,7 +381,8 @@ struct Options {
   double timing_pull = 4;
   // synth.timing.*: the shared critical-target selector replaces the margin weights when it is on.
   bool shared_timing_targets = false;
-  double timing_window_percent = 10, timing_max_cell_percent = 10;
+  double timing_window_percent = timing::kDefaultWindowPercent;
+  double timing_max_cell_percent = timing::kDefaultMaxCellPercent;
   double timing_spread_weight = 0;  // [0,1] protection from extra routing/local spreading
   int macro_timing_interval = 50;
   int final_timing_start = 200;                 // GP warm-up before placement STA
@@ -415,7 +433,7 @@ struct Options {
     unsigned rounds = 2, iterations = 100, net_pops = 100000;
     unsigned min_iterations = 0, timing_interval = 0;  // recovery: at least 50 steps; timing provider defaults to 5-step refresh
     double max_inflate = 1.5;
-    double max_degradation_ps = -1;  // estimated data-pin slack versus first candidate; -1 disables
+    timing::Relative_delay max_degradation{-1};  // estimated data-pin slack versus first candidate; -1 disables
     // inflate = "tile": OpenROAD's routability loop (gpl routeBase): every movable cell whose centre is in a tile of
     // congestion c >= tile_min_congestion (the worse of the tile's H and V use) grows by min((c / min)^tile_exponent,
     // tile_max_ratio), accumulating over rounds, within tile_budget of the movable area (a 1 / tile_budget_parts share
@@ -538,10 +556,10 @@ struct Options {
   double clock_hold_area_um2 = 0;
   // synth.clock.tree.hold_batch: with clock_hold_area_um2 > 0, repair hold in a few timed rounds of delay chains (one
   // timing per round) in front of failing endpoints or on a net that feeds only failing endpoints, instead of one timing
-  // per clock-buffer insertion. clock_hold_target_ps (synth.clock.tree.hold_target_ps): the hold slack the batch aims
+  // per clock-buffer insertion. clock_hold_target_percent (synth.clock.tree.hold_target_percent): the hold slack the batch aims
   // for, also kept as setup headroom at every repaired endpoint.
   bool clock_hold_batch = false;
-  double clock_hold_target_ps = 0;
+  double clock_hold_target_percent = 0;
   // synth.clock.tree.hold_area_frac / hold_max_cells: with clock_hold_area_um2 > 0, also cap the hold buffers at this
   // fraction of the placed standard-cell area and at this many cells (0: no cap, the absolute budget alone).
   double clock_hold_area_frac = 0;
@@ -555,7 +573,7 @@ struct Options {
   bool clock_source_buffer = true;  // a buffer beside a weak existing source when it drives the root wire faster
   // A clock source (port or driving cell) farther than this from its tree's root (um) drives a new root buffer, placed on
   // the closest free legal site to the source, and repeaters carry the trunk to the old root. 0: off.
-  // synth.clock.tree.source_root_um.
+  // synth.clock.tree.source_root_tracks.
   double clock_source_root_um = 0;
   bool clock_tree_nets = true;  // the nets of an installed clock tree keep their placement edges
   // synth.clock.tree.trunk_replant: with the route handoff, the trunk buffers of an installed clock tree go back to their
@@ -564,18 +582,26 @@ struct Options {
   // synth.clock.tree.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t clock_trunk_fanout = 0;
   bool clock_fast_trunk = false;         // synth.clock.tree.fast_trunk (pcrs::Clock_limits::fast_trunk)
+  bool clock_gate_sizes = false;         // synth.clock.tree.gate_sizes: that trunk also chooses the cells of the netlist that drive it
   bool clock_enable_with_gate = true;    // a discrete gate's enable storage is balanced with the gate's clock pin
   bool clock_compact_gate_forks = true;  // synth.clock.tree.compact_gate_forks
   bool clock_score_half_cycle = false;   // score clock trials without the endpoints an inverted clock branch reaches
   bool clock_time_inverted_capture = false;
+  bool local_sizing = false;
+  bool clock_schedule = false;
+  std::map<std::string, double> clock_credits;  // BSYN's signed requests, ps by physical clock pin
   bool clock_windows = false;  // leaves that capture slow paths wait and so share the slack with their neighbours (Clock_schedule::windows)
   bool clock_window_split = false;      // and leaves whose pins want to wait and to go first become two (Clock_schedule::split_windows)
   double clock_window_hold_loss = 0;    // synth.clock.tree.window_hold_loss (Clock_schedule::window_hold_loss)
   bool clock_window_hold_auto = false;  // auto: that share is only the first one (Clock_schedule::hold_area_per_ps)
-  // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
-  double clock_pad_limit_ps = -1;
+  // Most balance padding per arm. There is no critical path to measure yet, so a share is one of the shortest clock period.
+  std::optional<timing::Relative_delay> clock_pad_limit;
   unsigned clock_leaf_drive_steps = 0, clock_skew_rounds = 0, clock_gate_merge_trials = 0, clock_gate_leaf_trials = 0, clock_gate_clone_trials = 0,
            clock_gate_raise_trials = 0, clock_gated_leaves = 0, clock_gate_copies = 1;
+  // Whether a search changes the clock gates, or what they drive, one by one.
+  [[nodiscard]] bool searches_clock_gates() const {
+    return clock_gate_merge_trials || clock_gate_leaf_trials || clock_gate_clone_trials || clock_gate_raise_trials || clock_gated_leaves;
+  }
   bool clock_source_fork = false;
   bool clock_balance = false;
   bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it; alone, balance only then
@@ -591,7 +617,8 @@ struct Options {
   unsigned clock_source_fanout = 8;                                                         // clock_max also bounds retained pins plus the root buffer
   unsigned clock_leaf_fanout = 8;
   double clock_leaf_radius_um = 0;
-  double clock_max_slew_ps = 0;  // transition target of planned clock stages; 0: library limit
+  double clock_reference_ps = 0;  // Measured at clock planning entry, before changing the tree.
+  double clock_max_slew_percent = 0;  // transition target of planned clock stages; 0: library limit
   // Routing layers whose RC (averaged by direction) replaces the platform's clock wire RC: "auto", "M6-M7", "M4,M6" or
   // empty for the platform value. Read only with the native clock tree on; see technology_net_wire_rc.
   std::string clock_layers = "auto";
@@ -606,7 +633,7 @@ struct Options {
   }
   std::array<double, 2> clock_leaf_rc_scale{1, 1}, clock_trunk_rc_scale{1, 1};  // resistance, capacitance
   double clock_skew_period_fraction = 0.05;
-  std::optional<double> clock_skew_hold_margin_ps;
+  std::optional<double> clock_skew_hold_margin_percent;
   std::map<std::string, unsigned> clock_leaf_schedule;
   std::map<std::string, double> clock_leaf_delays_ps;
   std::map<std::string, double> clock_activity;  // Fraction of source cycles active on each physical clock net.
@@ -620,22 +647,23 @@ struct Options {
   bool critical_buffer_sinks = true;
   bool timed_buffer_trees = true;         // critical nets: buffers placed and sized by sink slack on the routed tree
   unsigned buffer_replans = 0;            // rounds that plan the late buffers again with the timing of the realized ones
-  unsigned path_size_trials = 0;          // trials that size the worst paths behind the late buffers; 0: none
+  std::optional<unsigned> path_size_trials = 0;  // trials that size the worst paths behind the late buffers; none given: as many as pay
+  bool path_size_moves = false;                  // these trials move the gates of the paths too
   bool virtual_planned_strengths = true;  // estimate the trees with the strengths and source shielding of the global plan
   bool clock_after_gr = false;
   bool reset_after_gr = false;
   bool virtual_repeater_model = false;
   bool realizing_buffers = false;
-  // synth.place.virtual_data_buffers.realize (auto): a full placement with no global-route realization (synth.route off, or
-  // after_gr off) keeps its buffers virtual to the end -- no expansion after GP, no buffer repair -- and every timing
-  // of it, the reports included, uses the virtual-tree model. realize=true restores the expansion after GP.
+  // synth.place.virtual_data_buffers.realize (auto): a full placement that no routing follows keeps its buffers virtual to
+  // the end -- no expansion after GP, no buffer repair -- and every timing of it, the reports included, uses the
+  // virtual-tree model. realize=true restores the expansion after GP, which a routed run without after_gr has as well.
   bool hold_buffers = false;
   bool preparing_buffers() const { return (buffers_after_gr || hold_buffers) && !realizing_buffers; }
   bool buffer_repair_allowed() const { return virtual_buffer_fanout && !preparing_buffers() && !mutation_policy().no_buffer_edits; }
   bool pair_virtual_buffers = false;  // compare two-output forks after realizing the ordinary plan
   std::map<uint32_t, unsigned> region_fanout;  // mapped region id -> tighter data limit, retained through flattening
   unsigned virtual_buffer_fanout = 16;  // synth.fanout.max, zero keeps data nets flat
-  // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
+  // loads above which a tree is realized whatever its driver can carry (routability), reset nets by reset_fanout; 0: drive limits only
   unsigned virtual_buffer_route_fanout = 0;
   std::shared_ptr<const std::map<std::string, Virtual_buffer>> virtual_buffer_trees;
   Evaluate fp_evaluate;
@@ -653,7 +681,8 @@ struct Options {
   unsigned arrangement_search_cell_iterations = 0;           // 0: the macro stage's own GP budget
   std::vector<unsigned> arrangement_search_eval_iterations;  // empty: compare handoffs; 0: the final pass's own count
   std::string arrangement_search_metric = "hpwl";            // hpwl | wns
-  double arrangement_search_margin_ps = 0, arrangement_search_margin_pct = 2;
+  timing::Relative_delay arrangement_search_margin;          // of setup slack
+  double arrangement_search_margin_pct = 2;                  // of wire length
   // synth.place.macro.untangle: bus-ordered boundary-pin rounds on a regular (half-tile shifted) grid in the macro stage
   unsigned macro_untangle_rounds = 0, macro_untangle_tile_rows = 256, macro_untangle_iterations = 50;
   bool macro_start_def = false;  // synth.place.macro.start_def: write macro/start.def before the macro GP
@@ -767,7 +796,7 @@ struct Options {
   // An imported `floorplan` (also what the staged macro/cell passes feed themselves) wins over both.
   std::vector<double> die, core;
   // Generated frames only: microns between the core rows and the die edge on every side (ORFS CORE_MARGIN), rounded
-  // up to whole sites/rows. -1 (auto) is ORFS's default 1 um. The native power grid always gets at least one site/row.
+  // up to whole sites/rows. -1 (auto) means six row heights. The native power grid always gets at least one site/row.
   double core_margin = -1;
   double stop_overflow = .1, initial_density_weight = .01;
   // synth.place.gp_seed: the native GP's random seed (fillers, local-density jitter); 1000 is DREAMPlace's own default.
@@ -927,9 +956,10 @@ struct Options {
   // instead of refusing the placement. Off keeps the refusal.
   bool unknown_const_zero = false;
   // Geometry-only replay: retain characterized imported shared tie masters/nets.
-  // Logical constants still get physical ties: one per pin of a cell or port, one
-  // per group of neighbouring inputs of a macro.
+  // Logical constants still get physical ties: one per pin of a port or of a cell
+  // (cell_constants), one per group of neighbouring inputs of a macro.
   bool preserve_imported_ties = false;
+  Cell_constants cell_constants = Cell_constants::own;  // internal: the flow picks it for each of its placements
   // Opt-in: when Liberty/LEF offer no usable tie master for a constant value, leave
   // those constant loads as logical constants (no tie cell placed or timed) instead
   // of refusing placement. Off keeps the refusal. Estimate only: cell inputs on those
@@ -981,6 +1011,8 @@ struct Result {
   std::shared_ptr<hhds::Graph> graph;
   std::shared_ptr<physical::Parasitics> parasitics;
   std::optional<double> gp_density_weight;
+  int gp_bins = 0;          // bins of the density grid across the core
+  bool gp_fillers = false;  // fillers took up its free space
   std::shared_ptr<gcell::Hints> buffer_plan;
   std::set<std::string> late_reset_nets;
   // The selected gate round passed the real-capacity verdict, or legroute_continue_on_failure routes it anyway and
@@ -1012,12 +1044,16 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
                                 const Timing_feedback& timing = {});
 // The real capacity verdict plan (real_capacity_options of the gate's options, the macro halo of the placement) on a
 // frame, e.g. the router's legalization of the handed-over frame (synth.place.legroute.verdict_frame=legal). The frame
-// carries its power grid; nets are ordered without timing. The frame is not changed.
+// carries its power grid; nets are ordered without timing. The frame is not changed. Where it is short of something, the macro margins
+// are tried as ordinary room (Legroute_plan_report::open_margins).
 Legroute_plan_report frame_verdict_plan(const physical::Floorplan& frame, const Options& options);
 // The same with the masters of native memories (technology_of_memories) in the technology.
 Legroute_plan_report frame_verdict_plan(const physical::Floorplan& frame, const Options& options, const physical::Technology& tech);
 // The sites that this verdict finds free. `tech` has to outlive them. Empty: the frame has no rows.
 std::optional<Site_room> frame_site_room(const physical::Floorplan& frame, const Options& options, const physical::Technology& tech);
+// The sites where a cell may go while the cells of the frame have no sites yet: outside of the blockages, the fixed cells and the halos of
+// the macros. Other cells can cover them.
+std::vector<Row_gaps> frame_open_rows(const physical::Floorplan& frame, const Options& options, const physical::Technology& tech);
 // A host owning a temporary input may retire it after the final independent
 // copy. The callback runs once, before that stage's placement work, and only
 // with distinct source/destination libraries. It may destroy source's library.
@@ -1031,6 +1067,9 @@ bool wished_positions(const Options& options);
 // Independent physical check against the LEF/DEF model, after DBU rounding.
 // channel_x/y (microns, rounded up to the manufacturing grid) is the minimum clear spacing between non-CORE bodies.
 std::pair<int64_t, int64_t> placement_cell_halo(const Options&, const physical::Site&, int64_t dbu);
+// The same for the buffers of the clock tree and of hold repair: none when the router gives the cells their sites, as for the repeaters
+// of the global route (Legroute_options::margin_repeaters).
+std::pair<int64_t, int64_t> placement_buffer_halo(const Options&, const physical::Site&, int64_t dbu);
 void check_legality(const physical::Technology& tech, const physical::Floorplan& fp, double halo_x = 0, double halo_y = 0, double channel_x = 0,
                     double channel_y = 0);
 void check_legality(const physical::Technology& tech, const physical::Floorplan& fp, const Options& options);

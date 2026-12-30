@@ -74,6 +74,7 @@ public:
   int shared_fd() const { return fd_; }
   void configure(unsigned ceiling);
   Probe exchange_probe(Probe probe);  // change injected measurements only while idle
+  Host_resources resources() const { return probe_(); }
   unsigned ceiling() const;
   // NESTED work: a process forked below the one that created this manager
   // (a racer, an isolated worker, a helper a racer forked) runs on behalf of a

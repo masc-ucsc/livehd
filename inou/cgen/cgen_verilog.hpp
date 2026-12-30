@@ -199,7 +199,8 @@ private:
   // shape that tech/rtl does not ship, mirroring the static wrapper templates.
   // `wr_clock_of` has, for each write port of a multiclock one, the first write
   // port with the same clock.
-  static std::string gen_mem_wrapper(const std::string& mod_name, int n_rd, const std::vector<int>& wr_clock_of, bool single_clock, bool no_collision_bypass);
+  static std::string gen_mem_wrapper(const std::string& mod_name, int n_rd, const std::vector<int>& wr_clock_of, bool single_clock, bool no_collision_bypass,
+                                     bool lane_bounds = false);
   void               process_memory(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_mux(std::shared_ptr<File_output> fout, const hhds::Node_class& node);
   void               process_hotmux(std::shared_ptr<File_output> fout, const hhds::Node_class& node);

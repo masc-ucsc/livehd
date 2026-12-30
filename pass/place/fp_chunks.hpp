@@ -29,7 +29,7 @@ struct Chunk_object {
   size_t cells = 0, pins = 0, nets = 0;
   double area = 0, width = 0, height = 0;
   std::optional<Chunk_box> fixed{};
-  std::array<double, 2> worker_halo{};     // per-side clearance for an independently placed macro
+  std::array<double, 2> worker_halo{};     // per-side clearance for a macro movable in its home
   std::array<double, 2> route_blockage{};  // fraction of preferred tracks blocked by this master
   bool worker_memory = false;              // Release the parent memory pose inside its assigned home.
   Chunk_box macro_footprint(const Chunk_box& slot) const {
@@ -114,6 +114,7 @@ struct Chunk_plan {
   Memory_counts counts{};
   std::vector<Fp_chunk> chunks;
   bool macro_islands = false;
+  bool core_cut = false;         // the walls came first, around fixed macros that they may cross
   std::vector<Chunk_box> seeds;  // color working areas and independent macro slots
   std::vector<double> density;
   std::vector<std::string> density_source;
@@ -148,7 +149,7 @@ public:
   };
   std::vector<Routing_pattern> routing_patterns;
   bool spread = false;
-  double dbu_per_um = 0;
+  double signal_pitch_dbu = 0;
   std::map<size_t, std::pair<std::string, int>> bus_bits;
   double track_pitch = 0;
   std::array<double, 2> tracks_per_dbu{};
@@ -156,11 +157,14 @@ public:
   bool pack_scopes = false;  // group whole colors and macros across instance boundaries up to the worker budget
   bool connectivity = true;
   bool replay_learned_ports = false;  // Production handoff only. Ordinary plan replay recomputes contacts.
+  bool release_memory = false;        // The jobs of the homes place their own memories, wherever the parent fixed them.
   // Trial targets use the normalized member IDs. Authored guidance takes
   // precedence. The prior single plan record supplies compatible pins only.
   std::map<std::string, double> learned_density;
   std::shared_ptr<const std::string> prior_chunk_plan;
   std::vector<Chunk_object> objects;
+  // A macro that no home can take along: it keeps the position it came with.
+  bool obstacle(const Chunk_object& o) const { return o.macro && o.fixed && !(release_memory && o.worker_memory); }
   // Only mapped floorplans can identify the full set of physical pins on a cut.
   // Materialize keys on demand, never while planning a color-only design.
   std::function<std::vector<std::string>(const Chunk_plan&, const Contact_taps&)> contact_keys;

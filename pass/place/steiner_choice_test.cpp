@@ -51,6 +51,7 @@ TEST(SteinerChoice, RequiredTimeTieDoesNotPickADaisyChain) {
   Buffer_limits limits;
   limits.cells = static_cast<size_t>(number(in));
   limits.area = number(in);
+  limits.tie_ps = number(in);
   in >> word;
   const auto driver = read_drive(in);
   in >> word;

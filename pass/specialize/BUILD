@@ -14,7 +14,10 @@ filegroup(
             "*.cpp",
             "*.hpp",
         ],
-        exclude = ["*_test.cpp"],
+        exclude = [
+            "*_test.cpp",
+            "*_test.hpp",
+        ],
     ),
     visibility = ["//visibility:public"],
 )
@@ -46,6 +49,25 @@ cc_library(
     ],
 )
 
+# Random definitions and the value of their pins by brute force.
+cc_library(
+    name = "random_graphs_test_lib",
+    testonly = True,
+    hdrs = ["random_graphs_test.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = [
+        "//pass/sweep:__pkg__",
+        "//pass/synth:__pkg__",
+    ],
+    deps = [
+        "//graph",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@googletest//:gtest",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # inherit_colors: the O(V + E) coloring equals the sweep-to-fixpoint reference
 # and stays linear on a chain colored from its far end.
 cc_test(
@@ -53,10 +75,26 @@ cc_test(
     srcs = ["specialize_test.cpp"],
     copts = COPTS,
     deps = [
+        ":random_graphs_test_lib",
         ":specialize",
         "//graph",
         "//pass/aegraph:fold_engine",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+# What bit_facts says about the bits of a value, against every input of random graphs.
+cc_test(
+    name = "bit_facts_test",
+    srcs = ["bit_facts_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":random_graphs_test_lib",
+        ":specialize",
+        "//core",
+        "//graph",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",
     ],

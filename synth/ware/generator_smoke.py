@@ -31,7 +31,9 @@ check("bsyn", "add", "fallback", "synth.ware.direct=false", rtl=mixed)
 nand_only = root / "nand_only.lib"
 nand_only.write_text(base.read_text().replace("cell(NOR2) {", "cell(NOR2) { dont_use : true;"))
 for kind, recipe in (("add", "gate-add"), ("rf", "register-file-binary")):
-    net = check("bsyn", kind, recipe, library=nand_only)
+    # Compare the pinned recipes with fully built loads. A virtual load
+    # can favor the decoded alternative even without the NOR.
+    net = check("bsyn", kind, recipe, "synth.place.virtual_data_buffers.realize=true", library=nand_only)
     assert "NOR2 " not in net
 
 # A three-input product can absorb the lane enable and decode each

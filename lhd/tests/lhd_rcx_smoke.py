@@ -278,8 +278,10 @@ module chip(input clk, input [15:0] a, b, c, output reg [16:0] y, output reg p);
 endmodule
 """)
 # Compare the same netlist under both timers. Only the fast timer can
-# select a different cover or run the backward timing search.
-mapping = ("synth.mapper=bsyn", "synth.covers=false", "synth.backsynth.search=off")
+# select a different cover, run the backward timing search, or find out that
+# a value with two loads needs no buffer where it enters a color. Here such a
+# value enters once for each load.
+mapping = ("synth.mapper=bsyn", "synth.covers=false", "synth.backsynth.search=off", "synth.boundary_bits=false")
 fast = run("regions", *mapping, f"synth.map.spef={syn}")
 opentimer = run("opentimer", *mapping, "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
 assert opentimer["parasitics"]["model"] == "rcpred"

@@ -489,7 +489,7 @@ NVDLA partition O (232,280 routable nets, core 25% full) is where the native rou
 | Baseline | 1,643 | 1.333 m | 706 (387 after pass 2) | 490.4 MHz (opens carry no wire); OpenROAD's route: 461.7 |
 | Baseline, pads of 11,851 pin-dense cells reserved first | 1,643 | 1.333 m | 558 (354) | 490.0 MHz |
 | `synth.place.density=0.5` | 1,618 | 1.357 m | 1,100 | not timed |
-| `place.grid.route=320`, `place.route.pin_capacity=20` (the placer's pin inflation on a 1.1 µm grid) | 1,623 | 1.354 m | not routed |  |
+| `place.grid.route=320`, `place.route.pins_per_inverter=20` (the placer's pin inflation on a 1.1 µm grid) | 1,623 | 1.354 m | not routed |  |
 | `place.legalize.padding_sites=2` | 899 | 1.382 m | 542 (251 after pass 3) | 501.8 MHz |
 | `place.grid.density=256` | 334 | 1.719 m | 41, converged in 6,326 s | 451.6 MHz, hold −846 ps against −548 |
 | `place.legalize.pin_density=20` (new) | 742 | 1.391 m | not routed |  |

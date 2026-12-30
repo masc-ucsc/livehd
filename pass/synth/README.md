@@ -64,6 +64,18 @@ cheap depends on the cells: with two writers one library favors the mux and anot
 source keeps the ?, so a later `lhd lec` accepts every choice. Every other ? stays for the mapper. `-d unknown-choice`
 tells the counts.
 
+**Writes to arrays** (`array_writes.cpp`). A front end lowers `a[i].f = x` at a run-time index to a read-modify-write of
+the whole array: the data and a mask shifted to the position, and a multiplexer as wide as the array for each `if` around
+it. `lhd synth` rebuilds such arrays entry by entry, before satopt and coloring and for both mappers. Where the position is
+a sum of a constant and of indexes times constants (`affine_sum`, `affine_amount.hpp`), and the windows of two positions do
+not overlap, each entry becomes `i == e ? x : old` on its own bits and all other bits are wires. Bitwise cells, multiplexers
+and constant slices around the write are rebuilt window by window, so the arms of an `if` or `case` merge under one
+condition for each window; an arm that other logic reads as well keeps its cells. A field that is read and written back
+unchanged stays as it was, and an index past the last entry writes nothing. The shift stays for windows that overlap
+(`a[i +: 8]`), for windows whose size depends on the index and for more than 4096 positions inside the array. The saved
+`lg:` of the source, the Verilog of `lhd compile` and the simulator keep all shifts, so a later `lhd lec` checks the rewrite.
+`-d array-writes` tells the counts.
+
 **Outputs that release.** A top output with a drive mask (port attribute `drive`) has no cell: the netlist keeps
 `mask ? value : 1'bz` and `output-can-release` warns. A mask that is constant 1 through the hierarchy is dropped without a
 warning. `synth.released_outputs=drive` drops every mask and builds an output
@@ -130,9 +142,10 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    flattened top (`compile.flatten`), and its constant-bit induction proves bits constant that
    `synth.state_sweep` (D is itself a constant) never sees. `synth.state_sweep` never touches
    the compile output: it works on the mapper's private copy, follows the per-bit demand across
-   instance boundaries *without* flattening (a child output bit no instance reads), also
-   sweeps the memories `synth` lowers to flops (a column no reader looks at; those exist only
-   after the first sweep), and both mappers take it. Run together, the second finds only
+   instance boundaries *without* flattening (a child output bit no instance reads), and both
+   mappers take it. It runs once more on the memories `synth` lowers to flops
+   (`sweep_lowered_memories`: a column no reader looks at, and the registers in front of it;
+   they exist only after the first sweep). Run together, the second finds only
    what the first could not (`//lhd/tests:lhd_state_sweep_test` runs both and proves the
    result against the source).
    **Constant bits across instances** are the shared global pass, not synthesis code: `pass.specialize` (the per-bit
@@ -146,16 +159,24 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    (`stateful_in_place`: the mapper's copy is private and every instance is in it), so it keeps its name and registers.
    `LHD_NO_CONST_BITS` skips the two later runs.
    **Whole-design state proof** (`flat_state.cpp`). A flat analysis copy finds the state bits that only the whole design
-   shows to be constant or unobserved, and the facts go back to per-instance copies of the definitions. The copy is swept
+   shows to be constant or unobserved, and the facts go back to per-instance copies of the definitions. A column of a memory
+   to which every write brings the same constant is such a fact too (the instruction field of a queue that nobody fills, the
+   tag of a table entry that is always aligned), as long as the source does not say that the column starts with something
+   else. The proof also covers a design of one module: the sweep above only knows a register whose whole D is a constant.
+   The copy is swept
    with its ? open first. Then every ? reads 0, which proves more constants; what nothing observes then is no fact, because
    the mapper may read the ? as 1.
    **Color boundaries** (`synth.boundary_bits`, default true; `color_boundary.cpp`). On each graph right before it is cut
-   (`Pass_partition`'s `prepare_src` seam, both mappers), nothing constant and nothing unread crosses a color: a cell of
-   another color reads the known bits of a value as constants through cells of its own color, and a value of which only
-   some bits are read (the per-bit demand of the state sweep, `mask_unread_color_outputs`) crosses as `value & read`, the
-   And in the producer's color, so the producing region exports constant 0 for the unread bits and the mapper drops their
-   logic. Only known bits that some reader asks for get a cell; both rewrites are idempotent. No proof search: satopt's
-   `boundary` stage is the SAT-backed version for what the structural facts cannot see.
+   (`Pass_partition`'s `prepare_src` seam, both mappers), nothing constant, nothing twice and nothing unread crosses a
+   color. A color reads a value of another one as lanes, made of its own cells: a constant for each bit that is known
+   (`bit_facts`), and a window of the value that the bit comes from (`bit_sources.hpp`: lanes, slices, constant shifts, sign
+   extensions, masks, equal arms of a mux) when that signal reaches the color in another place too. The next state of a wide
+   record is the usual case: it is the old state but for one field, and a color that reads both as unrelated words builds a
+   mux per bit to choose between a signal and itself. A value of which only some bits are read (the per-bit demand of the
+   state sweep, `mask_unread_color_outputs`) crosses as `value & read`, the And in the producer's color, so the producing
+   region exports constant 0 for the unread bits and the mapper drops their logic. Only bits that some reader asks for get a
+   cell, and a second run finds nothing left to do. No proof search: satopt's `boundary` stage is the SAT-backed version for
+   what the structural facts cannot see. `//pass/synth:bit_sources_test` compares both with brute force.
    **Products** (`narrow_products.cpp`). The source often writes a product with more bits than it has: the upper half of a
    signed 64 x 64 product is `(a * b)[64..128]` with both factors extended to 128 bits, so its result has 256. A generated
    multiplier and the shared lowering size themselves by the factors and the result, and the reader's slice may sit behind a
@@ -254,7 +275,8 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    any required update is optional.
 
 2. **Modules.** `ware_module.cpp` extracts width-specialized arithmetic
-   modules, `memory_module.cpp` lowers small or many-ported memories, and
+   modules (not from the amount of a word select, `index*scale + bias`: only with the index in
+   sight are a decoder and the bits it never touches found), `memory_module.cpp` lowers small or many-ported memories, and
    `loop_cleanup.cpp` prepares compact loops. An expanded iteration takes its
    instance's color and the cells the refold then creates (the constant-position
    slices and splices a loop's per-index bit writes fold to, an accumulation
@@ -361,7 +383,7 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    orientation, actual track alignment and via access remain placement and routing concerns.
    Area, access/setup/hold times, pin loads and voltage are multiples of the
    `synth.liberty` smallest NOT cell (`liberty::tech_proxy`: 11 NOT areas per bit, an 18 FO4 access, ...,
-   ratios typical of a generated SRAM macro); `synth.memory.um2_per_bit` and `synth.memory.access_ns`
+   ratios typical of a generated SRAM macro); `synth.memory.inverters_per_bit` and `synth.memory.access_fo4`
    override one quantity each;
    same-edge collisions are the macro's contract, as for any SRAM, which is why forwarding stays native.
 
@@ -380,7 +402,13 @@ compared with z, until physical tri-state cells are supported (`todo/livehd/2z-b
    operator lowering of `blast.hpp` and the adders and multipliers of
    `arith.hpp`), plus everything the read-back needs: crossing registers
    (`Seq_flop`), native boundaries, and the creation order of inputs and
-   outputs.
+   outputs. A cell that only moves bits (a concatenation, a slice, a shift by a
+   constant) and has 4096 of them or more is not split into bits: it stays one
+   bus for an output or a native cell that takes all of it. Logic reads the bits
+   behind such a bus and never the bus itself. So a constant in a wide record
+   folds, a signal that arrives twice is one signal, and a path does not end there. Whole words are built in dependency order. Words that wait for
+   each other, such as the valid bit and the data of one bus, follow bit by bit
+   (`bit_order.hpp`). Only a node with a bit that depends on itself stays native.
    `clock_gates` recognizes latch-based gates independently of library cells.
    Hooks also receive an owned `source_state` snapshot through `Region_ctx`:
    state/control identities, source spans, reset/init semantics, bit/stage
@@ -659,21 +687,29 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   replaces two buffer levels. A region port reads the root of its tree, not a leaf: the
   read-back steps back over kept buffers and over pairs of inverters
   (`Registers::port_bypass`).
-- **Placed run** (`synth.place`). BSYN with an SDC builds the trees of a
-  synthesis-only run. Most of them are on nets under the cap, where a buffer
-  takes the loads that can wait off a slow gate, and the netlist meets its
-  clock because of them. The placement keeps these buffers and adds what its
-  wires need. In any other placed run, and with
-  `synth.place.virtual_data_buffers.realize=false`, only the nets over the cap get
-  a tree (`fanout_cap_only`), of buffers alone and with no root copied or
-  complemented. The placement then treats each one as a virtual buffer-tree
-  node (driver, loads, fanout cap) that it realizes from sink positions after
-  global placement -- see "Virtual buffer trees" in `pass/place/README.md`.
+- **Placed run** (`synth.place`). BSYN with fast timing leaves the wide data nets
+  whole, and the placement builds their trees from the positions of the sinks,
+  on the global route or after global placement -- see "Virtual buffer trees" in
+  `pass/place/README.md`. With an SDC it builds them itself, as in a
+  synthesis-only run, when the placement does not take them over
+  (`synth.place.virtual_buffers=false`), or on request without routing
+  (`synth.place.virtual_data_buffers.realize=true`). Most of these trees are on nets
+  under the cap, where a buffer takes the loads that can wait off a slow gate,
+  and the netlist meets its clock because of them. The placement keeps these
+  buffers and adds what its wires need. In any other placed run, such as one of
+  another mapper, only the nets over the cap get a tree (`fanout_cap_only`), of
+  buffers alone and with no root copied or complemented. The placement then
+  treats each one as a virtual buffer-tree node (driver, loads, fanout cap) that
+  it realizes from sink positions.
 - **Output ports** (`synth.fanout.output_buffers`, on by default). An output
   bit whose net internal logic reads too gets a buffer of its own at the top
-  of the design. The load of the port and its wire then stay off that logic,
-  from the first mapping on. The buffers are ordinary cells (`xo_<port>_<bit>`), and
-  later steps remove those that do not pay. An output that nothing else reads
+  of the design. The load of the port and its wire then stay off that logic.
+  The buffers are ordinary cells (`xo_<port>_<bit>`), and later steps remove those
+  that do not pay. While the trees of the design are virtual these buffers are
+  too: the timer gives the logic the input of the buffer for a load and the port
+  the delay of the buffer, with the strength that the realization will build
+  (the smallest one that gets there at most 20% later than the fastest one, less
+  when it saves little area). An output that nothing else reads
   gets none here, since its buffer would only add a stage. If its driver
   is too weak for the load, the last realization puts a buffer behind it.
   Clock and reset outputs keep their trees. An input port behind a driving cell

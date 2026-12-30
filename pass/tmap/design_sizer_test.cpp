@@ -1,14 +1,18 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "design_sizer.hpp"
 
+#include <algorithm>
 #include <array>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <initializer_list>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 #include "cell.hpp"
 #include "cell_netlist.hpp"
@@ -18,6 +22,7 @@
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
 #include "pass/timing/critical_targets.hpp"
+#include "retime.hpp"
 #include "test_library.hpp"
 
 namespace {
@@ -25,8 +30,8 @@ using namespace livehd;
 namespace gu = livehd::graph_util;
 
 // The sized test library with `extra` cells.
-std::string sized_with(const std::string& extra) {
-  auto text = tmap::test::sized_library();
+std::string sized_with(const std::string& extra, int unit_ps) {
+  auto text = tmap::test::sized_library(unit_ps);
   text.insert(text.rfind('}'), extra);
   return text;
 }
@@ -39,11 +44,13 @@ struct Design {
   tmap::Match_library cells;
   timing::fast::Report_inputs inputs;
 
-  explicit Design(double period_ps, bool select = true, const std::string& extra = "") : text(sized_with(extra)), cells(tmap::test::timed_library_of(text)) {
+  // `unit_ps`: a technology with that many times the delays, and a period to match.
+  explicit Design(double period, bool select = true, const std::string& extra = "", int unit_ps = 1)
+      : text(sized_with(extra, unit_ps)), cells(tmap::test::timed_library_of(text)) {
     inputs.liberty_text = text;
-    inputs.sdc_text = std::format("create_clock -name v -period {}\n", period_ps);
+    inputs.sdc_text = std::format("create_clock -name v -period {}\n", period);
     inputs.io_load_ff = 100;
-    inputs.time_unit_ps = 1;
+    inputs.time_unit_ps = unit_ps;
     if (select) {
       inputs.critical_targets = timing::fast::Critical_target_policy{10, 100};
     }
@@ -75,6 +82,36 @@ struct Design {
     return g;
   }
 };
+
+// Separate paths a -> first -> INVx1 -> z, one for each entry of `first`. `tap`: the first cell drives an output port as well.
+std::shared_ptr<hhds::Graph> lanes(Design& d, const std::vector<std::string>& first, bool tap = false) {
+  const auto top = d.library.create_io("top");
+  auto graph = top->create_graph();
+  hhds::Port_id port = 1;
+  const auto output = [&](const std::string& name) {
+    top->add_output(name, port++);
+    return graph->get_output_pin(name);
+  };
+  for (size_t i = 0; i < first.size(); ++i) {
+    const auto name = std::format("a{}", i);
+    top->add_input(name, port++);
+    const auto lead = d.cell(*graph, first[i], std::format("first{}_", i)), last = d.cell(*graph, "INVx1", std::format("last{}_", i));
+    for (const auto pin : first[i].starts_with("NAND2") ? std::vector{"A", "B"} : std::vector{"A"}) {
+      graph->get_input_pin(name).connect_sink(lead.create_sink_pin(pin));
+    }
+    const auto net = lead.create_driver_pin("Y");
+    net.connect_sink(last.create_sink_pin("A"));
+    if (tap) {
+      net.connect_sink(output(std::format("y{}", i)));
+    }
+    last.create_driver_pin("Y").connect_sink(output(std::format("z{}", i)));
+  }
+  return graph;
+}
+void limit_load(Design& d, std::string_view cell, double most) {
+  auto& lib = d.inputs.liberty_text;
+  lib.insert(lib.find('{', lib.find("pin(Y)", lib.find(std::format("cell({})", cell)))) + 1, std::format(" max_capacitance : {}; ", most));
+}
 
 std::string cell_of(hhds::Graph& g, std::string_view prefix) {
   for (auto node : g.body().nodes()) {
@@ -164,6 +201,10 @@ TEST(DesignSizer, ReuseCellsButRebindConstraintsAndCheckBothCorners) {
   timing::fast::Synth_timing hold(*graph, d.inputs);
   EXPECT_NE(&hold.bound().netlist->types(), &changed.bound().netlist->types());
   EXPECT_NEAR(first.engine().wns(), -124, 0.5);
+  EXPECT_FALSE(hold.bound().netlist->types().model().default_arcs);
+  d.inputs.model.default_arcs = true;
+  timing::fast::Synth_timing every_arc(*graph, d.inputs);
+  EXPECT_TRUE(every_arc.bound().netlist->types().model().default_arcs);
 }
 
 TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
@@ -185,6 +226,701 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
     renamed |= node.get_name() == "g1_INVx2";
   }
   EXPECT_TRUE(renamed);
+}
+
+TEST(DesignSizer, LocalSizingReordersTheWindowAndLeavesSlackAlone) {
+  Design d(300);
+  auto top = d.library.create_io("top");
+  for (unsigned i = 0; i < 3; ++i) {
+    top->add_input(std::format("a{}", i), i + 1);
+    top->add_output(std::format("y{}", i), i + 4);
+  }
+  auto g = top->create_graph();
+  for (unsigned i = 0; i < 3; ++i) {
+    auto gate = d.cell(*g, i == 0 ? "INVx1" : "INVx4", std::format("path{}", i));
+    g->get_input_pin(std::format("a{}", i)).connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+  }
+  // A loses to load. B is already at maximum drive but launches late. C has plenty of slack.
+  d.inputs.sdc_text += "set_input_delay -clock v 200 [get_ports a1]\n";
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_EQ(sized.paths_checked, 2u);
+  EXPECT_EQ(sized.left_window, 1u);
+  EXPECT_EQ(sized.entered_window, 1u);
+  EXPECT_EQ(sized.upsized, 1u);
+  EXPECT_EQ(sized.downsized, 0u);
+  EXPECT_GT(sized.wns_after_ps, sized.wns_before_ps);
+  EXPECT_EQ(cell_of(*g, "path1"), "INVx4");
+  EXPECT_EQ(cell_of(*g, "path2"), "INVx4");
+  timing::fast::Synth_timing fresh(*g, d.inputs);
+  EXPECT_FLOAT_EQ(sized.wns_after_ps, fresh.engine().wns());
+}
+
+TEST(DesignSizer, FrozenSweepsReopenTheWindowWithoutTimingEveryStep) {
+  for (const unsigned k : {1u, 2u, 4u}) {
+    Design d(300);
+    auto io = d.library.create_io("top");
+    for (unsigned i = 0; i < 3; ++i) {
+      io->add_input(std::format("a{}", i), i + 1);
+      io->add_output(std::format("y{}", i), i + 4);
+    }
+    auto g = io->create_graph();
+    for (unsigned i = 0; i < 3; ++i) {
+      auto gate = d.cell(*g, i == 0 ? "INVx1" : "INVx4", std::format("path{}", i));
+      g->get_input_pin(std::format("a{}", i)).connect_sink(gate.create_sink_pin("A"));
+      gate.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+    }
+    d.inputs.sdc_text += "set_input_delay -clock v 200 [get_ports a1]\n";
+    const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = k, .frozen_sample = true});
+    EXPECT_EQ(s.left_window, 1u);
+    EXPECT_EQ(s.entered_window, 1u);
+    EXPECT_EQ(s.trials, 0u);
+    EXPECT_EQ(s.frozen.moves, std::min(2u, k));
+    EXPECT_EQ(s.frozen.evaluations, 1u);
+    EXPECT_EQ(s.frozen.agree, 1u);
+    EXPECT_EQ(s.frozen.rejected, 0u);
+    EXPECT_EQ(cell_of(*g, "path0"), k == 1 ? "INVx2" : "INVx4");
+    EXPECT_EQ(cell_of(*g, "path2"), "INVx4");
+    timing::fast::Synth_timing fresh(*g, d.inputs);
+    EXPECT_FLOAT_EQ(s.wns_after_ps, fresh.engine().wns());
+  }
+}
+
+TEST(DesignSizer, CandidateSearchUsesLateEndpointsAndLeavesHandoffSeparate) {
+  using Search = tmap::Candidate_sizing;
+  const auto run = [](unsigned width, double period, Search search, bool realized = false) {
+    Design d(period);
+    auto top = d.library.create_io("top");
+    auto graph = top->create_graph();
+    for (unsigned i = 0; i < width; ++i) {
+      const auto a = std::format("a{}", i), y = std::format("y{}", i);
+      top->add_input(a, 2 * i + 1);
+      top->add_output(y, 2 * i + 2);
+      auto gate = d.cell(*graph, "INVx1", std::format("u{}", i));
+      graph->get_input_pin(a).connect_sink(gate.create_sink_pin("A"));
+      gate.create_driver_pin("Y").connect_sink(graph->get_output_pin(y));
+    }
+    auto result = tmap::size_design(d.library, "top", d.inputs, d.cells, {.realized = realized, .candidate = search});
+    timing::fast::Synth_timing check(*graph, d.inputs);
+    EXPECT_FLOAT_EQ(result.wns_after_ps, check.engine().wns());
+    EXPECT_FLOAT_EQ(result.tns_after_ps, check.engine().tns());
+    return result;
+  };
+  const auto paths = run(32, 300, Search::bounded);
+  EXPECT_TRUE(paths.bounded_candidate);
+  EXPECT_FALSE(paths.batch_candidate);
+  EXPECT_EQ(paths.late_endpoints, 32u);
+  EXPECT_GT(paths.paths_checked, 0u);
+  EXPECT_EQ(paths.upsized, 32u);
+  const auto dense = run(33, 300, Search::bounded);
+  EXPECT_TRUE(dense.batch_candidate);
+  EXPECT_EQ(dense.frozen.evaluations, 1u);
+  EXPECT_EQ(dense.trials, 0u);
+  EXPECT_EQ(dense.upsized, 33u);
+  EXPECT_GE(dense.wns_after_ps, 0);
+  const auto on_time = run(33, 420, Search::bounded);
+  EXPECT_EQ(on_time.late_endpoints, 0u);
+  EXPECT_EQ(on_time.trials, 0u);
+  EXPECT_EQ(on_time.sweeps, 0u);
+  EXPECT_FALSE(run(33, 300, Search::bounded, true).bounded_candidate);
+  const auto small = run(33, 300, Search::automatic);
+  EXPECT_FALSE(small.bounded_candidate);
+  EXPECT_EQ(small.trials, run(33, 300, Search::full).trials);
+}
+
+TEST(DesignSizer, CandidateSearchCountsIndependentDriverChoices) {
+  Design d(300);
+  auto top = d.library.create_io("top"), word = d.library.create_io("word");
+  word->add_input("a", 1);
+  word->add_output("y", 2);
+  auto body = word->create_graph();
+  const auto gate = d.cell(*body, "INVx1", "shared");
+  body->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+  gate.create_driver_pin("Y").connect_sink(body->get_output_pin("y"));
+  auto graph = top->create_graph();
+  for (unsigned i = 0; i < 48; ++i) {
+    const auto a = std::format("a{}", i), y = std::format("y{}", i);
+    top->add_input(a, 2 * i + 1);
+    top->add_output(y, 2 * i + 2);
+    auto inst = gu::create_typed_node(*graph, Ntype_op::Sub);
+    inst.set_subnode(word);
+    inst.attr(hhds::attrs::name).set(std::format("u{}", i));
+    graph->get_input_pin(a).connect_sink(inst.create_sink_pin(1));
+    inst.create_driver_pin(2).connect_sink(graph->get_output_pin(y));
+  }
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.candidate = tmap::Candidate_sizing::bounded});
+  EXPECT_EQ(s.late_endpoints, 48u);
+  EXPECT_FALSE(s.batch_candidate);
+  EXPECT_EQ(s.paths_checked, 1u);
+  EXPECT_EQ(s.upsized, 1u);
+  EXPECT_EQ(s.occurrences, 48u);
+  EXPECT_GE(s.wns_after_ps, 0);
+  timing::fast::Synth_timing check(*graph, d.inputs);
+  EXPECT_FLOAT_EQ(s.wns_after_ps, check.engine().wns());
+  EXPECT_FLOAT_EQ(s.tns_after_ps, check.engine().tns());
+}
+
+TEST(DesignSizer, AutomaticSearchCountsBoundPinsIndependentlyOfWorkLimit) {
+  // A small definition can dominate sizing when timing expands it at
+  // every occurrence. A tiny explicit budget must still select the same
+  // algorithm, and running out of work cannot skip the timing check.
+  Design d(300);
+  auto top = d.library.create_io("top"), word = d.library.create_io("word");
+  word->add_input("a", 1);
+  word->add_output("y", 2);
+  auto body = word->create_graph();
+  auto input = body->get_input_pin("a");
+  for (unsigned i = 0; i < 336; ++i) {
+    auto gate = d.cell(*body, "INVx1", std::format("g{}", i));
+    input.connect_sink(gate.create_sink_pin("A"));
+    input = gate.create_driver_pin("Y");
+  }
+  input.connect_sink(body->get_output_pin("y"));
+  top->add_input("a", 1);
+  auto graph = top->create_graph();
+  for (unsigned i = 0; i < 64; ++i) {
+    const auto y = std::format("y{}", i);
+    top->add_output(y, i + 2);
+    auto inst = gu::create_typed_node(*graph, Ntype_op::Sub);
+    inst.set_subnode(word);
+    inst.attr(hhds::attrs::name).set(std::format("u{}", i));
+    graph->get_input_pin("a").connect_sink(inst.create_sink_pin(1));
+    inst.create_driver_pin(2).connect_sink(graph->get_output_pin(y));
+  }
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.work = {.minimum = 1}, .candidate = tmap::Candidate_sizing::automatic});
+  EXPECT_TRUE(s.bounded_candidate);
+  EXPECT_TRUE(s.work_limited);
+  EXPECT_EQ(s.work_limit, 1u);
+  timing::fast::Synth_timing check(*graph, d.inputs);
+  EXPECT_FLOAT_EQ(s.wns_after_ps, check.engine().wns());
+  EXPECT_FLOAT_EQ(s.tns_after_ps, check.engine().tns());
+}
+
+TEST(DesignSizer, RejectedCandidateBatchesUseBoundedPathRepair) {
+  for (bool deferred : {false, true}) {
+    Design d(300, true,
+             tmap::test::timed_cell("light", 1, 1, {"A", "B"}, {10, 10}, 4, "A|B") + tmap::test::timed_cell("heavy", 2, 2, {"A", "B"}, {300, 300}, 2, "A|B"));
+    if (deferred) {
+      d.inputs.virtual_input_buffer = "BUFx1";
+      d.inputs.virtual_input_fanout = 64;
+      d.inputs.virtual_data_limits
+          = [](const auto& bound, const auto&) { return timing::fast::Report_inputs::Data_limits{.caps = std::vector<uint32_t>(bound.netlist->nets(), 64)}; };
+    }
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    auto graph = io->create_graph();
+    for (unsigned i = 0; i < 33; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, i + 3);
+      const auto gate = d.cell(*graph, "light", std::format("u{}", i));
+      graph->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+      graph->get_input_pin("b").connect_sink(gate.create_sink_pin("B"));
+      gate.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+    }
+    const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.candidate = tmap::Candidate_sizing::bounded});
+    EXPECT_TRUE(s.batch_candidate);
+    EXPECT_GT(s.frozen.rejected, 0u);
+    EXPECT_EQ(s.paths_checked, deferred ? 4u : 32u);
+    EXPECT_EQ(s.upsized, 0u);
+    EXPECT_FLOAT_EQ(s.wns_before_ps, s.wns_after_ps);
+    EXPECT_FLOAT_EQ(s.tns_before_ps, s.tns_after_ps);
+  }
+}
+
+TEST(DesignSizer, FrozenBatchRejectsABadSlopePredictionWithoutRebuilding) {
+  // The stronger master has a better load slope but higher intrinsic delay.
+  Design d(300, true,
+           tmap::test::timed_cell("light", 1, 1, {"A", "B"}, {10, 10}, 4, "A|B") + tmap::test::timed_cell("heavy", 2, 2, {"A", "B"}, {300, 300}, 2, "A|B"));
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("y", 3);
+  auto g = io->create_graph();
+  const auto gate = d.cell(*g, "light", "test");
+  g->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+  g->get_input_pin("b").connect_sink(gate.create_sink_pin("B"));
+  gate.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = 1});
+  EXPECT_EQ(s.frozen.moves, 1u);
+  EXPECT_EQ(s.frozen.screened, 1u);
+  EXPECT_EQ(s.frozen.evaluations, 0u);
+  EXPECT_FLOAT_EQ(s.wns_before_ps, s.wns_after_ps);
+  EXPECT_EQ(cell_of(*g, "test"), "light");
+}
+
+TEST(DesignSizer, FrozenRetryIsolatesAHoldViolationAndKeepsTheOtherPath) {
+  Design d(300);
+  d.inputs.sdc_text += "set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -250 [get_ports y]\n";
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("y", 3);
+  io->add_output("z", 4);
+  auto g = io->create_graph();
+  for (const auto& [input, output] : {
+           std::pair{"a", "y"},
+           std::pair{"b", "z"}
+  }) {
+    auto gate = d.cell(*g, "INVx1", input);
+    g->get_input_pin(input).connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(g->get_output_pin(output));
+  }
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = 2});
+  EXPECT_EQ(s.frozen.rejected, 1u);
+  EXPECT_EQ(s.frozen.retries, 1u);
+  EXPECT_EQ(cell_of(*g, "a"), "INVx1");
+  EXPECT_EQ(cell_of(*g, "b"), "INVx2");
+  EXPECT_FLOAT_EQ(s.wns_before_ps, s.wns_after_ps);
+  EXPECT_GT(s.tns_after_ps, s.tns_before_ps);
+  timing::fast::Synth_timing fresh(*g, d.inputs);
+  EXPECT_FLOAT_EQ(s.tns_after_ps, fresh.engine().tns());
+}
+
+TEST(DesignSizer, FrozenVisitLimitStillValidatesEveryOccurrence) {
+  Design d(300);
+  auto io = d.library.create_io("top"), sub = d.library.create_io("sub");
+  sub->add_input("a", 1);
+  sub->add_output("y", 2);
+  auto inner = sub->create_graph();
+  const auto gate = d.cell(*inner, "INVx1", "shared");
+  inner->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+  gate.create_driver_pin("Y").connect_sink(inner->get_output_pin("y"));
+  io->add_input("a", 1);
+  io->add_output("y", 2);
+  io->add_output("z", 3);
+  auto g = io->create_graph();
+  for (const auto name : {"y", "z"}) {
+    auto inst = gu::create_typed_node(*g, Ntype_op::Sub);
+    inst.set_subnode(sub);
+    inst.attr(hhds::attrs::name).set(name);
+    g->get_input_pin("a").connect_sink(inst.create_sink_pin(1));
+    inst.create_driver_pin(2).connect_sink(g->get_output_pin(name));
+  }
+  // The work ledger also charges the initial WNS, TNS and band queries.
+  // Leave one unit after these queries, less than the two occurrences.
+  const auto setup = tmap::size_design(d.library, "top", d.inputs, d.cells, {.admit = [] { return false; }, .local_logic = true, .frozen_sweeps = 4});
+  ASSERT_TRUE(setup.stopped);
+  ASSERT_EQ(setup.frozen.visits, 0u);
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.work = {.minimum = setup.timing_work + 1}, .local_logic = true, .frozen_sweeps = 4});
+  EXPECT_TRUE(s.work_limited);
+  EXPECT_EQ(s.frozen.visits, 1u);
+  EXPECT_EQ(s.frozen.evaluations, 1u);
+  EXPECT_EQ(s.upsized, 1u);
+  EXPECT_EQ(s.occurrences, 2u);
+  EXPECT_EQ(cell_of(*inner, "shared"), "INVx2");
+  timing::fast::Synth_timing fresh(*g, d.inputs);
+  EXPECT_FLOAT_EQ(s.wns_after_ps, fresh.engine().wns());
+}
+
+TEST(DesignSizer, FrozenHandoffSpendsOnlySlackOffTheCriticalPath) {
+  Design d(900);
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("y", 3);
+  io->add_output("z", 4);
+  auto g = io->create_graph();
+  for (const auto& [input, output] : {
+           std::pair{"a", "y"},
+           std::pair{"b", "z"}
+  }) {
+    auto gate = d.cell(*g, "INVx4", input);
+    g->get_input_pin(input).connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(g->get_output_pin(output));
+  }
+  d.inputs.sdc_text += "set_input_delay -clock v 810 [get_ports a]\n";
+  const auto s = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = 2, .frozen_handoff = true});
+  EXPECT_EQ(cell_of(*g, "a"), "INVx4");
+  EXPECT_EQ(cell_of(*g, "b"), "INVx1");
+  EXPECT_FLOAT_EQ(s.wns_before_ps, s.wns_after_ps);
+  EXPECT_LT(s.area_after, s.area_before);
+}
+
+TEST(DesignSizer, AFrozenBatchMayCostAPathThatIsFarFromTheWorst) {
+  // Stronger cells on the way to y load the driver that the way to z shares, which costs z 1 ps. That is no reason to refuse the batch
+  // while z passes, or misses by much less than y. Only a clock of its own must not fail more for it.
+  for (const std::string_view other : {"passes", "late", "clock_passes", "clock_late"}) {
+    SCOPED_TRACE(other);
+    Design d(60);
+    d.inputs.io_load_ff = 40;
+    const bool late = other.ends_with("late");
+    if (other.starts_with("clock")) {
+      d.inputs.sdc_text += std::format(
+          "create_clock -name w -period {}\nset_output_delay -clock v 0 [get_ports y]\nset_output_delay -clock w 0 [get_ports z]\n", late ? 28 : 1000);
+    } else if (late) {
+      d.inputs.sdc_text += "set_output_delay -clock v 50 [get_ports z]\n";
+    }
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->add_output("z", 3);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx4", "root"), slow = d.cell(*graph, "INVx1", "slow_"), last = d.cell(*graph, "INVx1", "last_");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    const auto net = root.create_driver_pin("Y");
+    net.connect_sink(slow.create_sink_pin("A"));
+    net.connect_sink(graph->get_output_pin("z"));
+    slow.create_driver_pin("Y").connect_sink(last.create_sink_pin("A"));
+    last.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = 1});
+    const bool shared = other != "clock_late";
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_EQ(sized.frozen.rejected, shared ? 0u : 1u);
+    EXPECT_NE(cell_of(*graph, "last_"), "INVx1");
+    EXPECT_EQ(cell_of(*graph, "slow_") != "INVx1", shared);
+    timing::fast::Synth_timing fresh(*graph, d.inputs);
+    EXPECT_FLOAT_EQ(sized.wns_after_ps, fresh.engine().wns());
+  }
+}
+
+TEST(DesignSizer, AFrozenSweepGoesOnWhereTheCellCeilingEndedTheLastOne) {
+  // Eight inverters in a row, 100 fF behind each. One may change in a sweep, and three batches of `sweeps` sweeps are allowed.
+  for (const unsigned sweeps : {1u, 2u}) {
+    SCOPED_TRACE(sweeps);
+    Design d(300);
+    d.inputs.critical_targets->max_cell_percent = 10;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    const auto graph = io->create_graph();
+    auto from = graph->get_input_pin("a");
+    for (int i = 0; i < 8; ++i) {
+      const auto y = std::format("y{}", i);
+      io->add_output(y, static_cast<hhds::Port_id>(i + 2));
+      const auto gate = d.cell(*graph, "INVx1", std::format("g{}", i));
+      from.connect_sink(gate.create_sink_pin("A"));
+      from = gate.create_driver_pin("Y");
+      from.connect_sink(graph->get_output_pin(y));
+    }
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = sweeps});
+    EXPECT_EQ(sized.frozen.epochs, 3u);
+    EXPECT_EQ(sized.frozen.moves, 3 * sweeps);
+    EXPECT_EQ(sized.upsized, 3 * sweeps);
+  }
+}
+
+TEST(DesignSizer, LocalSizingRewardsOneOfTwoTiedEndpoints) {
+  Design d(300);
+  d.inputs.critical_targets->max_cell_percent = 50;
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  top->add_output("z", 3);
+  auto g = top->create_graph();
+  for (const auto name : {"y", "z"}) {
+    const auto gate = d.cell(*g, "INVx1", name);
+    g->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+  }
+  // A refusal leaves a second eligible endpoint in the queue. Stop immediately.
+  unsigned calls = 0;
+  const auto refuse = [&] {
+    ++calls;
+    return false;
+  };
+  const auto stopped = tmap::size_design(d.library, "top", d.inputs, d.cells, {.admit = refuse, .local_logic = true});
+  ASSERT_TRUE(stopped.stopped);
+  EXPECT_EQ(calls, 1u);
+  EXPECT_EQ(stopped.trials, 0u);
+  const auto result = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  ASSERT_FALSE(result.reverted);
+  EXPECT_EQ(result.upsized, 1u);
+  EXPECT_FLOAT_EQ(result.wns_before_ps, result.wns_after_ps);
+  EXPECT_GT(result.tns_after_ps, result.tns_before_ps);
+  EXPECT_EQ(result.left_window, 1u);
+  timing::fast::Synth_timing fresh(*g, d.inputs);
+  EXPECT_FLOAT_EQ(result.tns_after_ps, fresh.engine().tns());
+}
+
+TEST(DesignSizer, LocalSizingTriesSeveralCellsOfAPathBeforeTheStrengthsOfOne) {
+  // a -> g0 -> g1 -> g2, with 100 fF behind the first two and 400 fF behind the last. The five strengths of the last one gain most.
+  Design d(300, true, tmap::test::timed_cell("INVx8", 8, 8, {"A"}, {10}, .5, "!A") + tmap::test::timed_cell("INVx16", 16, 16, {"A"}, {10}, .25, "!A"));
+  const auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  const auto graph = io->create_graph();
+  auto from = graph->get_input_pin("a");
+  int port = 2;
+  for (int i = 0; i < 3; ++i) {
+    const auto gate = d.cell(*graph, "INVx1", std::format("g{}", i));
+    from.connect_sink(gate.create_sink_pin("A"));
+    from = gate.create_driver_pin("Y");
+    for (int load = 0; load < (i == 2 ? 4 : 1); ++load) {
+      const auto name = std::format("y{}_{}", i, load);
+      io->add_output(name, static_cast<hhds::Port_id>(port++));
+      from.connect_sink(graph->get_output_pin(name));
+    }
+  }
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_EQ(sized.upsized, 3u);
+}
+
+TEST(DesignSizer, LocalSizingGoesOnWhileEquallyLatePathsImprove) {
+  // The worst slack moves with the last of these paths. The deficit tells that the ones before it were worth their trials, and a
+  // cell ceiling in between does not undo them.
+  constexpr unsigned count = 80;
+  for (const int share : {100, 10}) {
+    SCOPED_TRACE(share);
+    Design d(300);
+    d.inputs.critical_targets->max_cell_percent = share;
+    lanes(d, std::vector<std::string>(count, "INVx1"));
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_EQ(sized.upsized, share == 100 ? count : 2 * count / 10);
+    EXPECT_LT(sized.trials, 10u);
+    EXPECT_GT(sized.tns_after_ps, sized.tns_before_ps);
+    EXPECT_EQ(sized.wns_after_ps > sized.wns_before_ps, share == 100);
+  }
+}
+
+TEST(DesignSizer, AChangeThatDoesNotHelpLeavesTheOthersOfItsSet) {
+  // Every stronger inverter loads the buffer on one of these paths past its limit.
+  Design d(300);
+  limit_load(d, "BUFx1", 1.5);
+  const auto graph = lanes(d, {"INVx1", "BUFx1", "INVx1", "INVx1"});
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_EQ(sized.upsized, 3u);
+  EXPECT_EQ(cell_of(*graph, "last0_"), "INVx2");  // most of what INVx4 would save
+  EXPECT_EQ(cell_of(*graph, "last1_"), "INVx1");
+  EXPECT_LT(sized.trials, 8u);
+}
+
+TEST(DesignSizer, TheFirstOfManyEqualPathsShowWhichCellToChange) {
+  // The second cell of a path has the better estimate, but every stronger one loads the first cell past its limit.
+  constexpr unsigned count = 64;
+  Design d(700);
+  limit_load(d, "NAND2x1", 101.5);
+  lanes(d, std::vector<std::string>(count, "NAND2x1"), true);
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_EQ(sized.upsized, count);
+  EXPECT_LT(sized.trials, count / 2);
+  EXPECT_GE(sized.wns_after_ps, 0);
+}
+
+TEST(DesignSizer, LocalSizingSpendsLittleWhereTheWorstSlackCannotGain) {
+  // Every clock is met, or the latest path has nothing left to try because its buffer cannot drive a stronger inverter.
+  constexpr unsigned count = 80;
+  for (const bool met : {false, true}) {
+    SCOPED_TRACE(met);
+    Design d(met ? 440 : 300);
+    limit_load(d, "BUFx1", 1.5);
+    std::vector<std::string> first(count, "INVx1");
+    if (!met) {
+      first.front() = "BUFx1";
+    }
+    lanes(d, first);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_EQ(sized.wns_before_ps >= 0, met);
+    EXPECT_GE(sized.paths_checked, 32u);
+    EXPECT_LT(sized.upsized, count - 1);
+  }
+}
+
+TEST(DesignSizer, OnlyAcceptedEditsAreTimedFromScratchAgain) {
+  for (const bool helps : {false, true}) {
+    SCOPED_TRACE(helps);
+    Design d(300);
+    if (!helps) {  // every stronger inverter loads the buffer in front of it past this limit
+      auto& lib = d.inputs.liberty_text;
+      lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(BUFx1)"))) + 1, " max_capacitance : 1.5; ");
+    }
+    d.chain("BUFx1", "INVx1");
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+    EXPECT_GT(sized.trials, 0u);
+    EXPECT_EQ(sized.upsized, helps ? 1u : 0u);
+    EXPECT_EQ(sized.evaluations, helps ? 2u : 1u);
+  }
+}
+
+TEST(DesignSizer, LocalSizingWorksOnAPathThatIsOverALimitAlready) {
+  // The edge at the input is slower than every inverter allows, so no strength ends that violation. A stronger first gate saves time
+  // all the same, unless it puts one more pin over a limit.
+  for (const bool loads_buffer : {false, true}) {
+    SCOPED_TRACE(loads_buffer);
+    Design d(loads_buffer ? 300 : 130);
+    auto& lib = d.inputs.liberty_text;
+    for (const std::string_view name : {"INVx1", "INVx2", "INVx4", "BUFx1"}) {
+      lib.insert(lib.find('{', lib.find("pin(A)", lib.find(std::format("cell({})", name)))) + 1, " max_transition : 20; ");
+    }
+    d.inputs.sdc_text += "set_input_transition 50 [get_ports a]\n";
+    if (loads_buffer) {
+      lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(BUFx1)"))) + 1, " max_capacitance : 1.5; ");
+    }
+    const auto graph = loads_buffer ? d.chain("BUFx1", "INVx1") : d.chain("INVx1", "INVx4");
+    const auto violations = [&] {
+      timing::fast::Synth_timing timed(*graph, d.inputs);
+      const auto& report = timed.engine().report();
+      return std::pair{report.slew_violations, report.capacitance_violations};
+    };
+    const auto before = violations();
+    ASSERT_GT(before.first, 0u);
+    EXPECT_EQ(before.second, 0u);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_EQ(sized.upsized, loads_buffer ? 0u : 1u);
+    EXPECT_EQ(violations(), before);
+  }
+}
+
+TEST(DesignSizer, APathTrialAddsLittleToAnExcess) {
+  // The driver of the first path carries far more than it may. A stronger gate behind it would add 2.6% to that, which the last check
+  // refuses together with the gain on the other path.
+  Design d(30);
+  auto& lib = d.inputs.liberty_text;
+  lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(BUFx1)"))) + 1, " max_capacitance : 3; ");
+  d.inputs.io_load_ff = 40;
+  const auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("y", 3);
+  io->add_output("z", 4);
+  io->add_output("w", 5);
+  const auto graph = io->create_graph();
+  const auto root = d.cell(*graph, "BUFx1", "root"), slow = d.cell(*graph, "INVx1", "slow"), free = d.cell(*graph, "INVx1", "free");
+  graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+  graph->get_input_pin("b").connect_sink(free.create_sink_pin("A"));
+  const auto net = root.create_driver_pin("Y");
+  net.connect_sink(slow.create_sink_pin("A"));
+  net.connect_sink(graph->get_output_pin("z"));
+  slow.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+  free.create_driver_pin("Y").connect_sink(graph->get_output_pin("w"));
+  d.inputs.critical_targets->window_percent = 100;
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_EQ(cell_of(*graph, "slow"), "INVx1");
+  EXPECT_NE(cell_of(*graph, "free"), "INVx1");
+}
+
+TEST(DesignSizer, EveryClockKeepsItsWindowWhenEarlyAndLateArrivalsDiffer) {
+  // The timer has no exact window then. The endpoints still tell the late paths: 432 ps from register to register, against 300 ps
+  // on one clock, 420 on another and 2000 on the last.
+  for (const unsigned frozen : {0u, 1u}) {
+    SCOPED_TRACE(frozen);
+    Design d(300);
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+      cell(FF) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+        pin(CLK) { direction : input; clock : true; capacitance : 1; }
+        pin(D) { direction : input; capacitance : 100;
+          timing() { related_pin : "CLK"; timing_type : setup_rising;
+            rise_constraint(scalar) { values("0"); } fall_constraint(scalar) { values("0"); } } }
+        pin(Q) { direction : output; function : "IQ";
+          timing() { related_pin : "CLK"; timing_type : rising_edge;
+            cell_rise(scalar) { values("20"); } cell_fall(scalar) { values("20"); }
+            rise_transition(scalar) { values("5"); } fall_transition(scalar) { values("5"); } } } }
+    )");
+    const auto ff = d.library.create_io("FF");
+    ff->add_input("CLK", 1);
+    ff->add_input("D", 2);
+    ff->add_output("Q", 3);
+    const auto io = d.library.create_io("top");
+    const auto graph = io->create_graph();
+    d.inputs.sdc_text.clear();
+    int port = 1;
+    for (const auto& [name, period] : {
+             std::pair{"late",  300},
+             std::pair{"near",  420},
+             std::pair{"slow", 2000}
+    }) {
+      io->add_input(name, port++);
+      d.inputs.sdc_text += std::format(
+          "create_clock -name {0} -period {1} [get_ports {0}]\nset_propagated_clock [get_clocks {0}]\n"
+          "set_clock_latency -source -min 10 [get_clocks {0}]\nset_clock_latency -source -max 12 [get_clocks {0}]\n",
+          name, period);
+      const auto gate = d.cell(*graph, "INVx1", std::format("{}_gate", name));
+      for (const bool last : {false, true}) {
+        auto state = gu::create_typed_node(*graph, Ntype_op::Sub);
+        state.set_subnode(ff);
+        state.attr(hhds::attrs::name).set(std::format("{}_state{}", name, last ? 1 : 0));
+        graph->get_input_pin(name).connect_sink(state.create_sink_pin("CLK"));
+        if (last) {
+          gate.create_driver_pin("Y").connect_sink(state.create_sink_pin("D"));
+        } else {
+          state.create_driver_pin("Q").connect_sink(gate.create_sink_pin("A"));
+        }
+      }
+    }
+    ASSERT_FALSE(timing::fast::Synth_timing(*graph, d.inputs).engine().setup_window(10));
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.local_logic = true, .frozen_sweeps = frozen});
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_EQ(sized.paths_checked, frozen ? 0u : 2u);
+    EXPECT_EQ(sized.frozen.epochs > 0, frozen > 0);
+    EXPECT_GT(sized.wns_after_ps, sized.wns_before_ps);
+    EXPECT_NE(cell_of(*graph, "late_gate"), "INVx1");
+    EXPECT_NE(cell_of(*graph, "near_gate"), "INVx1");
+    EXPECT_EQ(cell_of(*graph, "slow_gate"), "INVx1");
+  }
+}
+
+TEST(DesignSizer, CompetingMappingsReuseOnlyUnchangedDefinitions) {
+  std::string first;
+  const auto run = [&](std::string changed, double period, std::string_view seed, std::string* saved) {
+    Design d(period);
+    modules(d, {"one", "two", "three", "four"}, changed);
+    return tmap::size_design(d.library, "top", d.inputs, d.cells, {.cross_boundary = true, .local_logic = true, .seed_plan = seed, .saved_plan = saved});
+  };
+  const auto base = run("", 300, "", &first);
+  ASSERT_FALSE(first.empty());
+  std::string next;
+  const auto same = run("", 300, first, &next);
+  EXPECT_EQ(same.searched, 0u);
+  EXPECT_EQ(same.trials, 0u);
+  EXPECT_EQ(same.reused, 8u);
+  EXPECT_FLOAT_EQ(same.wns_after_ps, base.wns_after_ps);
+  EXPECT_EQ(first, next);
+  const auto edit = run("two", 300, first, &next);
+  EXPECT_EQ(edit.reused, 6u);
+  EXPECT_GT(edit.boundary, 0u);
+  EXPECT_EQ(edit.searched, 2u + edit.boundary);
+  EXPECT_EQ(run("", 301, first, &next).reused, 0u);
+}
+
+TEST(DesignSizer, ARefusedReplayLeavesNoPlanForTheNextMapping) {
+  // The same stage behind a slow cell and behind a fast one, too late in both. The strength that the first mapping takes leaves the
+  // second path shorter than hold allows, whether it comes from the plan or from a new search.
+  const auto run = [](const std::string& front, const std::string& history, std::string_view seed, std::string& saved) {
+    Design d(30, true, tmap::test::timed_cell("fast", 1, 1, {"I"}, {1}, 0, "I"));
+    d.inputs.io_load_ff = 20;
+    d.inputs.sdc_text += "set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -60 [all_outputs]\n";
+    const auto stage = d.library.create_io("stage"), io = d.library.create_io("top");
+    for (const auto& one : {stage, io}) {
+      one->add_input("a", 1);
+      one->add_output("y", 2);
+    }
+    const auto body = stage->create_graph(), graph = io->create_graph();
+    const auto gate = d.cell(*body, "INVx1", "gate"), first = d.cell(*graph, front, "front");
+    body->get_input_pin("a").connect_sink(gate.create_sink_pin("A"));
+    gate.create_driver_pin("Y").connect_sink(body->get_output_pin("y"));
+    auto inst = gu::create_typed_node(*graph, Ntype_op::Sub);
+    inst.set_subnode(stage);
+    inst.attr(hhds::attrs::name).set("u");
+    graph->get_input_pin("a").connect_sink(first.create_sink_pin(front == "fast" ? "I" : "A"));
+    first.create_driver_pin("Y").connect_sink(inst.create_sink_pin(1));
+    inst.create_driver_pin(2).connect_sink(graph->get_output_pin("y"));
+    return tmap::size_design(d.library, "top", d.inputs, d.cells, {.history = history, .local_logic = true, .seed_plan = seed, .saved_plan = &saved});
+  };
+  std::string first, again, next;
+  EXPECT_FALSE(run("BUFx1", "", "", first).reverted);
+  EXPECT_EQ(run("BUFx1", "", first, again).reused, 1u);
+  EXPECT_EQ(again, first);  // it still fits this mapping
+  const auto refused = run("fast", "", first, next);
+  EXPECT_EQ(refused.lost, "hold");
+  EXPECT_EQ(refused.reused, 0u);
+  EXPECT_TRUE(next.empty());
+
+  // The copy that an incremental run finds on disk goes too, but not one that the replay did not use.
+  const auto file = testing::TempDir() + "/sizing/refused";
+  std::string saved;
+  run("BUFx1", file, "", saved);
+  EXPECT_TRUE(std::filesystem::exists(file));
+  run("fast", file, "", saved);
+  EXPECT_FALSE(std::filesystem::exists(file));
+  std::ofstream(file) << "of another build";
+  run("fast", file, first, saved);
+  EXPECT_TRUE(std::filesystem::exists(file));
 }
 
 TEST(DesignSizer, SkipDriveStrengthWithDifferentDeclaredPortIds) {
@@ -582,6 +1318,62 @@ TEST(DesignSizer, TwoPinsTradeOnlyWhenTheLateOneGains) {
   EXPECT_TRUE(nand.get_sink_pin("A").get_driver_pin().get_class_index() == late);
 }
 
+// Two nets of the placement with a long stub that their drivers hardly see. A trade of pins keeps the wires, and with them what they
+// hide. An estimate that takes their place hides nothing: the trade would cost more than it gains.
+TEST(DesignSizer, ATradeOfPinsKnowsWhatTheWiresHide) {
+  for (const bool estimated : {false, true}) {
+    Design d(200, true, tmap::test::timed_cell("NOR2x1", 2, 1, {"A", "B"}, {10, 30}, 4, "!(A|B)"));
+    d.inputs.sdc_text += "set_input_delay 35 -clock v [get_ports a]\n";
+    d.inputs.wire.cap_ff_um = estimated ? 20 : 1e-6;
+    d.inputs.wire.res_ohm_um = 1e-6;
+    d.inputs.wire.fanout_um = {
+        {1, 1.}
+    };
+    if (!estimated) {
+      d.inputs.clock_plan = std::make_shared<timing::fast::Clock_plan>();  // the pass keeps the wires that the nets had
+    }
+    auto top = d.library.create_io("top");
+    const std::array ports{"a", "b", "c", "e"};
+    for (uint32_t i = 0; i < ports.size(); ++i) {
+      top->add_input(ports[i], i + 1);
+    }
+    top->add_output("y", 5);
+    const auto g = top->create_graph();
+    const auto late = d.cell(*g, "NAND2x1", "late"), early = d.cell(*g, "NAND2x1", "early"), last = d.cell(*g, "NOR2x1", "last");
+    for (uint32_t i = 0; i < ports.size(); ++i) {
+      g->get_input_pin(ports[i]).connect_sink((i < 2 ? late : early).create_sink_pin(i % 2 ? "B" : "A"));
+    }
+    late.create_driver_pin("Y").connect_sink(last.create_sink_pin("B"));
+    early.create_driver_pin("Y").connect_sink(last.create_sink_pin("A"));
+    last.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+    auto placed = std::make_shared<physical::Parasitics>();
+    for (const auto& [driver, reader] : {
+             std::pair{ "late:Y", "last:B"},
+             {"early:Y", "last:A"}
+    }) {
+      physical::Rc_net net;
+      net.driver = driver;
+      net.nodes = {
+          {driver,   0},
+          {reader,   0},
+          {    "", 100}
+      };
+      net.edges = {
+          {0, 1,    1},
+          {0, 2, 5000}
+      };
+      placed->nets.push_back(net);
+    }
+    d.inputs.placed = placed;
+    d.inputs.model.effective_load = true;
+    // The late input arrives at 45 and the early one at 30, both 4 ps per fF of the load that they see later. The last gate drives the port.
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+    EXPECT_NEAR(stats.wns_before_ps, 200 - (45 + 30 + (estimated ? 480 : 400)), 20) << "the drivers see little of the 101 fF, or the test shows nothing";
+    EXPECT_FALSE(stats.reverted) << stats.lost;
+    EXPECT_EQ(stats.swapped, estimated ? 0u : 1u);
+  }
+}
+
 TEST(SynthTiming, APrimaryInputFanoutIsTimedAsItsVirtualTree) {
   // One input reads 40 inverters (and another 8): until a realization builds the trees, an input net past the cap is
   // timed as its virtual tree, and the netlist keeps the loads on the port.
@@ -869,6 +1661,142 @@ TEST(DesignSizer, ARegisterThatLaunchesASlowPathGetsAStrongerCell) {
   EXPECT_EQ(stats.registers, 1u);
   EXPECT_EQ(cell_of(*g, "slow"), "FF2");
   EXPECT_EQ(cell_of(*g, "fast"), "FF1");
+}
+
+TEST(DesignSizer, RegisterRelationExhaustsPowerOnAndResetValues) {
+  liberty::Dff_cell ff;
+  EXPECT_TRUE(tmap::prove_register_move(ff, 6));
+  EXPECT_TRUE(tmap::prove_register_move(ff, 9));
+  EXPECT_FALSE(tmap::prove_register_move(ff, 8));
+  ff.reset0_pin = "CLR";
+  EXPECT_TRUE(tmap::prove_register_move(ff, 6));
+  EXPECT_FALSE(tmap::prove_register_move(ff, 9));
+  ff.power_on = 1;
+  EXPECT_FALSE(tmap::prove_register_move(ff, 6));
+  ff.reset0_pin.clear();
+  EXPECT_TRUE(tmap::prove_register_move(ff, 9));
+  ff.latch = true;
+  EXPECT_FALSE(tmap::prove_register_move(ff, 9));
+}
+
+TEST(DesignSizer, RegisterMovePreservesStateNamesAndOtherReaders) {
+  for (auto trial : {0, 1, 2, 3, 4, 5, 6}) {
+    const bool protect = trial == 1;
+    const bool backward = trial == 2 || trial == 3;
+    const bool invalid_initial = trial == 3;
+    const bool balanced = trial == 4;
+    // At a period of 50 ns the 30 ps of the gate are noise. A move that gains no more is refused, and an output that is 5 ps late
+    // needs none where the clock may move instead.
+    const bool small_gain = trial == 5, small_miss = trial == 6;
+    Design d(80, true, tmap::test::timed_cell("Mix", 2, 1, {"A", "B"}, {30, 30}, 1, "A^B"));
+    d.inputs.sdc_text
+        = "create_clock -name clk -period 80 [get_ports clk]\nset_input_delay -clock clk 0 [get_ports {a b}]\nset_output_delay -clock clk 0 [all_outputs]\n";
+    if (backward) {
+      d.inputs.sdc_text
+          = "create_clock -name clk -period 80 [get_ports clk]\nset_input_delay -clock clk 45 [get_ports {a b}]\nset_output_delay -clock clk 0 [all_outputs]\n";
+    }
+    d.inputs.io_load_ff = 1;
+    d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+      cell(Reg) { area : 4; ff(IQ,IQN) { next_state : "D"; clocked_on : "CLK"; }
+        pin(CLK) { direction : input; clock : true; capacitance : 1; }
+        pin(D) { direction : input; capacitance : 1;
+          timing() { related_pin : "CLK"; timing_type : setup_rising;
+            rise_constraint(scalar) { values("1"); } fall_constraint(scalar) { values("1"); } }
+          timing() { related_pin : "CLK"; timing_type : hold_rising;
+            rise_constraint(scalar) { values("1"); } fall_constraint(scalar) { values("1"); } } }
+        pin(Q) { direction : output; function : "IQ"; timing() { related_pin : "CLK"; timing_type : rising_edge;
+          cell_rise(t) { values("10, 10", "10, 10"); } cell_fall(t) { values("10, 10", "10, 10"); }
+          rise_transition(t) { values("5, 5", "5, 5"); } fall_transition(t) { values("5, 5", "5, 5"); } } } }
+    )");
+    auto io = d.library.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("a", 2);
+    io->add_input("b", 3);
+    io->add_output("y", 4);
+    io->add_output("z", 5);
+    auto g = io->create_graph();
+    const liberty::Dff_cell ff{.name = "Reg", .d_pin = "D", .clk_pin = "CLK", .q_pin = "Q", .power_on = invalid_initial ? 1 : -1};
+    const auto decl = liberty::create_dff_io(d.library, ff);
+    const auto mix = d.cell(*g, "Mix", "join");
+    const auto bit = [&](const char* name) {
+      auto reg = gu::create_typed_node(*g, Ntype_op::Sub);
+      reg.set_subnode(decl);
+      reg.attr(hhds::attrs::name).set(name);
+      const auto inv = d.cell(*g, "INVx1", std::string("drive_") + name);
+      g->get_input_pin(name).connect_sink(inv.create_sink_pin("A"));
+      inv.create_driver_pin("Y").connect_sink(reg.create_sink_pin("D"));
+      g->get_input_pin("clk").connect_sink(reg.create_sink_pin("CLK"));
+      return reg.create_driver_pin("Q");
+    };
+    const auto a = bit("a"), b = bit("b");
+    if (protect) {
+      mix.attr(attrs::user_cell).set({});
+    }
+    b.connect_sink(g->get_output_pin("z"));
+    auto q = mix.create_driver_pin("Y");
+    if (backward) {
+      const auto input = a.get_master_node().get_sink_pin("D");
+      const auto x = input.get_driver_pin();
+      input.del_sink(x);
+      x.connect_sink(mix.create_sink_pin("A"));
+      b.get_master_node().get_sink_pin("D").get_driver_pin().connect_sink(mix.create_sink_pin("B"));
+      q.connect_sink(input);
+      q = a;
+    } else {
+      a.connect_sink(mix.create_sink_pin("A"));
+      b.connect_sink(mix.create_sink_pin("B"));
+    }
+    for (unsigned i = 0; i < (backward ? 1u : 4u); ++i) {
+      const auto inv = d.cell(*g, "INVx1", std::format("after_{}", i));
+      q.connect_sink(inv.create_sink_pin("A"));
+      q = inv.create_driver_pin("Y");
+    }
+    q.connect_sink(g->get_output_pin("y"));
+    if (balanced) {
+      // Late inputs leave the D pins .05 ps more than the output. A move could gain half of that, which is noise.
+      timing::fast::Synth_timing timer(*g, d.inputs);
+      const auto& netlist = *timer.bound().netlist;
+      float data = 1e9f, out = 1e9f;
+      for (const auto pin : timer.engine().endpoint_pins()) {
+        auto& slack = netlist.types().type(netlist.type_of(netlist.cell_of(pin))).sequential ? data : out;
+        slack = std::min(slack, timer.engine().endpoint_setup_slack(pin));
+      }
+      d.inputs.sdc_text = std::format(
+          "create_clock -name clk -period 80 [get_ports clk]\nset_input_delay -clock clk {} [get_ports {{a b}}]\nset_output_delay -clock clk 0 [all_outputs]\n",
+          data - out - .05);
+    }
+    if (small_gain || small_miss) {
+      const auto constrain = [&](float delay) {
+        d.inputs.sdc_text = std::format("create_clock -name clk -period 50000 [get_ports clk]\nset_output_delay -clock clk {} [all_outputs]\n", delay);
+      };
+      constrain(0);
+      timing::fast::Synth_timing timer(*g, d.inputs);
+      constrain(timer.engine().wns() + (small_gain ? 200 : 5));
+    }
+    const std::array ladders{std::vector{ff}};
+    const auto moved = tmap::retime_pipeline(*g, d.inputs, d.cells, ladders, 8, small_miss);
+    if (balanced || small_gain || small_miss) {
+      EXPECT_LT(moved.before, 0);
+      EXPECT_TRUE(moved.module.empty());
+      EXPECT_EQ(moved.trials, small_gain ? 1u : 0u);
+    } else if (invalid_initial) {
+      EXPECT_TRUE(moved.module.empty());
+      EXPECT_EQ(moved.trials, 0u);
+      EXPECT_EQ(driver_of(*g, "after_0", "A"), "a");
+    } else if (protect) {
+      EXPECT_TRUE(moved.module.empty());
+      EXPECT_EQ(moved.trials, 0u);
+      EXPECT_EQ(driver_of(*g, "after_0", "A"), "join");
+    } else {
+      EXPECT_EQ(moved.trials, 1u);
+      EXPECT_GT(moved.after, moved.before);
+      EXPECT_EQ(moved.left, "a");
+      EXPECT_EQ(moved.right, "b");
+      EXPECT_EQ(moved.backward, backward);
+      EXPECT_EQ(driver_of(*g, "after_0", "A"), backward ? "join" : "a");
+      EXPECT_EQ(driver_of(*g, "join", "B"), backward ? "b" : "drive_b");
+    }
+  }
 }
 
 TEST(DesignSizer, ThePlacedCellsKeepTheirNames) {
@@ -1430,8 +2358,9 @@ TEST(DesignSizer, AReceiverAbsorbsALoneInverterWithItsTwin) {
 
 TEST(DesignSizer, ReuseSizesOnlyWithTheSameTimerAndAnIntactPlan) {
   const tmap::Design_size_options opts{.history = testing::TempDir() + "/sizing/chain"};
-  const auto size = [&](double period) {
+  const auto size = [&](double period, bool default_arcs = false) {
     Design d(period);
+    d.inputs.model.default_arcs = default_arcs;
     const auto graph = d.chain("INVx1", "INVx1");
     const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
     EXPECT_EQ(cell_of(*graph, "g1_"), period == 300 ? "INVx2" : "INVx1");
@@ -1444,6 +2373,7 @@ TEST(DesignSizer, ReuseSizesOnlyWithTheSameTimerAndAnIntactPlan) {
   EXPECT_EQ(same.trials, 0u);
   EXPECT_EQ(same.searched, 0u);
   EXPECT_EQ(same.reused, 2u);
+  EXPECT_EQ(size(300, true).reused, 0u) << "a timer that counts other arcs";
   EXPECT_EQ(size(600).reused, 0u);
   std::ofstream(opts.history) << "truncated";
   EXPECT_EQ(size(600).reused, 0u);
@@ -1657,6 +2587,56 @@ TEST(DesignSizer, PassingPathSizingRespectsSelectionCeiling) {
     EXPECT_GT(stats.wns_before_ps, 0);
     EXPECT_EQ(stats.wns_after_ps > stats.wns_before_ps, enabled);
     EXPECT_EQ(cell_of(*graph, "g1_"), enabled ? "INVx4" : "INVx1");
+  }
+}
+
+TEST(DesignSizer, TheLeastGainIsAShareOfTheCriticalPath) {
+  // INVx2 in place of the last INVx1 halves its 4 L but costs the first inverter 1. The path takes about 23.
+  for (const auto& [load, gains] : {
+           std::pair{ .51,  true}, // .02, the tenth part of a percent
+           std::pair{.5004, false}
+  }) {
+    for (const int unit : {1, 100}) {
+      SCOPED_TRACE(std::format("load {} at {} ps", load, unit));
+      Design d(20, true, "", unit);
+      d.inputs.io_load_ff = load;
+      const auto graph = d.chain("INVx4", "INVx1");
+      const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .max_fanout = 16, .setup_guard = 0});
+      EXPECT_LT(stats.wns_before_ps, 0);
+      EXPECT_EQ(cell_of(*graph, "g1_"), gains ? "INVx2" : "INVx1") << stats.wns_before_ps << " " << stats.wns_after_ps;
+    }
+  }
+}
+
+TEST(DesignSizer, SweepsGoOnWhileTheyGainAShareOfTheCriticalPath) {
+  // Four paths of 50 to 48.8, and a sweep changes one cell. Each gains .4, up to the next path. When a search sets the longer period no
+  // cell is in the critical window, and the sweep has to find the slowest path by itself.
+  for (const double period : {52., 100.}) {
+    for (const int unit : {1, 100}) {
+      SCOPED_TRACE(std::format("period {} at {} ps", period, unit));
+      Design d(period, true, "", unit);
+      if (period > 60) {
+        d.inputs.setup_periods["v"] = period * unit;
+      }
+      d.inputs.critical_targets->max_cell_percent = 25;
+      const auto top = d.library.create_io("top");
+      for (int i = 0; i < 4; ++i) {
+        top->add_input(std::format("a{}", i), 1 + i);
+        top->add_output(std::format("y{}", i), 5 + i);
+        d.inputs.sdc_text += std::format("set_load {} [get_ports y{}]\n", 10 - .1 * i, i);
+      }
+      const auto graph = top->create_graph();
+      for (int i = 0; i < 4; ++i) {
+        const auto inv = d.cell(*graph, "INVx1", std::format("g{}_INVx1", i));
+        graph->get_input_pin(std::format("a{}", i)).connect_sink(inv.create_sink_pin("A"));
+        inv.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+      }
+      const auto stats
+          = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+      EXPECT_GT(stats.wns_before_ps, 0);
+      EXPECT_EQ(stats.upsized, 4u);
+      EXPECT_GE(stats.sweeps, 4u);
+    }
   }
 }
 
@@ -2052,6 +3032,111 @@ TEST(DesignSizer, DirectDriveCompetesWithTheVirtualStageBeforeRealization) {
   }
 }
 
+// Layers of gates with random readers. A few drivers of each layer have most of the next one behind them, so their nets need buffer trees.
+std::shared_ptr<hhds::Graph> wide_layers(Design& d, unsigned seed, int layers, int width) {
+  std::mt19937 random(seed);
+  const auto upto = [&](size_t n) { return static_cast<size_t>(random() % n); };
+  const auto io = d.library.create_io("top");
+  hhds::Port_id port = 1;
+  for (int i = 0; i < width; ++i) {
+    io->add_input(std::format("a{}", i), port++);
+  }
+  for (int i = 0; i < width; ++i) {
+    io->add_output(std::format("y{}", i), port++);
+  }
+  const auto graph = io->create_graph();
+  std::vector<hhds::Pin_class> front;
+  for (int i = 0; i < width; ++i) {
+    front.push_back(graph->get_input_pin(std::format("a{}", i)));
+  }
+  for (int layer = 0; layer < layers; ++layer) {
+    std::vector<hhds::Pin_class> next;
+    const auto pick = [&] { return front[upto(3) ? upto(3) : upto(front.size())]; };
+    for (int i = 0; i < width; ++i) {
+      const bool two = upto(2);
+      const auto gate = d.cell(*graph, two ? "NAND2x1" : "INVx1", std::format("g{}_{}_", layer, i));
+      pick().connect_sink(gate.create_sink_pin("A"));
+      if (two) {
+        pick().connect_sink(gate.create_sink_pin("B"));
+      }
+      next.push_back(gate.create_driver_pin("Y"));
+    }
+    front = std::move(next);
+  }
+  for (int i = 0; i < width; ++i) {
+    front[i].connect_sink(graph->get_output_pin(std::format("y{}", i)));
+  }
+  return graph;
+}
+
+TEST(DesignSizer, TheSizesOfADesignWithPlannedTreesStay) {
+  // A trial has to load the buffer in front of the cell that it resizes, and the evaluation of the whole design has to keep the trees that
+  // the trials were timed with. Otherwise the sweeps gain what the design does not have, and all the sizes go back at the end.
+  for (unsigned seed = 1; seed <= 20; ++seed) {
+    SCOPED_TRACE(seed);
+    Design d(150);
+    d.inputs.io_load_ff = 4;
+    d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
+    const auto graph = wide_layers(d, seed, 6, 40);
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_order = timing::fast::Tree_order::shield;
+    d.inputs.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 6, 0); };
+    ASSERT_GT(timing::fast::Synth_timing(*graph, d.inputs).engine().virtual_buffer_count(), 5u);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 6});
+    EXPECT_FALSE(sized.reverted) << sized.refusal();
+    EXPECT_GT(sized.wns_after_ps, sized.wns_before_ps);
+    // The netlist keeps the trees. Only the order of equal loads can differ.
+    timing::fast::Synth_timing again(*graph, d.inputs);
+    EXPECT_NEAR(again.engine().wns(), sized.wns_after_ps, .5);
+    EXPECT_NEAR(again.engine().tns(), sized.tns_after_ps, -.02 * sized.tns_after_ps);
+  }
+}
+
+TEST(DesignSizer, ADirectDriveThatBreaksHoldGoesBackAlone) {
+  // As above, a stronger driver needs no stage in front of its four loads. With `early`, their data must then stay for longer than the
+  // direct path takes. That edit goes back, and the late path to z, on another clock, keeps the size it got before.
+  for (const bool early : {false, true}) {
+    SCOPED_TRACE(early);
+    Design d(20);
+    auto& lib = d.inputs.liberty_text;
+    lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(INVx1)"))) + 1, " max_fanout : 1; ");
+    d.cells = tmap::test::timed_library_of(lib);
+    d.inputs.io_load_ff = 1;
+    d.inputs.sdc_text += std::format(
+        "create_clock -name w -period 200\nset_output_delay -clock v 0 [get_ports z]\nset_output_delay -clock w -max 0 [get_ports {{y0 y1 y2 y3}}]\n"
+        "set_output_delay -clock w -min -{} [get_ports {{y0 y1 y2 y3}}]\n",
+        early ? 50 : 0);
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("z", 3);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "root_"), late = d.cell(*graph, "INVx1", "late_"), last = d.cell(*graph, "INVx1", "last_");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    graph->get_input_pin("b").connect_sink(late.create_sink_pin("A"));
+    late.create_driver_pin("Y").connect_sink(last.create_sink_pin("A"));
+    last.create_driver_pin("Y").connect_sink(graph->get_output_pin("z"));
+    const auto out = root.create_driver_pin("Y");
+    for (int i = 0; i < 4; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, i + 4);
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}", i));
+      out.connect_sink(sink.create_sink_pin("A"));
+      sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+    }
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 4, 0); };
+    ASSERT_EQ(timing::fast::Synth_timing(*graph, d.inputs).engine().virtual_buffer_count(), 1u);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 4});
+    EXPECT_EQ(sized.lost, "");
+    EXPECT_FALSE(sized.reverted);
+    EXPECT_LT(sized.wns_before_ps, sized.wns_after_ps);
+    EXPECT_NE(cell_of(*graph, "late_"), "INVx1");
+    EXPECT_EQ(cell_of(*graph, "root_"), early ? "INVx1" : "INVx2");
+    EXPECT_EQ(timing::fast::Synth_timing(*graph, d.inputs).engine().virtual_buffer_count(), early ? 1u : 0u);
+  }
+}
+
 TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
   for (const std::string_view scenario : {"fanout", "load", "liberty", "boundary", "cross", "broadcast", "sdc", "reset", "clock"}) {
     SCOPED_TRACE(scenario);
@@ -2114,18 +3199,189 @@ TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
   }
 }
 
+TEST(DesignSizer, IndependentRealizedBranchesShareOneEndpointCheck) {
+  Design d(2000);
+  d.inputs.io_load_ff = 1;
+  const auto io = d.library.create_io("top");
+  const auto graph = io->create_graph();
+  for (unsigned i = 0; i < 8; ++i) {
+    const auto name = std::format("in{}", i), port = std::format("out{}", i);
+    io->add_input(name, i + 1);
+    io->add_output(port, i + 9);
+    const auto driver = d.cell(*graph, "INVx4", std::format("driver{}", i));
+    const auto stage = d.cell(*graph, "BUFx1", std::format("stage{}", i));
+    const auto sink = d.cell(*graph, "INVx1", std::format("sink{}", i));
+    graph->get_input_pin(name).connect_sink(driver.create_sink_pin("A"));
+    driver.create_driver_pin("Y").connect_sink(stage.create_sink_pin("A"));
+    stage.create_driver_pin("Y").connect_sink(sink.create_sink_pin("A"));
+    sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(port));
+  }
+  const auto result = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                        {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 4, .cross_boundary = true, .realized = true, .joint_timing = true});
+  EXPECT_FALSE(result.reverted);
+  EXPECT_EQ(result.bypass_batches, 1u);
+  EXPECT_EQ(result.batched_bypasses, 8u);
+  EXPECT_EQ(result.removed, 8u);
+  EXPECT_GE(result.wns_after_ps, result.wns_before_ps);
+  for (unsigned i = 0; i < 8; ++i) {
+    EXPECT_FALSE(has(*graph, std::format("stage{}", i)));
+  }
+}
+
+TEST(DesignSizer, RecheckOtherCriticalBranchesWhenOneBypassFailsHold) {
+  Design d(45);
+  d.inputs.io_load_ff = 1;
+  d.inputs.sdc_text += "set_input_delay -clock v 2 [get_ports a]\n"
+                       "set_output_delay -clock v -max 0 [all_outputs]\n"
+                       "set_output_delay -clock v -min -35 [get_ports y]\n";
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("y", 3);
+  io->add_output("z", 4);
+  auto g = io->create_graph();
+  for (const auto& [input, output] : {
+           std::pair{"a", "y"},
+           std::pair{"b", "z"}
+  }) {
+    const auto driver = d.cell(*g, "INVx4", std::format("driver{}", input));
+    const auto buf = d.cell(*g, "BUFx1", std::format("buf{}", input));
+    const auto sink = d.cell(*g, "INVx1", std::format("sink{}", input));
+    g->get_input_pin(input).connect_sink(driver.create_sink_pin("A"));
+    driver.create_driver_pin("Y").connect_sink(buf.create_sink_pin("A"));
+    buf.create_driver_pin("Y").connect_sink(sink.create_sink_pin("A"));
+    sink.create_driver_pin("Y").connect_sink(g->get_output_pin(output));
+  }
+  const auto result = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                        {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 4, .cross_boundary = true, .realized = true, .joint_timing = true});
+  EXPECT_EQ(result.subset_reason, "hold");
+  EXPECT_FALSE(result.reverted);
+  EXPECT_EQ(result.removed, 1u);
+  EXPECT_TRUE(has(*g, "bufa"));
+  EXPECT_FALSE(has(*g, "bufb"));
+  EXPECT_FLOAT_EQ(result.wns_before_ps, result.wns_after_ps);
+  EXPECT_GT(result.tns_after_ps, result.tns_before_ps);
+}
+
 TEST(DesignSizer, AShortPathMayMissHoldByAShareOfTheLongestOne) {
   // Stronger cells bring the path from 184 ps down to 76. Its value has to stay for `hold` ps after the edge. Clocks are ideal
   // here, so a small miss is left to the clock tree. A large one takes the sizing back.
   for (const int hold : {50, 80, 100}) {
-    Design d(100);
-    d.inputs.io_load_ff = 40;
-    d.inputs.sdc_text += std::format("set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -{} [all_outputs]\n", hold);
-    const auto graph = d.chain("INVx1", "INVx1");
-    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .cross_boundary = true, .realized = true});
-    EXPECT_EQ(sized.lost, hold == 100 ? "hold" : "") << hold;
-    EXPECT_EQ(sized.reverted, hold == 100) << hold;
-    EXPECT_EQ(cell_of(*graph, "g1_"), hold == 100 ? "INVx1" : "INVx4") << hold;
+    for (const bool joint : {false, true}) {
+      Design d(100);
+      d.inputs.io_load_ff = 40;
+      d.inputs.sdc_text += std::format("set_output_delay -clock v -max 0 [all_outputs]\nset_output_delay -clock v -min -{} [all_outputs]\n", hold);
+      const auto graph = d.chain("INVx1", "INVx1");
+      const auto sized
+          = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .cross_boundary = true, .realized = true, .joint_timing = joint});
+      EXPECT_EQ(sized.lost, hold == 100 ? "hold" : "") << hold;
+      EXPECT_EQ(sized.reverted, hold == 100) << hold;
+      EXPECT_EQ(sized.refusal(), hold == 100 ? ", reverted: hold at WNS 24.000 ps TNS 0.000 ps" : "") << hold;
+      EXPECT_EQ(cell_of(*graph, "g1_"), hold == 100 ? "INVx1" : "INVx4") << hold;
+    }
+  }
+}
+
+TEST(DesignSizer, AClockWithSlackToSpareLendsSomeToTheOneThatFails) {
+  // One driver for a slow path to y, on the clock v that fails, and a short path to z, on the clock w. Stronger cells on the slow
+  // path load the driver, so the short one gets slower. It may, unless it fails as well.
+  for (const bool joint : {false, true}) {
+    for (const int other : {1000, 28}) {
+      if (joint && other == 28) {
+        continue;  // this one drops the first inverter, and then nothing gets slower
+      }
+      SCOPED_TRACE(std::format("joint {} other {}", joint, other));
+      Design d(60);
+      d.inputs.io_load_ff = 40;
+      d.inputs.sdc_text
+          += std::format("create_clock -name w -period {}\nset_output_delay -clock v 0 [get_ports y]\nset_output_delay -clock w 0 [get_ports z]\n", other);
+      const auto io = d.library.create_io("top");
+      io->add_input("a", 1);
+      io->add_output("y", 2);
+      io->add_output("z", 3);
+      const auto g = io->create_graph();
+      const auto root = d.cell(*g, "INVx4", "root"), slow = d.cell(*g, "INVx1", "slow_"), last = d.cell(*g, "INVx1", "last_");
+      g->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+      const auto branch = root.create_driver_pin("Y");
+      branch.connect_sink(slow.create_sink_pin("A"));
+      branch.connect_sink(g->get_output_pin("z"));
+      slow.create_driver_pin("Y").connect_sink(last.create_sink_pin("A"));
+      last.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+      const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                           joint ? tmap::Design_size_options{.max_fanout = 16, .cross_boundary = true, .realized = true, .joint_timing = true}
+                                                 : tmap::Design_size_options{.local_logic = true});
+      EXPECT_EQ(sized.lost, other == 1000 ? "" : "setup");
+      EXPECT_EQ(sized.reverted, other != 1000);
+      EXPECT_EQ(cell_of(*g, "last_"), other == 1000 ? "INVx4" : "INVx1");
+    }
+  }
+}
+
+TEST(DesignSizer, TheJointPassSpendsTheSlackOfADesignThatPasses) {
+  // The buffer keeps two loads away from the first gate. Without it the longest path takes 4 of 1000 ps more and still meets the clock
+  // by far, so the area counts.
+  Design d(1000);
+  const auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  const auto graph = io->create_graph();
+  const auto root = d.cell(*graph, "INVx1", "root"), shield = d.cell(*graph, "BUFx1", "shield");
+  graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+  root.create_driver_pin("Y").connect_sink(shield.create_sink_pin("A"));
+  int port = 2;
+  for (const auto& [name, from, gates] : {
+           std::tuple{"long",   root, 4},
+           std::tuple{ "one", shield, 1},
+           std::tuple{ "two", shield, 1}
+  }) {
+    auto net = from.create_driver_pin("Y");
+    for (int i = 0; i < gates; ++i) {
+      const auto gate = d.cell(*graph, "INVx1", std::format("{}{}", name, i));
+      net.connect_sink(gate.create_sink_pin("A"));
+      net = gate.create_driver_pin("Y");
+    }
+    io->add_output(std::format("y_{}", name), port++);
+    net.connect_sink(graph->get_output_pin(std::format("y_{}", name)));
+  }
+  const auto sized
+      = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                          {.max_fanout = 16, .setup_guard = 0, .cross_boundary = true, .realized = true, .size_passing_path = true, .joint_timing = true});
+  EXPECT_FALSE(sized.reverted) << sized.lost;
+  EXPECT_TRUE(sized.subset_reason.empty()) << sized.subset_reason;
+  EXPECT_EQ(cell_of(*graph, "shield"), "?");
+  EXPECT_LT(sized.area_after, sized.area_before);
+  EXPECT_NEAR(sized.wns_before_ps - sized.wns_after_ps, 4, .5);
+}
+
+TEST(DesignSizer, AShortPathThatMissesHoldAlreadyDoesNotStopThePathBesideIt) {
+  // root drives the first gate of a slow path to y and the port z, whose value should stay for 1 ps longer than it does. A stronger
+  // root is faster for both. The clock tree is still to come, so a small part of the slow path more is no reason to give that up.
+  for (const bool joint : {false, true}) {
+    SCOPED_TRACE(joint);
+    Design d(30);
+    d.inputs.io_load_ff = 4;
+    d.inputs.sdc_text += "set_output_delay -clock v 300 [get_ports y]\nset_output_delay -clock v -max 0 [get_ports z]\n"
+                         "set_output_delay -clock v -min -31 [get_ports z]\n";
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->add_output("z", 3);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "root"), slow = d.cell(*graph, "INVx1", "slow");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    const auto net = root.create_driver_pin("Y");
+    net.connect_sink(slow.create_sink_pin("A"));
+    net.connect_sink(graph->get_output_pin("z"));
+    slow.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    const auto hold = [&] { return timing::fast::Synth_timing(*graph, d.inputs).engine().report().clocks.front().hold_wns_ps; };
+    const auto before = hold();
+    EXPECT_NEAR(before, -1, .01);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                         joint ? tmap::Design_size_options{.max_fanout = 16, .cross_boundary = true, .realized = true, .joint_timing = true}
+                                               : tmap::Design_size_options{.local_logic = true});
+    EXPECT_FALSE(sized.reverted) << sized.lost;
+    EXPECT_NE(cell_of(*graph, "root"), "INVx1");
+    EXPECT_GT(sized.wns_after_ps, sized.wns_before_ps);
+    EXPECT_LT(hold(), before);
   }
 }
 

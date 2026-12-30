@@ -9,6 +9,7 @@
 #include <cstring>
 #include <format>
 #include <iostream>
+#include <numeric>
 #include <regex>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "kernel/celltypes.h"
+#include "kernel/ff.h"
 #include "kernel/ffinit.h"
 #include "kernel/sigtools.h"
 #include "kernel/yosys.h"
@@ -405,6 +407,43 @@ static void name_state_node(const hhds::Node_class& node, const RTLIL::Cell* cel
   }
   node.attr(hhds::attrs::name).set(name);
   set_pin_name(node.create_driver_pin(0), name);
+}
+
+// An optimization can cut constant bits out of the middle of a register. What is left drives several pieces of its wire, and
+// then no wire names it. One register per piece has a stable identity again.
+static void split_cut_registers(RTLIL::Module* mod) {
+  std::vector<RTLIL::Cell*> cut;
+  for (auto* cell : mod->cells()) {
+    if (!cell->is_builtin_ff() || !cell->hasPort(ID::Q)) {
+      continue;
+    }
+    const auto chunks = cell->getPort(ID::Q).chunks();
+    bool named = chunks.size() > 1;
+    bool part = false;
+    for (const auto& q : chunks) {
+      named = named && q.wire != nullptr && q.wire->name.isPublic();
+      part = part || (named && q.width != q.wire->width);
+    }
+    if (named && part) {
+      cut.push_back(cell);
+    }
+  }
+  if (cut.empty()) {
+    return;
+  }
+  SigMap sigmap(mod);
+  FfInitVals initvals(&sigmap, mod);
+  for (auto* cell : cut) {
+    FfData whole(&initvals, cell);
+    whole.remove();
+    int bit = 0;
+    for (const auto& q : whole.sig_q.chunks()) {
+      std::vector<int> piece(static_cast<size_t>(q.width));
+      std::iota(piece.begin(), piece.end(), bit);
+      whole.slice(piece).emit();
+      bit += q.width;
+    }
+  }
 }
 
 static hhds::Pin_class create_pick_operator(const hhds::Pin_class& wide_dpin, int offset, int width, bool is_signed) {
@@ -3479,6 +3518,8 @@ struct Yosys2lg_Pass : public Yosys::Pass {
         explicit_pin_signs.clear();
 
         LHD_BENCH("inou", "yosys.tolg", mod_name);
+
+        split_cut_registers(mod);
 
         for (const auto& conn : mod->connections()) {
           const RTLIL::SigSpec lhs = conn.first;

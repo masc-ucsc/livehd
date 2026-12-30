@@ -10,16 +10,18 @@ import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
 source = root / "bank.v"
-# Read data goes back to the write port in the same cycle: the slowest path is an access with logic behind it.
-source.write_text("""module bank(input clk, input [4:0] ra, rb, wa, input we, input [1:0] op, output reg [15:0] q);
+# Read data goes back to the write port in the same cycle: the slowest path is an access with logic behind it. One operation
+# brings data from outside. Without it no word ever depends on an input, and the memory goes away.
+source.write_text("""module bank(input clk, input [4:0] ra, rb, wa, input we, input [1:0] op, input [15:0] d, output reg [15:0] q);
   reg [15:0] words [0:31];
+  reg [15:0] load;
   reg [4:0] a, b, w;
   reg [1:0] f;
   reg en;
   wire [15:0] x = words[a], y = words[b];
-  wire [15:0] z = f == 0 ? x + y : f == 1 ? x - y : f == 2 ? x ^ y : x & y;
+  wire [15:0] z = f == 0 ? x + y : f == 1 ? x - y : f == 2 ? x ^ y : load;
   always @(posedge clk) begin
-    a <= ra; b <= rb; w <= wa; f <= op; en <= we; q <= z;
+    a <= ra; b <= rb; w <= wa; f <= op; en <= we; load <= d; q <= z;
     if (en) words[w] <= z;
   end
 endmodule

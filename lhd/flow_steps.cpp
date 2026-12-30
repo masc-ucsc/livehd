@@ -120,11 +120,12 @@ constexpr Prefix_rule kRules[] = {
     // sizing after the last late edit, before the route
     {                  "synth.place.meet_limits",  true,             "global_router",    Option_class::semantic},
     {                    "synth.place.path_size",  true,             "global_router",    Option_class::semantic},
+    {              "synth.place.path_size.moves",  true,             "global_router",    Option_class::semantic},
     {                 "synth.place.recover_area",  true,             "global_router",    Option_class::semantic},
     // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
     {                         "synth.place.tune",  true,                  "pass.abc",    Option_class::semantic},
     {                        "synth.place.learn",  true,                  "pass.abc",    Option_class::semantic},
-    {               "synth.place.learn.area_um2",  true,                  "pass.abc",    Option_class::semantic},
+    {               "synth.place.learn.area_inverters",  true,                  "pass.abc",    Option_class::semantic},
     {                  "synth.place.learn.extra",  true,                  "pass.abc",    Option_class::semantic},
     {                  "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
     {            "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
@@ -143,6 +144,18 @@ constexpr Prefix_rule kRules[] = {
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
     {                             "synth.place.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    // Sizes the placement chunks. Mapping only asks it how many covers may run at once, which changes no result.
+    {                        "lhd.ram_budget_gb",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+};
+
+constexpr std::pair<std::string_view, std::string_view> kOffValues[] = {
+    {  "synth.clock.tree.bypass_buffers",  "false"},
+    {           "synth.clock.tree.cells", "marked"},
+    {      "synth.clock.tree.fast_trunk",  "false"},
+    {"synth.clock.tree.window_hold_loss",      "0"},
+    {    "synth.clock.tree.window_split",  "false"},
+    {          "synth.place.meet_limits",    "off"},
+    {         "synth.place.recover_area",    "off"},
 };
 
 const Step_def& step_or_throw(std::string_view name) {
@@ -265,6 +278,18 @@ const Step_def* restart_point(std::string_view key) {
   return best;
 }
 
+Output restart_output(std::string_view kind, bool mapped, std::string_view from, std::string_view until) {
+  const bool exported = kind == "synth-lg";
+  if (!exported && !mapped) {
+    return Output::write;
+  }
+  if (const auto* start = restart_point(from); start && !start->rerun) {
+    return Output::keep;
+  }
+  const auto* stop = find(until);
+  return exported || (stop && stop->name == "pass.abc") ? Output::write : Output::stale;
+}
+
 Option_reader option_reader(std::string_view key) {
   for (const auto& r : kRules) {
     if (r.exact ? key == r.prefix : key.starts_with(r.prefix)) {
@@ -272,6 +297,13 @@ Option_reader option_reader(std::string_view key) {
     }
   }
   return {kSteps[0].name, Option_class::semantic};
+}
+
+std::span<const std::pair<std::string_view, std::string_view>> off_values() { return kOffValues; }
+
+std::string_view off_value(std::string_view key) {
+  const auto found = std::ranges::find(kOffValues, key, &std::pair<std::string_view, std::string_view>::first);
+  return found == std::end(kOffValues) ? std::string_view{} : found->second;
 }
 
 std::optional<Mode> parse_mode(std::string_view text) {
@@ -611,8 +643,9 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
       }
       const auto reader = option_reader(k);
       const auto* rs = find(reader.first_reader);
-      named += std::format("{}{}={} (checkpoint: {}) is read by {}", named.empty() ? "" : "; ", k, v.second.empty() ? "<default>" : v.second,
-                           v.first.empty() ? "<default>" : v.first, reader.first_reader);
+      const auto off = off_value(k);
+      const auto shown = [&](std::string_view value) { return !value.empty() ? value : !off.empty() ? off : "<default>"; };
+      named += std::format("{}{}={} (checkpoint: {}) is read by {}", named.empty() ? "" : "; ", k, shown(v.second), shown(v.first), reader.first_reader);
       if (rs && rs->ordinal < earliest_ordinal) {
         earliest_ordinal = rs->ordinal;
         earliest = rs->name;

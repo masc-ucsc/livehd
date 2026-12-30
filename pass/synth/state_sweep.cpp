@@ -16,6 +16,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "bit_facts.hpp"
 #include "debug_env.hpp"
+#include "diag.hpp"
 #include "flat_state.hpp"
 #include "hash_util.hpp"
 #include "inherit_colors.hpp"
@@ -357,13 +358,16 @@ public:
     auto& def = defs_.front();
     for (const auto& pin : pins) {
       const auto width = static_cast<size_t>(std::max(1, gu::bits_of(pin)));
-      const auto it = def.demand.find(pin.get_class_index());
-      auto& read = out.emplace_back(width, false);
-      if (it == def.demand.end()) {
-        continue;
+      const Mask* wanted = nullptr;
+      if (gu::is_graph_input_pin(pin)) {
+        const auto it = def.in_demand.find(pin.get_port_id());
+        wanted = it == def.in_demand.end() ? nullptr : &it->second;
+      } else if (const auto it = def.demand.find(pin.get_class_index()); it != def.demand.end()) {
+        wanted = &it->second;
       }
-      for (size_t i = 0; i < width; ++i) {
-        read[i] = it->second.test(static_cast<int64_t>(i));
+      auto& read = out.emplace_back(width, false);
+      for (size_t i = 0; wanted != nullptr && i < width; ++i) {
+        read[i] = wanted->test(static_cast<int64_t>(i));
       }
     }
     return out;
@@ -1321,6 +1325,20 @@ std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::sha
                                                         Preparation_budget* budget) {
   Sweeper sweeper(definitions, top, budget);
   return sweeper.run();
+}
+
+void sweep_lowered_memories(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top, std::string_view from_pass) {
+  const auto swept = sweep_unobserved_state(definitions, top, nullptr);
+  if (!swept || swept->registers_constant + swept->registers_removed + swept->registers_trimmed + swept->registers_split + swept->cells_removed == 0) {
+    return;
+  }
+  livehd::diag::stat(from_pass, "state-swept-memory", "progress")
+      .msg(
+          "{}: state sweep of the lowered memories folded {} constant register(s), removed {} unobserved register(s) and {} cell(s), "
+          "narrowed {} and split {} register(s), dropping {} unobserved register bit(s)",
+          from_pass, swept->registers_constant, swept->registers_removed, swept->cells_removed, swept->registers_trimmed, swept->registers_split,
+          swept->trimmed_bits)
+      .emit();
 }
 
 std::optional<std::vector<std::vector<bool>>> read_bits(hhds::Graph* graph, std::span<const hhds::Pin_class> pins) {

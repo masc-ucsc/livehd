@@ -307,3 +307,19 @@ cc_binary(
     copts = COPTS,
     deps = [":frame_policy", "//pass/place:signal_router", "//inou/lefdef:inou_lefdef", "@rapidjson"],
 )
+
+cc_binary(
+    name = "timing_pins",
+    srcs = ["timing_pins.cpp"],
+    copts = COPTS,
+    deps = [":clock_spef", "//core", "//graph", "//inou/lefdef:inou_lefdef", "//pass/timing:timing_report"],
+)
+
+py_test(
+    name = "timing_pins_smoke",
+    srcs = ["timing_pins_smoke.py"],
+    args = ["$(location :timing_pins)"],
+    data = [":timing_pins", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+    timeout = "short",
+)

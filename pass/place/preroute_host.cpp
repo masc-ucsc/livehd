@@ -60,9 +60,9 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       || options.pg == "none" || options.pg == "off" || placed.floorplan.special_nets.empty()) {
     throw std::invalid_argument("pre-routing requires completed final placement, timing, taps and native power grid");
   }
-  if (!cfg.net_work || !cfg.stage_work || cfg.bins <= 0 || cfg.bins > 512 || !std::isfinite(cfg.setup_margin_ps)
-      || (cfg.setup_margin_ps < 0 && cfg.setup_margin_ps != -1) || !std::isfinite(cfg.hold_margin_ps) || (cfg.hold_margin_ps < 0 && cfg.hold_margin_ps != -1)
-      || !std::isfinite(cfg.nominal_slew_ps) || (cfg.nominal_slew_ps < 0 && cfg.nominal_slew_ps != -1) || !std::isfinite(cfg.capacity_fraction)
+  if (!cfg.net_work || !cfg.stage_work || cfg.bins <= 0 || cfg.bins > 512 || !std::isfinite(cfg.setup_margin_percent)
+      || (cfg.setup_margin_percent < 0 && cfg.setup_margin_percent != -1) || !std::isfinite(cfg.hold_margin_percent) || (cfg.hold_margin_percent < 0 && cfg.hold_margin_percent != -1)
+      || !std::isfinite(cfg.nominal_slew_percent) || (cfg.nominal_slew_percent < 0 && cfg.nominal_slew_percent != -1) || !std::isfinite(cfg.capacity_fraction)
       || cfg.capacity_fraction < 0 || cfg.capacity_fraction > 1 || cfg.max_rows < 0 || cfg.max_sites < 0) {
     throw std::invalid_argument("invalid pre-route budgets, grid or margins");
   }
@@ -71,24 +71,25 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   const auto& tech_profile = physical::resolve_tech_profile(tech, options.pg);
   auto& timer = *options.whatif;
   const auto initial_timing = evaluate(placed);  // Repaired netlist and final legalized pin coordinates.
+  const auto resolve = [&](double percent) { return percent < 0 ? percent : percent / 100 * initial_timing.critical_path_ps(); };
   Preroute_options route;
   route.tech_profile = tech_profile.name;
   route.per_net_work = cfg.net_work;
-  route.timing.setup_margin_ps = cfg.setup_margin_ps;
-  route.timing.hold_margin_ps = cfg.hold_margin_ps;
-  if (cfg.setup_margin_ps == -1) {
+  route.timing.setup_margin_ps = resolve(cfg.setup_margin_percent);
+  route.timing.hold_margin_ps = resolve(cfg.hold_margin_percent);
+  if (cfg.setup_margin_percent == -1) {
     std::string why;
     const auto proxy = liberty::tech_proxy(options.liberty, &why);
     if (!proxy || !(proxy->not_fo4_ps > 0)) {
-      throw std::invalid_argument("preroute.setup_margin=auto needs an FO4 estimate of the Liberty's smallest NOT cell ("
-                                  + (proxy ? proxy->not_cell + " has no delay tables" : why) + "); set preroute.setup_margin");
+      throw std::invalid_argument("preroute.setup_margin_percent=auto needs an FO4 estimate of the Liberty's smallest NOT cell ("
+                                  + (proxy ? proxy->not_cell + " has no delay tables" : why) + "); set preroute.setup_margin_percent");
     }
     route.timing.setup_margin_ps = kPrerouteSetupFo4 * proxy->not_fo4_ps;
   }
   std::string buffer_name;
   double nominal_load = 0;
-  double nominal_slew = cfg.nominal_slew_ps;
-  if (cfg.hold_margin_ps < 0) {
+  double nominal_slew = resolve(cfg.nominal_slew_percent);
+  if (cfg.hold_margin_percent < 0) {
     buffer_name = cfg.hold_buffer == "auto" ? tech_profile.hold_buffer : cfg.hold_buffer;
     bool found = false;
     for (const auto& cell : liberty::scan_comb_cells(options.liberty)) {
@@ -109,7 +110,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
         for (int i = 0; i < 32; ++i) {
           const auto arc = timer.arc(cell.name, cell.inputs.front(), cell.output, nominal_slew, nominal_load);
           if (!arc || !std::isfinite(arc->second) || arc->second <= 0) {
-            throw std::invalid_argument("HOLD_BUF has no characterized output slew; set preroute.nominal_slew");
+            throw std::invalid_argument("HOLD_BUF has no characterized output slew; set preroute.nominal_slew_percent");
           }
           const bool settled = std::abs(arc->second - nominal_slew) < 0.01;
           nominal_slew = arc->second;
@@ -123,7 +124,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       break;
     }
     if (!found) {
-      throw std::invalid_argument("HOLD_BUF absent from Liberty; specify preroute.hold_buffer or hold_margin");
+      throw std::invalid_argument("HOLD_BUF absent from Liberty; specify preroute.hold_buffer or hold_margin_percent");
     }
   }
   const auto& layout = placed.preroute_design->design.layout;
@@ -453,7 +454,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   }
   const auto def = options.output_dir + "/out.def.preroute";
   physical::write_def(routed.frame, def);
-  physical::verify_def_roundtrip(routed.frame, physical::read_def(def));
+  physical::verify_def_roundtrip(routed.frame, physical::read_def(def, &routed.frame));
   auto parasitics = std::make_shared<physical::Parasitics>(std::move(routed.parasitics));
   parasitics->timing_cuts.clear();
   for (const auto& net : parasitics->nets) {

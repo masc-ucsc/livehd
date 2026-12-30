@@ -40,7 +40,7 @@ TEST(LegrouteGrid, BufferCentersAvoidPartialMacroTiles) {
   EXPECT_TRUE(wide.buffer_site(wide.tile_of(4750, 1100)));
 }
 
-TEST(LegrouteGrid, RepeatersGetTheOuterPartOfAMacroMargin) {
+TEST(LegrouteGrid, RepeatersGetTheMacroMargins) {
   Fixture f;
   auto& ram = f.tech.macros["ram"];
   ram.klass = "BLOCK";
@@ -60,13 +60,12 @@ TEST(LegrouteGrid, RepeatersGetTheOuterPartOfAMacroMargin) {
   EXPECT_TRUE(shut.repeater_sites.empty());
   EXPECT_EQ(open.placeable_sites, shut.placeable_sites);
   ASSERT_EQ(open.repeater_sites.size(), open.size());
-  // A quarter of each side stays closed, in whole sites and rows: 5 sites on the left, 3 on the right and the row on top.
   for (const auto& [x, y, sites, before, after] : {
            std::tuple{2250, 1100, 10, false,  true},
-           std::tuple{2750, 1100,  5, false, false},
+           std::tuple{2750, 1100, 10, false,  true},
            std::tuple{3250, 1100,  0, false, false},
-           std::tuple{4250, 1100,  7, false,  true},
-           std::tuple{3250, 3100,  0, false, false},
+           std::tuple{4250, 1100, 10, false,  true},
+           std::tuple{3250, 3100, 10, false,  true},
            std::tuple{4750, 1100, 10,  true,  true},
            std::tuple{3250,  900, 10,  true,  true}
   }) {
@@ -76,6 +75,38 @@ TEST(LegrouteGrid, RepeatersGetTheOuterPartOfAMacroMargin) {
     EXPECT_EQ(shut.buffer_site(t), before);
     EXPECT_EQ(open.buffer_site(t), after);
   }
+}
+
+// A plan that needs the margins counts them as any other room, right up to the macro.
+TEST(LegrouteGrid, OpenMarginsAreRoomForEveryCell) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  const auto id = f.cell("ram", 3000, 1000);
+  f.fp.components[id].place.status = ph::Status::FIXED;
+  Legroute_options opt;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.buffer_drive.fanout = 4;
+  const auto build = [&] { return lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {}); };
+  opt.macro_halos["c0"] = {0, 0, 0, 0};
+  const auto bare = build();
+  opt.macro_halos["c0"] = {1000, 0, 500, 250};
+  const auto shut = build();
+  opt.open_margins = true;
+  const auto open = build();
+  EXPECT_TRUE(shut.closed_margins);
+  EXPECT_FALSE(open.closed_margins);
+  EXPECT_NE(open.placeable_sites, shut.placeable_sites);
+  EXPECT_EQ(open.placeable_sites, bare.placeable_sites);
+  EXPECT_TRUE(open.repeater_sites.empty());
+  EXPECT_TRUE(open.dr_placeable_sites.empty());
+  const int beside = open.tile_of(2750, 1100), on = open.tile_of(3250, 1100);
+  EXPECT_FALSE(shut.buffer_site(beside));
+  EXPECT_TRUE(open.buffer_site(beside));
+  EXPECT_FALSE(open.buffer_site(on));
 }
 
 TEST(LegrouteGrid, MovableWholeRowSpansKeepTheSingleRowFlopReference) {
@@ -329,6 +360,12 @@ TEST(LegrouteGrid, TileGridCapacityStripesAndMacros) {
 TEST(LegrouteGrid, PhysicalPowerTracksAreDeduplicatedAgainstEachOtherAndTheReserve) {
   Fixture f(64, 8);
   f.cell("dff", 0, 0);
+  auto& ram = f.tech.macros["ram"];  // away from the rails: the escapes of its pin look at the shapes on M4
+  ram.klass = "BLOCK";
+  ram.width = .4;
+  ram.height = .25;
+  ram.pins["L"] = {"INPUT", "SIGNAL", {{"M4", {0, .1, .1, .15}}}};
+  f.fp.components[f.cell("ram", 2800, 0)].place.status = ph::Status::FIXED;
   ph::Net power;
   power.name = "VDD";
   power.use = "POWER";
@@ -360,7 +397,7 @@ TEST(LegrouteGrid, PhysicalPowerTracksAreDeduplicatedAgainstEachOtherAndTheReser
     const auto [first, last] = grid.tracks(int(layer), 2);
     EXPECT_EQ(last - first + 1, 10);
     EXPECT_EQ(grid.cap[layer][tile], 8);          // the first track once (reserve or metal) and one different PG track
-    ASSERT_EQ(grid.obstacles[layer].size(), 5u);  // no obstacle was discarded
+    ASSERT_EQ(grid.obstacles[layer].size(), 6u);  // no obstacle was discarded; one more is the body of the macro
     EXPECT_TRUE(std::ranges::any_of(grid.obstacles[layer], [](const ph::Rect& r) { return r.xl == 1240 && r.xh == 1260 && r.yl == 1000 && r.yh == 1500; }));
     auto more = resources;
     more.obstacles.push_back({
@@ -582,10 +619,16 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   options.tile_rows = 2;  // the grid tests check 2-row tile geometry
   const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   Legroute_power power;
-  power.obstacles.push_back({
-      "M4", {3800, 1450, 3900, 1800}  // the pin's M4 track and two on each side (pitch 50)
-  });
+  power.obstacles = {
+      {"M4", {3800, 1450, 3900, 1800}}, // the pin's M4 track and two on each side (pitch 50)
+      {"M4", {1240, 1000, 1260, 1500}}, // perpendicular to the tracks
+      {"M5", {1240, 1000, 1260, 1500}}
+  };
   const auto g = lr::build_grid(d, power);
+  for (size_t l = 0; l < g.layers.size(); ++l) {
+    // two shapes and the macro's body on the pin's layer; no escape looks at the others
+    EXPECT_EQ(g.obstacles[l].size(), g.layers[l].name == "M4" ? 3u : 0u) << g.layers[l].name;
+  }
   const lr::Pin pin{int(hard), -1, &macro.pins.at("L"), "L"};
   const auto access = lr::physical_pin_access(d, g, pin);
   EXPECT_DOUBLE_EQ(access.x, 4050);
@@ -601,6 +644,24 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   const auto jog = lr::physical_pin_access(d, lr::build_grid(d, landing), pin);
   EXPECT_LT(jog.x, 4000);
   EXPECT_DOUBLE_EQ(jog.y, 1625);
+  // the same among many obstacles beside the escape, one of them across all tracks
+  for (auto* obstacles : {&power.obstacles, &landing.obstacles}) {
+    obstacles->push_back({
+        "M4", {200, 0, 210, 4000}
+    });
+    for (int y = 0; y < 4000; y += 20) {
+      obstacles->push_back({
+          "M4", {100, double(y), 110, double(y + 10)}
+      });
+    }
+  }
+  EXPECT_DOUBLE_EQ(lr::physical_pin_access(d, lr::build_grid(d, power), pin).x, access.x);
+  EXPECT_DOUBLE_EQ(lr::physical_pin_access(d, lr::build_grid(d, landing), pin).x, jog.x);
+  // and with one across the escape that starts far below it, before many that end there
+  landing.obstacles.push_back({
+      "M4", {3850, 0, 3860, 4000}
+  });
+  EXPECT_DOUBLE_EQ(lr::physical_pin_access(d, lr::build_grid(d, landing), pin).x, access.x);
 }
 
 // A standard cell whose centre lies in a gcell without routing capacity (global placement put it across a hard macro's
@@ -690,7 +751,7 @@ TEST(LegrouteGrid, FinalGuidesIncludeImplicitClockSinksWithoutDoubleCharging) {
   ASSERT_TRUE(guides.nets.contains("n0"));
   EXPECT_EQ(guides.nets.at("n0").kind, gcell::Hints::routed);
   EXPECT_FALSE(guides.nets.at("n0").edges.empty());
-  f.fp.nets[0].wires.emplace_back();
+  f.fp.nets[0].wires.edit().emplace_back();
   EXPECT_FALSE(lr::build_design(f.tech, f.fp, f.timing, opt).nets[0].routed);
   f.fp.nets[0].wires.clear();
   f.fp.nets[0].use = "CLOCK";
@@ -712,7 +773,7 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
           {a, "Y"},
           {b, "A"}
   },
-      0);  // 100 ps above it: half of the default 200 ps window
+      0);  // 100 ps above it
   f.net(
       {
           { b,   "Y"},
@@ -722,6 +783,12 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
   Legroute_options options;
   options.tile_rows = 2;           // the grid tests check 2-row tile geometry
   options.crit_max_percent = 100;  // the window alone
+  // It is a share of the critical path delay: 20% of 1, 10 and .5 ns.
+  f.timing.clock_period = 9.9;
+  EXPECT_DOUBLE_EQ(lr::build_design(f.tech, f.fp, f.timing, options).nets[1].crit, .95);
+  f.timing.clock_period = .4;
+  EXPECT_DOUBLE_EQ(lr::build_design(f.tech, f.fp, f.timing, options).nets[1].crit, 0);
+  f.timing.clock_period = .9;
   const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
   ASSERT_EQ(d.nets.size(), 3u);
   EXPECT_TRUE(d.nets[0].routed);

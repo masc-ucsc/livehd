@@ -13,6 +13,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -36,6 +37,15 @@ struct Buffer_assignment {
 using Buffer_assignments = std::map<std::string, Buffer_assignment>;
 // The names of the planned repeaters start with this, as virtual cells of a plan and later as placed cells.
 inline constexpr std::string_view kRepeater_prefix = "__gr_buffer_";
+// Two of them that share one cell with two outputs start with this instead (paired_forks.cpp).
+inline constexpr std::string_view kFork_prefix = "__gr_fork_";
+// The cells that later steps put into a finished placement: those of the clock and reset trees, and the planned repeaters. They stand where
+// their wire passes, also in the margin of a macro, which only keeps the other cells out.
+inline bool placed_late(std::string_view instance) {
+  const auto dot = instance.rfind('.');
+  const auto leaf = dot == std::string_view::npos ? instance : instance.substr(dot + 1);
+  return leaf.starts_with("__pcrs_") || leaf.starts_with(kRepeater_prefix) || leaf.starts_with(kFork_prefix);
+}
 // The net behind a planned repeater.
 inline std::string stage_net(const std::string& repeater) { return repeater + "_net"; }
 struct Realization_history {
@@ -50,6 +60,7 @@ struct Hints {
   // DEF DBU; gcell index = row * cols + col
   int64_t x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
   int cols = 0, rows = 0;
+  bool open_margins = false;          // planned with the macro margins as ordinary room (Legroute_options::open_margins)
   std::vector<int> site_capacity;     // GR supply after fixed obstacles and placement reserves
   std::vector<int> dr_site_capacity;  // optional physical supply after releasing the reserves for signal DR
   std::vector<int> edge_capacity;     // interleaved east/north edge limits of the real-capacity plan, when requested
@@ -94,6 +105,9 @@ struct Hints {
 
 inline void write_hints(const Hints& h, std::ostream& out) {
   out << "grid " << h.x0 << ' ' << h.y0 << ' ' << h.tile_w << ' ' << h.tile_h << ' ' << h.cols << ' ' << h.rows << '\n';
+  if (h.open_margins) {
+    out << "open_margins\n";
+  }
   const auto sites = [&](const char* key, const std::vector<int>& capacity) {
     if (!capacity.empty()) {
       out << key;
@@ -264,6 +278,8 @@ inline Hints read_hints(std::istream& in) {
       if (!h.buffers.emplace(driver, std::move(plan)).second) {
         throw std::runtime_error("duplicate global buffer plan");
       }
+    } else if (key == "open_margins") {
+      h.open_margins = true;
     } else if (key == "site_capacity" || key == "dr_site_capacity") {
       auto& capacity = key == "site_capacity" ? h.site_capacity : h.dr_site_capacity;
       for (int v; ls >> v;) {

@@ -66,23 +66,27 @@ struct State_options {
   // simulator evaluates. In a synthesis flow the markers have no hardware, so
   // `lhd synth` clears this and the logic only they read is dead.
   bool observe_markers = true;
-  bool fold_zero_memories = false;  // synthesis may choose zero for unspecified initial contents of zero-only storage
+  // Memories too: a column (the same bit of every word) that only one constant is ever written to reads that constant.
+  // Synthesis may choose the contents a memory starts with where the source says nothing about them.
+  bool fold_memories = false;
   // Provenance hooks, called while a flop is rebuilt: `on_fold(old, bit, value)` for every bit cut out of
   // `old` (value 0/1: a constant bit that reads it; 2: an unobserved bit, which reads 0), and `on_run(old, lo, hi, run)` for
-  // every narrower flop `run` that keeps bits [lo, hi) of `old` (its bit 0 is old bit lo).
+  // every narrower flop `run` that keeps bits [lo, hi) of `old` (its bit 0 is old bit lo). `on_fold` also tells the
+  // constant columns of a memory, which stays.
   std::function<void(const hhds::Node_class&, int, int8_t)> on_fold;
   std::function<void(const hhds::Node_class&, int, int, const hhds::Node_class&)> on_run;
-  // Called with each memory removed as unobserved or constant zero (its readers read 0).
+  // Called with each memory removed because nothing observes it (its readers read 0).
   std::function<void(const hhds::Node_class&)> on_memory_dropped;
 };
 
 struct State_stats {
   size_t const_bits = 0;     // flop bits replaced by a constant
+  size_t const_columns = 0;  // memory columns replaced by a constant at what read them
   size_t dead_bits = 0;      // unobserved flop bits removed
-  size_t dead_memories = 0;  // unobserved or constant-zero memories removed
+  size_t dead_memories = 0;  // unobserved memories removed
   size_t flops_rebuilt = 0;  // flop nodes replaced by narrower ones (or constants)
   size_t fix_rounds = 0;     // evaluation rounds of the constant-state fixpoint
-  [[nodiscard]] bool changed() const { return const_bits != 0 || dead_bits != 0 || dead_memories != 0; }
+  [[nodiscard]] bool changed() const { return const_bits != 0 || const_columns != 0 || dead_bits != 0 || dead_memories != 0; }
 };
 
 // One round of the state sweep on `g` (see state.cpp). The caller folds the
@@ -99,5 +103,10 @@ bool fold_flop_bits(hhds::Graph& g, const hhds::Node_class& flop, const std::vec
 // Remove one memory of `g` the way the sweep removes an unobserved one: every reader of its read data reads 0.
 // Returns false when `mem` is not a plain (non-image) memory.
 bool drop_memory(hhds::Graph& g, const hhds::Node_class& mem);
+
+// Let the readers of one memory of `g` read the constant `replace[c]` (0/1) in place of column c; a column with
+// replace[c] < 0 is read as before. The memory stays: what lowers it to registers drops a column that nothing reads.
+// Returns false when nothing read such a column.
+bool fold_memory_columns(hhds::Graph& g, const hhds::Node_class& mem, const std::vector<int8_t>& replace);
 
 }  // namespace livehd::sweep

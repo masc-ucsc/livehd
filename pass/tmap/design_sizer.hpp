@@ -23,7 +23,8 @@
 //   one level per sweep, toward the sinks the timer finds critical; a tree cell left without a
 //   load is deleted. Above a lone inverter the cell takes its input-complemented twin when the library has one
 //   (XOR2 <-> XNOR2): the inverter leaves the path. The window follows the worst path, so the
-//   next sweep sees other cells: sweeps go on while one gains 0.5% of the total negative slack or 1 ps of the worst.
+//   next sweep sees other cells: sweeps go on while one gains 0.5% of the total negative slack or 0.1% of the
+//   critical path delay on the worst.
 //   Area sweeps. A timed cell outside the window whose slack clears the guard band (the window fraction of the
 //   longest clock period) takes the smallest drive strength that leaves every endpoint at or below the guard where
 //   it was: no negative slack is created or made worse, and nothing moves into the window. Then a buffer there whose
@@ -36,6 +37,7 @@
 // A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
 // definition cell (a region instantiated twice) change together. Without a policy in the inputs
 // (Report_inputs::critical_targets) nothing is selected and nothing changes: there is no second selector.
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -58,7 +60,13 @@ namespace livehd::tmap {
 struct Timing_budget {
   uint32_t per_pin = 0;
   uint64_t minimum = 0;
+  static constexpr Timing_budget bsyn() { return {.per_pin = 1536, .minimum = 64'000'000}; }
+  constexpr uint64_t for_pins(size_t pins) const { return std::max(minimum, uint64_t{per_pin} * pins); }
 };
+
+// Applies only while ranking BSYN mappings. The final winner has its own
+// search for drivers, buffers and area, independent of this choice.
+enum class Candidate_sizing : uint8_t { full, automatic, bounded };
 
 struct Design_size_options {
   uint32_t delay_sweeps = 12, area_sweeps = 2;  // at most
@@ -109,6 +117,18 @@ struct Design_size_options {
   // worst delay in each setup relation, including a clock that passes.
   // Zero keeps the ordinary area_sweeps policy.
   double recovery_margin_percent = 0;
+  // A mapping candidate: visit the limiting paths, leaving area and tree edits to the selected design.
+  bool local_logic = false;
+  bool arrival_credit = false;
+  // In-memory journal shared by competing covers of this invocation, independent of persistent reuse.
+  std::string_view seed_plan;
+  std::string* saved_plan = nullptr;
+  bool joint_timing = false;
+  // Fixed-topology experiment. Number of adjacent drive steps per STA.
+  unsigned frozen_sweeps = 0;
+  bool frozen_handoff = false;
+  bool frozen_sample = false;
+  Candidate_sizing candidate = Candidate_sizing::full;
 };
 
 struct Design_size_stats {
@@ -117,8 +137,25 @@ struct Design_size_stats {
   size_t population = 0, candidates = 0, selected = 0, violating = 0;
   size_t sizable = 0;  // definition cells with more than one drive strength
   uint32_t sweeps = 0;
-  uint64_t trials = 0;
+  uint32_t evaluations = 0;  // times that the whole design was timed from scratch, the first one included
+  uint64_t trials = 0;       // timed changes, those that were timed together count once
   uint64_t timing_work = 0, work_limit = 0;
+  // Cumulative work at the realization boundaries. One batch shares
+  // propagation across disjoint branches with the existing driver sizes.
+  uint64_t distribution_work = 0, bypass_work = 0;
+  size_t bypass_batches = 0, batched_bypasses = 0;
+  timing::fast::Engine::Tree_work tree_work;
+  size_t paths_checked = 0, entered_window = 0, left_window = 0;
+  bool endpoint_window = false;  // early and late clock arrivals differ, and the slacks of the endpoints alone told the window
+  size_t late_endpoints = 0;
+  bool bounded_candidate = false, batch_candidate = false;
+  double elapsed_ms = 0;
+  struct Frozen_stats {
+    size_t visits = 0, moves = 0, reversals = 0, epochs = 0, rejected = 0, retries = 0, evaluations = 0;
+    size_t screened = 0, samples = 0, agree = 0;
+    uint64_t sample_work = 0;
+    double sta_ms = 0, incremental_ms = 0, band_gain = 0;
+  } frozen;
   bool work_limited = false;  // stopped at an edit boundary, final checks still run
   size_t reused = 0, boundary = 0, searched = 0;  // definition cells, independent of occurrence count
   // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
@@ -136,7 +173,10 @@ struct Design_size_stats {
   bool stopped = false;                // the admission refused
   bool reverted = false;               // the final evaluation was worse than the first: every cell is back to its start
   std::string_view lost;  // what was worse then: setup, hold or electrical
+  std::string_view subset_reason;                // a failed check left only a validated subset of the bypasses
   float refused_wns_ps = 0, refused_tns_ps = 0;  // the setup slack with these edits
+  // The end of a log line: `, reverted: hold at WNS -3.250 ps TNS -20.000 ps`. Empty when the edits stayed.
+  std::string refusal() const;
 };
 
 // Size the mapped design `top` of `library` in place. `inputs` are the synthesis report's (Liberty text, constraints,

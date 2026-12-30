@@ -53,12 +53,22 @@ TEST(Si, FactorsUseTheOppositeTransitionLateAndTheSameEarly) {
       fast::Si_window{500, 600, 10},
       fast::Si_window{  0, 100, 10}
   };
+  // The pairs name the nets by their places in a list, where another netlist can have other nets, or none.
   const std::vector<fast::Si_pair> pairs{
-      {0, 1, 2.f},
-      {0, 2, 3.f}
+      {3, 1, 2.f},
+      {3, 0, 3.f},
+      {3, 2, 5.f},
+      {3, 3, 7.f},
+      {3, 1, 0.f}
   };
-  const auto f = fast::si_factors(pairs, w);
-  ASSERT_EQ(f.late.size(), 4u);
+  const std::vector<uint32_t> nets{2, 1, fast::no_index, 0};
+  const fast::Si_coupled coupled{pairs, nets};
+  fast::Si_factors f{std::vector<float>(10, 9.f), std::vector<float>(10, 9.f)};
+  fast::si_factors(coupled, w, f);
+  for (size_t i = 4; i < 10; ++i) {  // no net, one net, no capacitor: skipped
+    EXPECT_EQ(f.late[i], 9.f);
+    EXPECT_EQ(f.early[i], 9.f);
+  }
   // Opposite transitions coincide: the worst case for setup (2x); the same ones never overlap: hold keeps 1x.
   EXPECT_FLOAT_EQ(f.late[0], 1.f);
   EXPECT_FLOAT_EQ(f.late[1], 1.f);
@@ -67,17 +77,17 @@ TEST(Si, FactorsUseTheOppositeTransitionLateAndTheSameEarly) {
   EXPECT_FLOAT_EQ(f.late[2], 0.f);  // no aggressor window
   EXPECT_FLOAT_EQ(f.late[3], 0.f);  // no victim window
   std::vector<float> late, early;
-  fast::si_caps(pairs, f, 3, late, early);
+  fast::si_caps(coupled, f, 3, late, early);
   EXPECT_FLOAT_EQ(late[0], 2.f);
   EXPECT_FLOAT_EQ(late[1], 2.f);
   EXPECT_FLOAT_EQ(late[2], 0.f);
   EXPECT_FLOAT_EQ(early[0], 0.f);
   // Same-direction switching at the same time: hold loses the coupling (0x), setup is unchanged.
   w[1] = w[0];
-  const auto g = fast::si_factors(pairs, w);
-  EXPECT_FLOAT_EQ(g.late[0], 0.f);
-  EXPECT_FLOAT_EQ(g.early[0], 1.f);
-  fast::si_caps(pairs, g, 3, late, early);
+  fast::si_factors(coupled, w, f);
+  EXPECT_FLOAT_EQ(f.late[0], 0.f);
+  EXPECT_FLOAT_EQ(f.early[0], 1.f);
+  fast::si_caps(coupled, f, 3, late, early);
   EXPECT_FLOAT_EQ(late[0], 0.f);
   EXPECT_FLOAT_EQ(early[0], -2.f);
   EXPECT_FLOAT_EQ(early[1], -2.f);

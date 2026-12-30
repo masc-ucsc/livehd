@@ -43,6 +43,7 @@ cc_test(
     copts = COPTS,
     deps = [
         ":pcrs",
+        "//pass/liberty:timing_model",
         "//pass/partition:flatten",
         "@googletest//:gtest_main",
     ],

@@ -37,8 +37,9 @@ inline std::pair<double, double> lef_track_capacity(const physical::Technology& 
 // Standard-cell pins per area that take all tracks of a routing bin when no wire crosses it: one per site, in the unit of
 // `site_area`. The wires share these tracks, so half as many pins leave them half the tracks. Zero, which leaves the pins
 // out, when the first horizontal or the first vertical routing layer above the cell-pin layer is missing or has a pitch
-// above `max_pitch_um`.
-inline double lef_pin_capacity(const physical::Technology& tech, double site_area, double max_pitch_um = .05) {
+// more than max_pitch_tracks times the signal access pitch.
+inline double lef_pin_capacity(const physical::Technology& tech, double site_area, double max_pitch_tracks = 2.25) {
+  const double max_pitch_um = max_pitch_tracks * physical::signal_track_pitch(tech);
   double horizontal = 0, vertical = 0;  // the pitches
   for (size_t i = physical::routing_stack_base(tech) + 1; i < tech.routing_layers.size() && (horizontal == 0 || vertical == 0); ++i) {
     const auto found = tech.layers.find(tech.routing_layers[i]);

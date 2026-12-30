@@ -48,7 +48,8 @@ def search(bits, optional, late=1, fraction=0.20):
     settings = [
         f"synth.liberty={lib}",
         "synth.rcx_rules=",
-        "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees
+        "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees,
+        "synth.fanout.deadline=false",  # nor which loads of a tree stay on its driver
         f"synth.lef={tech},{lef}",
         f"synth.sdc={sdc}",
         "synth.covers=false",
@@ -76,7 +77,7 @@ def search(bits, optional, late=1, fraction=0.20):
             root,
             "--set", "synth.clock.fallback.far_leaf=true",
             # The faster parent trial must also clear the hold reserve.
-            *([] if optional else ["--set", "synth.clock.fallback.hold_ps=15"]),
+            *([] if optional else ["--set", "synth.clock.fallback.hold_percent=0.5"]),
             *[item for setting in settings for item in ("--set", setting)],
         ],
         cwd=root,

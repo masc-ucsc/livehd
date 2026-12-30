@@ -188,7 +188,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
     if (edits.empty() || (!closed && !timing_only)) {
       break;
     }
-    std::vector<std::vector<ph::Wire>> originals;
+    std::vector<Shared_list<ph::Wire>> originals;
     for (auto i : edits) {
       auto& wires = fp.nets[indices[i]].wires;
       originals.push_back(std::move(wires));

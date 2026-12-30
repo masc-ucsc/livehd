@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -11,9 +12,14 @@
 
 namespace livehd::liberty::timing {
 struct Library;
+struct Pin;
 }
 
 namespace livehd::placement {
+// Load ceiling for a routed signal stage, constrained by both Liberty
+// capacitance and the first transition limit reached on any driving arc.
+std::optional<double> plan_load_limit_ff(const liberty::timing::Pin& output);
+
 struct Technology {
   std::vector<std::string> lefs;
   std::string liberty_path;

@@ -89,6 +89,9 @@ for iteration in range(3):
     clock_def = (work/'synth/route/clock.def').read_text()
     reset_clocks = set(re.findall(r'\( (\S*__pcrs_rstf\S*) (?:CLK|CK|C) \)', clock_def, re.I))
     assert reset_clocks, "the routed clock stage must include the new reset pipeline loads"
+    # The SDC times this reset input. Hold repair must see the physical
+    # stages even though they are excluded from the functional report.
+    assert value['qor']['place']['route']['reset_hold_checks'] >= len(reset_clocks), reset_clocks
     timing = json.loads((work/'synth/timing.json').read_text())['designs'][0]
     endpoints = [point['pin'] for point in timing['endpoint_slacks']]
     assert endpoints and not any('__pcrs_rstf' in pin for pin in endpoints), endpoints

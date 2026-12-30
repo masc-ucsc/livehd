@@ -21,6 +21,7 @@ tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 sdc = root / "priority.sdc"
 # In the policy case the early inputs must still fail hold after the
 # last-resort start-net repair unless the repair can spend setup slack.
+# The later clock of the plain trunk needs that much repair.
 # In the other one the late input must have the worst path, by a clear margin,
 # or the search has nothing to compare the gate with.
 early_delay, late_delay = ("0.18", "1.95") if sys.argv[1:] == ["policy"] else ("0.30", "1.85")
@@ -41,6 +42,7 @@ settings = [
     "synth.clock.gate_min_bits=16",
     "synth.clock.tree.leaf_pull=1",
     "synth.clock.tree.after_gr=false",
+    *(["synth.clock.tree.fast_trunk=false"] if sys.argv[1:] == ["policy"] else []),
     "synth.covers=false",
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
@@ -48,7 +50,7 @@ settings = [
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
-    "synth.dr.hold_target_ps=25",
+    "synth.dr.hold_target_percent=0.9",
     "synth.backsynth.clock_balance=true",
     "synth.backsynth.calls=80",
     "synth.backsynth.work=4000000",
@@ -60,6 +62,8 @@ def search(rtl, work, limit, *args, success=True):
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", rtl, "--top", source.stem, "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
+    if not any("fallback.hold_percent=" in item for item in args):
+        cmd.extend(["--set", "synth.clock.fallback.hold_percent=0.5"])
     cmd.extend(item for setting in settings for item in ("--set", setting))
     proc = subprocess.run([*cmd, *args], cwd=root, capture_output=True, text=True, check=False)
     assert proc.stdout.strip(), proc.stderr
@@ -86,7 +90,7 @@ if sys.argv[1:] == ["policy"]:
     assert not keep["physical_hit"] and keep["setup_ps"] > 0 and keep["hold_ps"] >= 10
     assert len(keep["gate_members"]) == 1 and keep["pulse_checks"] == 133
     # Changing only the acceptance threshold must recheck the warm result.
-    strict = search(source, root / "repair", 1, *trade, "--set", "synth.clock.fallback.hold_ps=1000", success=False)
+    strict = search(source, root / "repair", 1, *trade, "--set", "synth.clock.fallback.hold_percent=1000", success=False)
     (failed,) = strict["trials"]
     assert failed["physical_hit"] and failed["reject"] == ["hold"]
     assert failed["sha256"]["route/routed.def"] == keep["sha256"]["route/routed.def"]
@@ -102,7 +106,7 @@ if sys.argv[1:] == ["policy"]:
 
 sv = root / "priority.sv"
 sv.write_bytes(source.read_bytes())
-result = search(sv, root / "compare", 3, *trade, "--set", "synth.clock.tree.skew_hold_margin_ps=10")
+result = search(sv, root / "compare", 3, *trade, "--set", "synth.clock.tree.skew_hold_margin_percent=0.35")
 keep, short, ungated = result["trials"]
 assert result["pass_budget"]["charged"] == 3 and [t["mode"] for t in result["trials"]] == ["keep", "short", "ungated"]
 assert keep["pcrs_hold"]["checks"] == 100 and short["late"] == "late" and short["late_loads"]

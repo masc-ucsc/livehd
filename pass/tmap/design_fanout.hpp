@@ -43,9 +43,13 @@ struct Design_part;
 
 namespace livehd::tmap {
 
+// A path that gains less than this share of the slowest one (Engine::longest_path_ps) did not gain. For the buffers here and for the gate
+// sizes after them.
+inline constexpr float kLeastGain = 1e-4F;
+
 struct Design_fanout_stats {
   std::vector<std::pair<hhds::Gid, hhds::Nid>> realized_cells;  // definition nodes added by virtual data realization
-  uint32_t nets = 0;     // nets of the design over the cap with loads outside the driver's region
+  uint32_t nets = 0;     // nets of the design over the cap with loads outside the driver's region, or timed with branches below it
   uint32_t entries = 0;  // region entries that got a buffer
   uint32_t buffers = 0;  // tree cells added: buffers and inverters
   uint32_t inverters = 0;  // of those, the inverters
@@ -53,13 +57,15 @@ struct Design_fanout_stats {
   uint32_t drivers = 0;    // nets still over the cap after the entries that got a tree in the driver's region
   uint32_t weak = 0;     // nets under the cap whose entries got buffers: the driver was too weak for its loads
   uint32_t splits = 0;   // copies of wiring nodes (a bus read by more instances than the cap) that took a group of its uses
-  uint32_t inputs = 0;  // over-cap primary data bits included in nets
+  uint32_t inputs = 0;   // primary data bits included in nets
   uint32_t resets = 0;  // over-cap reset nets (can include inputs)
   uint32_t outputs = 0;  // output port bits that got a buffer. Not part of `buffers`
   // With `realize`, what the virtual trees promised: compare it with the timing of the built ones.
   float estimated_wns_ps = 0, estimated_tns_ps = 0;
   double estimated_tree_area = 0;
   size_t estimated_buffers = 0;
+  // Of the planned trees of data nets: those with all their stages as planned, and those that a bus or a module shared with other nets did not let.
+  uint32_t as_planned = 0, not_as_planned = 0;
   bool data_chain = false;  // adjacent data stages, even when no new tree is required
   double tree_area = 0;     // of the cells added
   uint32_t bit_splits = 0;  // bus bits read by more instances than the cap, buffered once per group of the bus's uses
@@ -77,6 +83,9 @@ struct Design_fanout_options {
   uint32_t deferred_clock_max = 0;  // CTS budget when clocks remain virtual
   bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
   bool direct_data = false;         // after timed cleanup, retain direct data crossings within the fanout limit
+  // The trees were timed without a stage at each crossing (Report_inputs::virtual_crossings) and built like that. The timing already
+  // chose a stage for every driver that needs one, also for those that cannot grow. A data crossing alone then asks for none.
+  bool planned_crossings = false;
   bool virtual_all = false;         // placement owns realization
   // A data output bit of the design gets a buffer of its own when logic reads the net too. The load of a port is large and its
   // wire long and unknown: neither then slows down that logic. Later steps may remove the buffer where it does not pay.
@@ -135,6 +144,7 @@ Color_fanout color_fanout(const timing::fast::Bound_graph& bound, const timing::
 struct Fanout_audit {
   size_t over = 0, excess = 0, unresolved = 0;
   size_t single = 0, broadcast = 0, virtual_buffers = 0;
+  size_t virtual_data = 0, virtual_reset = 0, virtual_clock = 0;
   std::string error;             // the first rule broken
   std::vector<uint32_t> broken;  // every net that breaks one, in the binding the check ran on
 };
@@ -169,9 +179,10 @@ std::vector<uint32_t> gates_of(const timing::fast::Cell_types& types, const Matc
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
                                   const std::vector<uint32_t>& gate_of, std::vector<bool>* primary_clock = nullptr);
 
-// Per-net caps and mandatory color crossings for unplaced timing. Clocks retain their own flow.
+// Per-net caps for unplaced timing. Clocks retain their own flow. `crossings`: a net that enters another color has a cell of its own there
+// (bound_design_fanout with color_edges). A placement that builds the trees adds none.
 timing::fast::Report_inputs::Data_limits virtual_data_limits(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding,
-                                                             const Match_library& cells, uint32_t data_max, uint32_t reset_max);
+                                                             const Match_library& cells, uint32_t data_max, uint32_t reset_max, bool crossings = true);
 
 // Bound the fanout of the nets of the mapped design `top` of `library` that cross regions, in place. `inputs` are the
 // synthesis report's (the Liberty text is what binds the cells); `cells` is the mapper's view of the same Liberty and

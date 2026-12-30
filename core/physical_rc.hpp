@@ -67,6 +67,7 @@ struct Parasitics {
   std::map<std::string, Virtual_root> virtual_roots{};
   Virtual_root virtual_default{};
   std::vector<std::string> virtual_strengths{};
+  bool virtual_shields = false;  // the realization keeps the urgent loads of a tree on its driver (timing::fast::Tree_order::shield)
   [[nodiscard]] bool has_virtual_buffers() const { return !virtual_roots.empty() || !virtual_default.master.empty(); }
   enum class Stage { placement, synthesis, global_route, detailed_route };
   Stage stage = Stage::placement;
@@ -80,6 +81,8 @@ struct Parasitics {
   }
 };
 std::string serialize_parasitics(const Parasitics& rc);
+// fnv1a64 of that text, which is as large as the design and is not built for it.
+uint64_t hash_parasitics(const Parasitics& rc);
 Parasitics deserialize_parasitics(std::string_view text);
 // Explicit full-precision numeric parsing for exact checkpoint replay. Existing
 // consumers retain the ordinary reader and its historical conversion behavior.

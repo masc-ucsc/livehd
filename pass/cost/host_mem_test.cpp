@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -526,6 +527,59 @@ TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
     _exit(ok ? 42 : 11);
   }
   EXPECT_EQ(42, wait_child(pid));
+}
+
+// Without lhd.ram_host_share only this process and its descendants are measured: also those that another thread started, and
+// their children.
+TEST(HostBudget, TheOwnTreeHasEveryDescendant) {
+  const auto alone = livehd::cost::own_tree_bytes();
+  if (!alone) {
+    GTEST_SKIP() << "no lists of children on this system";
+  }
+  EXPECT_GE(*alone, livehd::cost::process_footprint_bytes() / 2);
+  constexpr size_t kHeld = 64 * kMiB;
+  int up[2], down[2];
+  ASSERT_EQ(0, ::pipe(up));
+  ASSERT_EQ(0, ::pipe(down));
+  const auto hold = [&] {
+    auto* p = static_cast<char*>(::mmap(nullptr, kHeld, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+    for (size_t i = 0; p != MAP_FAILED && i < kHeld; i += 4096) {
+      p[i] = 1;
+    }
+    char c = p == MAP_FAILED ? 'n' : 'y';
+    (void)!::write(up[1], &c, 1);
+    (void)!::read(down[0], &c, 1);
+  };
+  bool ended = false;
+  std::thread starter([&] {
+    const pid_t child = ::fork();
+    if (child == 0) {
+      if (const pid_t grandchild = ::fork(); grandchild == 0) {
+        hold();
+        ::_exit(0);
+      } else {
+        hold();
+        ::_exit(wait_child(grandchild));
+      }
+    }
+    ended = wait_child(child) == 0;
+  });
+  char c[2] = {};
+  EXPECT_EQ(1, ::read(up[0], &c[0], 1));
+  EXPECT_EQ(1, ::read(up[0], &c[1], 1));
+  EXPECT_EQ("yy", std::string(c, 2));
+  EXPECT_GE(livehd::cost::own_tree_bytes().value_or(0), *alone + 2 * kHeld);
+  // The budget is for the whole tree.
+  livehd::cost::set_ram_max_bytes(*alone + kHeld);
+  (void)livehd::cost::refresh_memory_allowance();
+  EXPECT_TRUE(livehd::cost::process_tree_over_budget());
+  EXPECT_EQ(2, ::write(down[1], "xx", 2));
+  starter.join();
+  EXPECT_TRUE(ended);
+  (void)livehd::cost::refresh_memory_allowance();
+  EXPECT_FALSE(livehd::cost::process_tree_over_budget());
+  livehd::cost::set_ram_max_bytes(0);
+  (void)livehd::cost::refresh_memory_allowance();
 }
 
 // The live probe: it reads this process (mine >= own footprint) and the host.

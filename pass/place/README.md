@@ -74,77 +74,87 @@ The automatic core search still runs when no starting value is available.
 
 ### Placement learning
 
-The default `synth.place.learn=auto` compares short placements on the
-first fresh solve, even without a named workdir. The selected placement
-supplies macro and flop starting positions and the boundary contacts.
-The following command
-limits learning to three trials of up to 150 iterations per stage, then runs
-the requested placement and stops at the global router. Supply the usual
-source, technology and timing inputs.
+Where the last placement of the cells starts decides whether a router
+finds room for its wires. The default `synth.place.learn=auto` looks for
+a start with room on the first fresh solve, even without a named workdir.
+It runs no further step of the flow to find out. A trial has two parts:
+
+1. **A quick solve.** Global placement of the cells in at most
+   `synth.place.learn.iterations` iterations (default 500). The density
+   pushes harder than the wires pull from the first iteration, so the
+   cells never collect in a pile. The density grid is coarse enough for a
+   cell to cross the core in that many iterations (128 bins across for
+   500). No timing refines the nets. The cells of generated memories and
+   adders move one by one, not packed into blocks.
+2. **A room check.** One short global route by the real capacities, with
+   the repeaters that long wires will need. The trial lacks room when
+   the tracks over capacity exceed 1% of the occupied gcells, or when more
+   than 5% of these gcells have more cell area than sites. Nets that so
+   short a route leaves open and full pins do not count. A routable
+   placement shows all of these this early.
+
+The full solve starts from the cells of the selected trial. The wires alone
+draw them together from there (the quadratic seed), around the macros of a
+given floorplan or, where there are none, around the flops, which stay in
+place meanwhile. Global placement then spreads all cells again, with a
+density that starts as strong as the pull of the wires. Grid, iterations
+and all other settings are the ones of an ordinary placement. A solve that
+goes on from the spread cells themselves keeps the faults of the quick one,
+and ends with longer wires.
+
+| Design | Trials |
+|---|---|
+| no hard macro, or one | Quick solves of the whole design. A lone macro stays at its legal place, and the boundary pins stay fixed. |
+| every macro fixed by the floorplan | The macro stage itself is the first quick solve. The cells go on from there. |
+| movable macros | A trial arranges the macros, then places the cells around them in a quick solve. Production runs the full macro stage from the best arrangement. |
+
+* The first two kinds rarely need more than one trial. Another one
+  follows only while none before it has room. Learning then tries a density
+  grid twice as fine, other densities for the colors, and another random
+  seed, each on top of the best trial so far. An explicit setting for one
+  of these stays as it is. The seed only places the fillers in the free
+  space of the grid, so that trial needs some. No start helps when more
+  than half of the gcells have more cells than sites. Then one trial is
+  all, unless an earlier run failed from it.
+* `synth.place.learn.trials` limits the number of trials (1 to 4, default
+  4). Zero turns learning off. Set explicitly, it includes placements of
+  fewer than 40 iterations.
+* The trial that lacks fewer tracks wins, then the one with fewer full
+  gcells. Between trials with room the setup deficit and the wirelength
+  decide, provided that both have spread their cells.
+* When no trial has room, the warning `place-learn-room` tells how much
+  is missing and the placement goes on from the best trial. A larger
+  core, a lower density target or wider channels between the macros help.
+* These work limits are deterministic. Elapsed seconds are diagnostic
+  only. The shared placement watchdog (`synth.place.watchdog_s`, default
+  86,400 seconds, zero disables it) fails the run with exit 124 and
+  reports the active stage. It never decides which trials to admit or how
+  to rank them.
+* Explicit macro seeds, arrangement searches, GUI sessions, restarts and
+  separate optimization experiments retain their own flows. A core search
+  learns at its first point. No area retry gets another comparison budget.
+
+The following command limits learning to one trial of up to 300
+iterations, runs the requested placement and stops at the global router.
+Supply the usual source, technology and timing inputs.
 
 ```sh
 --workdir W --set synth.place=true --set synth.place.legalize=true \
-  --set synth.place.learn.trials=3 --set synth.place.learn.iterations=150 \
+  --set synth.place.learn.trials=1 --set synth.place.learn.iterations=300 \
   --until global_router
 ```
 
-* The ordinary plan counts as the first trial. Automatic placement
-  normally uses two trials on small or very large designs, three on
-  medium designs and up to four with eight or more movable macros.
-  On a very large design a fixed bank proposal gets a third slot,
-  and a distinct movable bank start can get a fourth.
-  Runs shorter than 40 iterations and designs without an alternative
-  skip automatic trials.
-* `synth.place.learn.trials=2|3|4` sets the limit explicitly, including
-  on short solves. Zero disables the preliminary comparison. Each
-  probe stage gets at most `synth.place.learn.iterations` GP iterations
-  and never more than its configured length. The full
-  solve keeps its own settings. These work limits are deterministic.
-* With no explicit iteration cap, start with 200 iterations. A fresh
-  macro control can increase that budget to 1,500 before its first
-  IO or macro GP. This requires at least 150,000 components, at least
-  eight movable macros and dataflow affinity between at least half of
-  all possible macro pairs. The journal records `depth_reason`,
-  `affinity_macros` and `affinity_pairs` when this happens. Turning
-  off macro affinity disables that trigger. Explicit caps, including
-  `synth.place.learn.iterations=200`, take precedence.
-* Independent single-threaded placement probes share `lhd.jobs`.
-  The free macro solve comes first. Independent challengers can then
-  overlap its cell placement. Density proposals wait for control
-  pressure. Timing, comparisons and seed selection keep plan order.
-  Centroid placement, explicit chunk memory checks and insufficient
-  CPU or memory headroom keep probes serial. `peak_batch` in each
-  new `place_lessons.json` run counts probes admitted together.
-* `extension_candidate` names the first successful challenger whose
-  setup WNS improves, HPWL drops and estimated routing overflow does
-  not increase when either placement is still settling. A repeat of
-  the control is excluded. This is evidence to consider a longer
-  comparison. It neither awards a win nor spends more iterations.
-  Missing timing or pressure data cannot trigger the signal.
-  To remeasure a saved comparison, set `synth.place.learn=on`
-  with a larger `synth.place.learn.iterations` value.
-* With global routing enabled, legalized frames of up to 30,000 components
-  get a bounded global route for the control and, when one qualifies, the
-  strongest challenger. This includes independently placed small chunks.
-  Larger frames use estimated demand during learning.
-  Short global routes use at most two rounds and cap the queue pops
-  per net at `synth.place.legroute.plan.route_net_pops` (default 2,000)
-  or the smaller positive plan limit. They skip the rescue pass.
-  No area retry gets another comparison budget.
-* Elapsed seconds are diagnostic only. The shared placement watchdog
-  (`synth.place.watchdog_s`, default 86,400 seconds, zero disables it)
-  fails the run with exit 124 and reports the active stage. Interrupted
-  trials cannot supply a winner. A watchdog setting never decides which
-  trials to admit or how to rank them.
-* Cell-only trials can drop the quadratic seed or increase the initial
-  density weight. An extra seeded control, when present, sets a floor
-  on the winning margin. An explicit setting protects the corresponding
-  choice. Explicit macro seeds, arrangement searches, GUI sessions,
-  restarts and separate optimization experiments retain their own flows.
-* With movable macros, the free plan supplies the control. The `fixed`
-  trial holds the same macros in place for a second solve. The `bank`
-  trial fixes two columns of SRAMs facing a common write channel. It
-  must beat both controls and reduce the bus span with enough tracks.
+#### Arranging movable macros
+
+Automatic placement normally uses two trials on very large designs, three
+on others and up to four with eight or more movable macros. On a very
+large design a fixed bank proposal gets a third slot, and a distinct
+movable bank start can get a fourth.
+
+* The free plan supplies the control. The `fixed` trial holds the same
+  macros in place for a second solve. The `bank` trial fixes two columns
+  of SRAMs facing a common write channel. It must beat both controls and
+  reduce the bus span with enough tracks.
 * The `bank-movable` trial uses shared write data to group SRAMs at
   compatible starting locations from the control. It runs macro GP
   with the macros free to move and the usual alignment, snapping and
@@ -154,22 +164,42 @@ source, technology and timing inputs.
   whole-design measurements. A two-trial budget can compare these two
   directly. When both bank alternatives are available, four slots cover
   the free control, fixed replay and both bank trials.
-* Trials use native row legalization and compare legal cell placements.
-  A truncated solve still above twice the target density overflow cannot
-  establish a winner. Setup deficit, wirelength and routing pressure guard
-  the choice. A tie or an unusable control keeps the ordinary plan.
-  A limited routing search failure is evidence of pressure. Only the
-  production global route supplies the final capacity verdict. Learning
-  stops at that stage.
+* An extra seeded control, when present, sets a floor on the winning
+  margin. A truncated solve still above twice the target density overflow
+  cannot win by its wires or its timing. A tie or an unusable control
+  keeps the ordinary plan.
+* With no explicit iteration cap, a fresh macro control can increase the
+  budget of all trials to 1,500 iterations before its first IO or macro
+  GP. This requires at least 150,000 components, at least eight movable
+  macros and dataflow affinity between at least half of all possible
+  macro pairs. The journal records `depth_reason`, `affinity_macros` and
+  `affinity_pairs` when this happens. Turning off macro affinity disables
+  that trigger. Explicit caps, including
+  `synth.place.learn.iterations=500`, take precedence.
+* Independent single-threaded placement trials share `lhd.jobs`.
+  The free macro solve comes first. Independent challengers can then
+  overlap its cell placement. Density proposals wait for control
+  pressure. Timing, room checks, comparisons and seed selection keep plan
+  order. Centroid placement, explicit chunk memory checks and
+  insufficient CPU or memory headroom keep trials serial. `peak_batch` in
+  each new `place_lessons.json` run counts trials admitted together.
+* `extension_candidate` names the first successful challenger whose
+  setup WNS improves, HPWL drops and estimated routing overflow does
+  not increase when either placement is still settling. A repeat of
+  the control is excluded. This is evidence to consider a longer
+  comparison. It neither awards a win nor spends more iterations.
+  Missing timing or pressure data cannot trigger the signal.
+  To remeasure a saved comparison, set `synth.place.learn=on`
+  with a larger `synth.place.learn.iterations` value.
 
 #### Learning density by color
 
 A color's placement density is its standard-cell area divided by its
-reserved area. Lowering the target gives that color more room. The control
-samples estimated routing demand divided by available tracks at each
-cell center. It uses the busier routing direction and keeps demand above
-capacity in the average. This RUDY estimate guides the experiment. Only a
-global route can establish whether the assembled placement routes.
+reserved area. Lowering the target gives that color more room. A control
+without room samples estimated routing demand divided by available tracks
+at each cell center. It uses the busier routing direction and keeps demand
+above capacity in the average. This RUDY estimate guides the experiment.
+Only a global route can establish whether the assembled placement routes.
 
 Each density experiment needs at least **2,000 standard cells per group**.
 A large color can stand alone. Smaller colors join neighbors in the same
@@ -180,9 +210,9 @@ own identity and area reservation.
 
 | `synth.place.learn.color_density` | Area policy |
 |---|---|
-| `auto` | Try the local allocation first, then a distinct cross-chunk proposal if the trial budget permits. |
-| `local` | Redistribute area among colors in each chunk, keeping that chunk's total reservation. |
-| `replan` | Redistribute area across chunks while keeping the total reservation for the design. |
+| `auto` | When the control lacks room, try the local allocation first, then a distinct cross-chunk proposal if the trial budget permits. |
+| `local` | Always redistribute area among colors in each chunk, keeping that chunk's total reservation. |
+| `replan` | Always redistribute area across chunks while keeping the total reservation for the design. |
 | `off` | Skip the density experiments. |
 
 Each proposal changes a group's reservation by at most 5%. The placer
@@ -193,7 +223,11 @@ macro home where the planner cannot cut a rectangle for every member,
 the control leaves logic free across the home. The density proposal
 divides the home into soft logic seed rectangles independent of the
 macro shelves. These are initial positions. Hard macro footprints and
-chunk boundaries still constrain legalization. The planner
+chunk boundaries still constrain legalization. In `auto` mode only the
+trials with other densities start their cells in the reservations of
+their colors, because a start without them gives shorter wires. With
+`local` or `replan`, and with movable macros, every trial does, so that
+the densities are the only difference between them. The planner
 keeps compatible cut nets together when the endpoints, chunk shapes and
 perimeter locations still match. It recomputes contacts on changed cuts.
 Explicit floorplan guidance takes precedence.
@@ -233,18 +267,28 @@ and the final handoff checks the placed rectangles. A chunk that runs out
 of space must be replanned before any of its members can use another
 chunk's space.
 
-The winning legal cell trial supplies the flop positions. Hard macros
-take their positions and orientations from that trial's macro frame.
-The quadratic initializer holds these seeds while relaxing the other
-cells. The normal GP then releases the flop and macro anchors.
+A cell that the flow inserts (a buffer, a clock buffer, a tie cell) belongs to
+a home only when all cells on its nets do. One between two homes, and one that
+leads to a port or to a fixed macro, may stand anywhere. The plan holds all tie
+cells as one group, but only for their area: each of them stands beside its
+loads. Cells that leave an overfull routing tile look for room in their own
+home.
 
-* With multiple hard macros, production runs full macro placement with
-  the usual alignment, snap and legalization options. Even a fixed
-  learning trial supplies movable starts. The full cell solve fixes
-  the resulting SRAM locations and starts from the macro solve's cell
-  positions.
-* A block with no hard macro or a single hard macro goes directly to full
-  cell placement. A lone macro stays at its legal learned location.
+* Without macros, the selected trial supplies the positions of all cells.
+  The quadratic initializer holds the flops while relaxing the other cells,
+  and GP then releases them. A lone macro stays at the legal location that
+  the trial gave it.
+* With fixed macros, the kept trial is the macro stage, so that work is
+  not repeated. The quadratic initializer relaxes all its cells around the
+  macros.
+* With movable macros, the winning cell trial supplies the flop
+  positions. The macros take their positions and orientations from that
+  trial's macro frame. The quadratic initializer holds these seeds while
+  relaxing the other cells. The normal GP then releases the flop and
+  macro anchors. Production runs full macro placement with the usual
+  alignment, snap and legalization options. Even a fixed learning trial
+  supplies movable starts. The full cell solve fixes the resulting SRAM
+  locations and starts from the macro solve's cell positions.
 * The selected IO coordinates stay fixed during GP. Saved chunk contacts
   are applied together when the homes, cut nets and perimeter positions
   match. A changed interface can be planned again. Final pin preparation
@@ -257,17 +301,32 @@ restores the learned point, it also restores its starting geometry.
 A named workdir keeps the last eight measurements in
 `W/place_lessons.json`, including unfinished attempts. The journal records
 the choices, costs, legal poses, routing bottlenecks, changes from the
-control and the selected plan's production outcome. `seed_def` stores the
-selected macro, flop and pin coordinates. For a partitioned design,
-`chunk_trials` records local choices and `chunk_plan` stores membership
-and contacts. Inspect `learned_seed.json` in the active stage directory
-for the counts used in production. A compatible automatic rerun reuses
-the seed and skips the comparison. A changed design can use matching
-bank connectivity and geometry to prioritize a fresh comparison. A failed
-global route disqualifies the stored seed. Use
-`synth.place.learn=on` with a named workdir to measure again.
-`synth.place.learn=off` ignores the journal and calibration.
-`lhd.incremental=false` starts with no prior observations.
+control and what became of the selected plan. `room` in a trial is the
+result of the room check and `capacity` its details. `seed_def` stores the
+selected macro, flop and pin coordinates of a design with movable macros.
+For a partitioned design, `chunk_trials` records local choices and
+`chunk_plan` stores membership and contacts. Inspect `learned_seed.json`
+in the active stage directory for the counts used in production.
+
+A compatible automatic rerun skips the comparison. It reuses the stored
+seed, or repeats the selected quick solve when no macro can move, for a
+selected color density after its control.
+A start whose placement failed is not used again by the same command while
+there is another one. It failed when its global route did, or when the run
+stopped with an error. File errors and a lack of memory do not count. The
+next run then tries the remaining starts, also when the record of
+difficulties below has added options to it. With such other options the
+failure decides only between starts with the same room.
+
+A restart behind the netlist (`--from fp_plan.frame`) repeats the recorded
+placement, whatever became of it. A restart at `fp_plan.boundary_resynth`
+does so too, unless the last placement failed or the command asks for
+another one. Then it measures the trials again.
+
+A changed design can use matching bank connectivity and geometry to
+prioritize a fresh comparison. Use `synth.place.learn=on` with a named
+workdir to measure again. `synth.place.learn=off` ignores the journal and
+calibration. `lhd.incremental=false` starts with no prior observations.
 
 #### Area and routing calibration
 
@@ -298,7 +357,7 @@ Hold never ranks trials.
   measured points on either side and respects the search bounds and
   `synth.place.area_restarts`. Restoring a previous winner can cost another
   placement and route. Trials compare setup deficit first, then die area.
-  Set `synth.place.learn.area_um2` to a positive soft die area budget
+  Set `synth.place.learn.area_inverters` to a soft die area budget in inverter footprints
   to favor additional setup margin within that budget. The default is zero.
 * Each color records crowded cells, busy tracks, maze use, detours and
   failed pins. Placement blocks supply a fallback for cells without a
@@ -332,6 +391,113 @@ invocation keeps synthesis reuse but bypasses completed physical replay
 so that it can measure the new placement. Without a matching profile, ordinary automatic placement can still read
 the selected point from `place_search.txt`. A forced `synth.place.tune=on`
 search starts from the configured range even with a saved profile.
+
+#### The record of difficulties
+
+A placement with a named workdir writes `W/place_difficulties.json`: what each
+run struggled with, and what to change the next time. The next run in the same
+workdir reads it, and so can a person or an agent. Without the file a run
+places as if this feature did not exist. A clean run leaves only its line in
+`runs`. At its end a failed run names the file, how many places fell short, and
+what the next run of the same command tries.
+
+```json
+{
+  "runs": [
+    {"run": 1, "options": {"synth.place.density": "0.7"}, "applied": [], "stage": "global_route",
+     "verdict": "failed", "places": 212, "effort": {"gate_rounds": 3}, "result": {"overflow_tracks": 940}}
+  ],
+  "difficulties": [
+    {"id": 1, "kind": "route_v", "status": "open", "need": 61, "have": 48, "unit": "tracks", "places": 212,
+     "where": "between u_mem0 (left) and u_mem1 (right), 13.30 um apart", "short_um": 3.6,
+     "box_um": [110.2, 40.1, 121.4, 96.0], "colors": ["core.lsu"], "nets": ["req_addr[3]"], "runs": [1], "got_past": false}
+  ],
+  "adjustments": [
+    {"id": 1, "status": "proposed", "source": "flow", "options": {"synth.place.spread": "core.lsu"},
+     "reason": "more room for the pins and cells of the colors in the worst places", "for": [1]},
+    {"id": 2, "status": "proposed", "source": "flow", "options": {"synth.place.macro.channel_tracks": "16.902"},
+     "reason": "between u_mem0 (left) and u_mem1 (right), 13.30 um apart: 61 tracks for 48", "for": [1]}
+  ]
+}
+```
+
+**Runs.** The last eight, each with its placement options, the stage it reached,
+its verdict, counts of effort and the result. `unfinished` is the verdict of a
+run that was stopped, still runs, or ended with an error behind the placement.
+A core search leaves the places of its last point when it finds none that
+passes. `recipe` stands for the design and the options, files by their content.
+
+**Difficulties.** Neighboring places of one kind are one entry, with the need
+and the capacity of its worst place. A run lists at most 32 and counts the rest
+in `not_listed`.
+
+| kind | found by | recorded when |
+| --- | --- | --- |
+| `route_h`, `route_v`, `density`, `pins`, `hard_pins` | the gate | a gcell is over its real capacity in tracks, sites or pins |
+| `unconnected`, `no_repeaters` | the gate | nets have no global route, or a failed plan left nets without buffers |
+| `wires` | global placement | the wires end 1.75 times longer than when half of the overflow was gone |
+| `stall` | global placement | the overflow ends above twice `synth.place.stop_overflow` |
+| `open`, `rule` | the detailed router | a net stays open, or a design rule is violated |
+| `rip_up` | the detailed router | more than 1% of the nets were ripped up. Its place is where most searches gave up |
+
+The status `open` is that of a place that the last run which got that far still
+had. `resolved` did not come back. `excess` adds up the shortage over all
+`places`, so that entries can be compared. `got_past` tells whether the run
+passed in spite of it. `short_um` is how much wider a channel between two macros
+would have to be. When the floorplan fixes the macros, the run also prints it as
+a warning. `Difficulties::places()` gives other code the places of a plan
+without the file.
+
+**Adjustments.** Each is a set of options for the next runs. An `active` entry
+applies until someone sets it to `off`, also after a change of the design. An
+option on the command line always wins, and what a person or an agent wrote wins
+over what the flow wrote. When a run fails, the flow adds its own proposals, the
+cheapest first:
+
+1. Stop the global placement before the wires grow.
+2. More room for the colors in the worst places (`synth.place.spread`). The
+   `effort` of a run counts the cells with these colors as `spread_cells`, and
+   all cells with extra room in the global placement as `padded_cells`.
+3. A wider macro channel. All macros get it, so a generated core grows. One step
+   costs at most a tenth of the die area. With a given die or core this is the
+   second proposal. With a given floorplan the flow neither proposes nor adds
+   it, because the macros stay where they are.
+
+`recipe` names the failed settings, as in `runs`. What these settings tried in
+vain is not proposed again. When more than half of the gcells are over their
+sites, only a larger core helps. The run then proposes nothing, warns, and
+`result` has the missing share as `sites_short`.
+
+The next run with the same command does not repeat the failure. It takes the
+first proposal that has not failed, and the log names the options that it adds.
+Its last placement decides. If it passes, gets further or has a tenth fewer
+places left, the proposal becomes `active`, otherwise `off`. It stays `proposed`
+when the run says nothing about it: it ended behind an earlier stage than the
+one that failed, or no cell has one of the colors. `result` has the numbers.
+When nothing is left to try, a warning names the run that is being repeated.
+
+To edit the file, change `status` or add an entry with your own `source`:
+
+```json
+{"status": "active", "source": "agent", "options": {"synth.place.halo_tracks": "2.5"}, "note": "pins of u_mem1 face the wall"}
+```
+
+The flow never changes or removes what others wrote, unknown fields included.
+It only sets `result`, and an `id` if there is none. An entry with an option or
+a value that no run can take is skipped as a whole, with a warning. A file that
+is not valid JSON is ignored with a warning, and moved to
+`place_difficulties.json.broken` when the run writes its own record.
+
+`synth.place.learn=off`, `lhd.incremental=false`, a session with the GUI and its
+replay do not follow the file, but still write it. A run that restarts behind
+the first placement step repeats the adjustments of the run that it continues.
+With other options it gets a line of its own. Decisions use counts only, so the
+same file and the same command always give the same options. Another top or
+source file makes another command, and so does an edited constraint file,
+library or floorplan. An edited source does not: remove the file after a large
+change of the design.
+
+#### Other learning modes
 
 Two independent learning modes also default to `auto`. Each consumes
 matching history, `on` also saves it, and `off` ignores it.
@@ -455,9 +621,10 @@ Load each file with `read_spef` after linking its matching design. The
 physical snapshots use DEF net and instance names. Reusing the routed
 netlist for earlier stages can leave pins unmatched after buffer insertion.
 Only nets with a modeled driver participate.
-For an external placement timing check, use
+For an external placement timing check, a placement-only run can use
 `synth.place.virtual_data_buffers.realize=true` to include the buffers in
-the DEF. An external timer cannot reconstruct LiveHD's virtual repeaters.
+the DEF. When routing is enabled, use the accepted GR or DR snapshot.
+An external timer cannot reconstruct LiveHD's virtual repeaters.
 
 All three physical stages can use `synth.route.timing_coupling` for ground
 and per-neighbor capacitance per micron. For a layer without a profile,
@@ -710,6 +877,25 @@ and the project switches to the new plan after a successful update. The lower-le
 to reopen the plan with its accepted edits. On finishing the plan, the project publishes the new
 worker packets and switches the same browser tab to the chunk placement controls. `lhd synth chunk gui` opens those controls
 directly. Add `--gui-no-open` alongside `--gui` to work over the agent socket without launching a browser.
+
+### Homes around fixed macros
+
+Without fixed macros a home comes first and its rectangle follows: hierarchy and nets decide what belongs together, then the
+planner looks for rectangles that hold it. A macro that an imported floorplan fixed cannot follow its home. When a plan with several
+homes has such macros, the order is the opposite one (`chunk_cut.cpp`): the core is cut, and the colors go where their nets pull them.
+
+* A fixed macro is an obstacle. It keeps its place and belongs to no home, its area is not available to the cells, a wall may cross it,
+  and its pins pull colors like the pins of the die do. The plan lists it with `"obstacle": true` in the home that holds its center.
+* A cut goes across the longer side and divides the load evenly, to 10%. The load is the memory of a worker, or the area with
+  `synth.place.chunk.area_weight=1`. The colors start in the order in which their nets hold them along that axis. Then they
+  change sides one at a time while that makes the wires shorter. A color is never divided.
+* The wall stands where the free area on both sides is in proportion to the logic on them, so every home is equally full. The clearance
+  around a fixed macro is not subtracted.
+* `synth.place.chunk.target` gives the number of homes. The memory limit `lhd.ram_budget_gb` can ask for more: when the indivisible
+  colors leave a home over the limit, the plan tries one home more, up to twice the number that the memory needs on paper.
+
+The record of such a plan has `"core_cut": true`. A job exported with `synth.place.chunk.run=export` or `feedback` places its own
+memories again, so these are members of their home like movable macros. The other fixed macros are obstacles there as well.
 
 ### Live search on isolated workers
 
@@ -1015,7 +1201,8 @@ allowance on the worst net stress first. Once setup is met, `final_plan.repair_e
 `synth.place.growth.electrical` (default 0.3) of extra cell/area allowance on top of `synth.place.growth`, usable only
 by nets that break an electrical limit; while setup still fails electrical trees stay within `synth.place.growth`, so
 they cannot take the room the timing repair loop needs. The repeaters planned at the global route have the extra
-allowance, too. It also grows with the hard macros, by `synth.place.growth` times their area: the wires between and
+allowance, too, and so do the trees of a flow that builds them after GP. Those then count in the baseline, as the
+trees of a synthesized netlist do. The allowance also grows with the hard macros, by `synth.place.growth` times their area: the wires between and
 around memories are as long as the core is wide, however small the logic is. Measured on HighTide (virtual buffers on, OpenSTA): litepci WNS
 +258 -> +1041 ps, max-slew violations 7.9k -> 5.9k, max-cap 492 -> 158 (cells +12%, HPWL +28%); liteeth +98 -> +152 ps,
 slew violations 534 -> 118; litedram slew violations 339 -> 207; sha3 +220 -> +235 ps; minimax +65 -> +2 ps (LiveHD's
@@ -1030,7 +1217,9 @@ delay and drive resistance, and area. The planner generates Steiner and spatiall
 bounded-fanout spatial backbone for wide nets. A rejected deep tree does not set the wire budget for alternatives.
 The planner picks drives bottom-up by required time with the Elmore delay over each branch's Steiner tree,
 splits the root when the original driver would break its own cap/fanout limit, and rejects
-trees beyond `Buffer_limits` (cells/area of the growth allowance left). It only proposes: callers apply the tree and
+trees beyond `Buffer_limits` (cells/area of the growth allowance left). Among alternatives whose required times are
+within `Buffer_limits::tie_ps` of the best (0.2% of the critical path delay in the repair) it takes the smallest one.
+It only proposes: callers apply the tree and
 accept it with fresh STA. `LHD_STEINER_TRACE=<n>` explains every rejected candidate on nets of at least n loads, and
 `LHD_STEINER_DUMP=<file>` records the inputs of a failed plan for `//pass/place:steiner_replay_test`.
 
@@ -1094,8 +1283,8 @@ edits. Its inventory is computed once per batch and updated after successful edi
 It also reports the constant-cell subset by Liberty master, including its baseline
 and area. Tie cells are never charged: a design with many constant pins would have
 no allowance left before repair starts. Tie creation indexes existing cells and
-prior tie positions once; ownership (one pin, or a group of neighbouring inputs of
-a macro), names and connectivity are the same on fresh and reused runs.
+prior tie positions once; ownership (one pin, or a group of neighbouring inputs), names
+and connectivity are the same on fresh and reused runs.
 The repair diagnostic initializes its baseline from the supplied mapped graph.
 
 One automatic batch is allowed: either before placement using saved final
@@ -1312,10 +1501,11 @@ exists, so its buffers' loads end up scattered and global placement cannot
 untangle them (HighTide: 1.4-2.5x OpenROAD's HPWL with the trees, 1.06-1.3x
 without). With virtual buffer trees the cleanup above converts every tree into
 one *virtual node* instead of keeping wide trees whole
-(`buffer_cleanup.max_fanout` then does not apply). This is about trees that only
-keep a fanout limit. The ones that BSYN built for timing stay real cells, and only
-what the placement adds itself is virtual until the global route.
-`synth.place.virtual_data_buffers.realize=false` keeps those virtual too:
+(`buffer_cleanup.max_fanout` then does not apply). With the default `auto`
+policy, BSYN already models the data loads with virtual trees. Placement can
+regroup those loads as the estimated wire lengths change. The accepted global
+route determines the final branches. Existing timed cells from an imported
+netlist or a request for early realization retain their protection.
 
 - **Representation.** The tree's root driver, its final loads and the mapper's
   fanout cap (`synth.fanout.max`) plus the root buffer's master, keyed by the root
@@ -1350,7 +1540,12 @@ what the placement adds itself is virtual until the global route.
   a net of its own with that load has behind it (`Wire_sharing`, as for every
   other net), capped at its share of the direct wire delay: a long wire with
   planned repeaters takes as long as with those repeaters in it. A root within
-  its limits stays direct, as the expansion usually leaves it. Correlation on six
+  its limits stays direct, as the expansion usually leaves it. By default the
+  timer then keeps the late loads of a tree on its driver, as the global-route
+  plan does, next to the first branches or to one stage for all the others. A
+  net on the critical paths that needs no tree can get that stage as well, also
+  one that is there only after others got faster (`Wire_model::virtual_order`,
+  `synth.fanout.deadline=false` times balanced trees only). Correlation on six
   HighTide designs (estimated against realized worst root-to-sink delay of the
   expanded nets): median ratio about 1.0; about 40% of the expanded nets come out
   optimistic, mostly small ones the expansion's stricter lumped test expanded
@@ -1370,8 +1565,9 @@ what the placement adds itself is virtual until the global route.
   independent under `synth.clock.icg_fanout`.
 - **When data buffers stay virtual** (`synth.place.virtual_data_buffers.realize`, default
   `auto`). Realization is late: on the stable global route
-  (`virtual_buffers.after_gr`), or on request. A full placement without that
-  step (`synth.route` off, or `after_gr` off) keeps every tree virtual to the
+  (`virtual_buffers.after_gr`), or by the expansion below in a routed run
+  without that step, or on request. A full placement that no routing follows
+  (`synth.route` off) keeps every tree virtual to the
   end: no expansion after GP, no buffer repair (`Options::hold_buffers`, read
   through `preparing_buffers()`), and the repeater model on by default, so
   every data net over the fanout cap or with a long Steiner branch is timed as
@@ -1380,20 +1576,111 @@ what the placement adds itself is virtual until the global route.
   `virtual_strengths`, persisted with the RC and in the `signoff.timing` entry),
   and `timing.json` times it the same way and says so in
   `designs[0].virtual_buffers` (`"estimate": true`, roots, nets timed as
-  trees): a timing estimate never forces routing. `realize=true` restores the
-  expansion below; `synth.timing.engine=opentimer` has no virtual model (a
+  trees). A timing estimate never forces routing. With routing enabled, an
+  SDC or `realize=true` cannot build data buffers in the placement seed.
+  An intermediate `--emit-dir synth-lg:DIR` builds and sizes a private copy.
+  With routing disabled, `realize=true` requests the expansion below.
+  `synth.timing.engine=opentimer` has no virtual model (a
   warning says so).
+- **Local sizing and signed clock requests.** Local sizing (automatic for
+  constrained BSYN with virtual data loads) hands over cells that were only
+  sized along the worst paths of an estimate. The placement sizes the whole
+  netlist on its own wires, in up to three rounds. With outstanding arrival
+  requests it takes a single round along the paths. Each global-route
+  revision can strengthen urgent branches and recover room on other trees.
+  The flow tries up to `synth.place.virtual_buffers.replan` revisions
+  (default four). If all paths clear the timing window, only a smaller
+  plan can win. A revision is judged with the tolerances of the rounds
+  described under **Rounds** below, so a gain is not lost to noise in the
+  estimated wires, with two differences. Any saving in area counts when
+  the time stays the same. A hold slack that was met stays met, and one
+  that fails may lose 1% of the period, or a quarter of what the worst
+  setup slack gains. Stable trees skip subsequent proposals until timing
+  inputs or contested tiles change. The existing site and track checks
+  still apply. With an incremental timer the GR drive search starts on
+  the worst path, tries up to 128 individual changes and keeps at most 32
+  for a full timing check. Each trial sees the input loads of the
+  earlier choices. When the check refuses the batch its later half goes,
+  until one passes. The cells of such a frame stand on no site yet, so a
+  wider one fits where the density check of the global route leaves the
+  sites for it. Without local sizing a cell needs free sites beside it on
+  a row, so hardly any gets wider, and a batch may make nothing worse.
+  With local sizing and a known clock the longest path of all refuses no
+  batch. Where only slacks are known and no period, it may grow by what
+  the worst slack gains.
+  `gr_resize.json` separates timer trials, batch sizes, rejected checks
+  and WNS changes, and `crowded` counts the changes without free sites.
+  Without the timer a rejected batch of more than four changes gets one
+  retry with its first four.
+  At realization, each stage of a tree is timed once with all its changes.
+  A stage that takes more area has to win at least as large a share of the
+  missing setup time, or of the delay of the worst path, as it adds to the
+  area. A tree that the revision before had as well keeps what was found
+  for it while its slacks stay within 1% of the period of those it was
+  tried at.
+  `tree_size.json` distinguishes the number of local trials
+  and provisional changes from the accepted resizes and bypasses, and
+  `kept_trees` counts the trees that needed no trial.
+  `deferred_setup` counts leaf removals that pass local electrical checks
+  with an unchanged driver and positive slack outside the critical window.
+  These share the extracted frame's setup check. A critical path or a
+  changed driver also gets a setup check during the local trial.
+  When checking a bypass after a register or a cell with several outputs,
+  use the connected output's drive and limits. The master stays fixed. Check
+  hold on the extracted batch so a trial does not trigger an early timing
+  walk for every edited driver. The changes of a
+  batch are judged like a revision with the same goal. A pin speaks against
+  the trees behind it when its hold slack falls below -1% of the period (or
+  by 10% of the period where it fails already) or its electrical trouble
+  grows. Behind a check are all nets from its data input back to the launch
+  cells, through any other cell and wiring, but never through a clock that
+  logic reads. Every tree with a changed cell
+  that drives or loads one of these nets goes back, each driver change with
+  its branches, and the rest is timed again, up to four times. A pin that only
+  lost setup slack or exceeds a limit speaks against the trees at its own net,
+  and against those behind it when nothing else tells which one it was. When
+  all this tells no tree from the others the later half goes. The last batch that
+  passed as a whole stays when the smaller ones lose setup time again.
+  After the real tree is built, `synth.place.path_size=auto` sizes the worst
+  paths as long as it pays, with local sizing and late data realization. An
+  explicit count is a limit and zero disables the trials. Route repair re-extracts displaced
+  nets and the coupling neighbours at both the old and new wire locations.
+  `synth.clock.tree.schedule=true` independently enables signed clock
+  requests. PCRS tries compatible same-site gate strengths and leaf drives
+  before extra delay. A leaf without a driver of the strength asked for keeps
+  its ordinary one. Explicit leaf settings take precedence. Pins with a
+  synthesis credit get leaves of their own only when that tree is better than
+  the ordinary one. With these leaves or without, the requests move no clock
+  pin by more than `synth.clock.tree.skew_period_fraction` of its period. The
+  arrival windows that follow have limits of their own. An edit may not take
+  away the check of a clock pulse, or make a pulse fall below its limit. A
+  pulse that has no usable limit before the edit does not refuse it. The
+  option includes `synth.clock.tree.window_split`, which is on by default as
+  well. The `useful_skew` object in `pcrs_clock.json` lists requests,
+  measured arrivals, unmatched synthesis credits and launch insertion at
+  failing outputs. `unbalanced_setup_ps` is the setup slack of the tree as
+  planned, `schedule_setup_ps` after the signed schedule and `window_setup_ps`
+  after the arrival windows. `window_splits` counts the divided leaves.
+  Times in that object are in ps. The schedule never shifts a port.
 - **Expansion.** `expand_virtual_buffers()` runs once global placement has
   converged, before timing-driven placement and repair, when the flow realizes
-  the buffers there (`virtual_data_buffers.realize=true` without the global-route
-  realization). A recorded root whose net
+  the buffers there: in a routed run without the global-route realization
+  (`after_gr` off, or no gate with the real capacities), and with
+  `virtual_data_buffers.realize=true` in a run without routing. Up to this step
+  the repeater model of a routed run times the trees. A recorded root whose net
   still has more loads than the fanout cap *and* is electrically overloaded
   (placed wire RC plus sink pins against the driver's Liberty max_capacitance and
   a lumped 10-90% slew estimate against max_transition) gets a tree from repair's
   timing-aware planner (sink positions, drive ladder, required times). When that
   planner finds nothing to split although the net is overloaded -- a timer that
   misses the far sinks' slew -- the mapper's fanout- and capacitance-bounded
-  spatial tree (`plan_buffers`) is built regardless. Nets within limits stay
+  spatial tree (`plan_buffers`) is built regardless. No step of the router holds
+  `synth.fanout.max`, so every data net over it is split as well, also one that
+  its driver could carry (`virtual_buffers.route_fanout` sets another limit). Later
+  repair and resynthesis may join sinks, so `final_plan.fanout` splits what they
+  brought over the limit (`fanout/virtual_buffers/report.json`).
+  Reset nets keep `synth.fanout.reset_max`, the limit of the trees that PCRS
+  built, and trees that synthesis built keep their stages. Nets within limits stay
   direct; timing-driven repair may still split them. Expansion is mandatory, not a
   timed trial. New cells are legalized by the single-cell ECO and the result is
   re-timed; `virtual_buffers/report.json` records roots, expanded nets, buffers,
@@ -1411,10 +1698,21 @@ what the placement adds itself is virtual until the global route.
   A faster tree may stand in tiles that are full by themselves, because the
   legalizer uses the room of the tiles around. The density windows decide
   whether there is room. It may not take a track that is missing.
-  A net off the critical paths gives a quarter of its slack for room, as far as
-  that slack is more than the critical nets have. It does without repeaters when
-  its source may drive all of it alone. Otherwise each stage takes the smallest
-  strength that still arrives in time. Each net counts its slack alone, so the
+  In a net that stays critical with either tree the sinks wait for each other,
+  as long as all of them together do not fall further below the critical nets.
+  A limit that both trees miss decides nothing when the difference is below 1%.
+- **Too little room.** The first plan of a verdict does not look at the density
+  windows. When it fills one beyond the limit, a second plan fits every stage to
+  the room around it. There the nets choose in another order: first the one that
+  is worst when its source drives it alone. The measured slack cannot tell,
+  because it assumes that the net gets its tree. A search by slack that finds no
+  room is repeated beside the full tiles. In a revision the trees that stay or
+  give room come before those that shall get faster.
+- **Time for room.** A net off the critical paths gives a quarter of its slack
+  for room, as far as that slack is more than the critical nets have. It does
+  without repeaters when its source may drive all of it alone. Otherwise each
+  stage takes the smallest strength that still arrives in time. Each net counts
+  its slack alone, so the
   long nets of one path can give more together than the path has. The rounds
   below measure the plan and take that back. Each round for room asks for a
   quarter of what is left, so a net that gives every time ends with less than a
@@ -1422,37 +1720,45 @@ what the placement adds itself is virtual until the global route.
 - **Rounds.** The first plan is made with estimated trees. Then
   `synth.place.virtual_buffers.replan` (4) rounds realize a plan, time it and
   plan again (`buffer_rounds.hpp`). Every net keeps its tree and its way through
-  the stages, except the nets that a round is for. Up to 4 rounds are for time:
-  a net that misses its time is planned again and takes the new tree when that is
-  faster. The search by slack stays with the critical nets. Up to 4 more rounds
-  are for room: nets off the critical paths give slack for fewer and smaller
-  repeaters. A plan replaces the best one so far when its realized setup timing
+  the stages, except the nets that a round is for. With local sizing each round
+  is for time and room together, as described above. Without it up to 4 rounds
+  are for time: a net that misses its time is planned again and takes the new
+  tree when that is faster. The search by slack stays with the critical nets. Up
+  to 4 more rounds are for room: nets off the critical paths give slack for fewer
+  and smaller repeaters.
+  A plan replaces the best one so far when its realized setup timing
   is better, or when it is about the same with at least 1% less repeater area.
   A difference of 0.05% of the period is none, and for the total neither is 0.2%
   of it or 1% of the period. Losses count from the best slack of all plans so
   far, so that small ones do not add up, and a clock that was met stays met. Only
-  a faster plan may lose hold slack, up to 50 ps and a tenth of the period,
+  a faster plan may lose hold slack, up to 5% of the critical path delay,
   because hold is repaired on the routed wires. More electrical trouble needs a
   gain of at least 1% of the missing setup time. After a refused plan the nets
   that it made worse keep the tree they had. A plan that lacks tracks or room in
   a gcell is not realized. It is made again, and the changed trees in those
-  places keep their old form. With `--stats` the log shows each round (`late
-  buffer plan: revision ...`).
-- **Sizing of the worst paths.** `synth.place.path_size` (0, off) is the most
-  trials of a last sizing step on the delivered frame, with the built clock and
-  the realized buffers (`global_router.path_size`, `size_worst_paths`). It
+  places keep their old form. With `--stats` the log shows each round with its
+  setup and hold slack, the pins over a limit, the repeaters and the area
+  (`late buffer plan: revision ...`).
+- **Sizing of the worst paths.** `synth.place.path_size` bounds a last sizing
+  step on the delivered frame, with the built clock and the realized buffers
+  (`global_router.path_size`, `size_worst_paths`). A count is the limit of its
+  trials, 0 disables it. `auto`, with local sizing and data realization after
+  GR, ends after 150 trials in a row without a gain, or when the trials have
+  timed 1000 pins and arcs per cell of the design (`Whatif::work()`), because
+  one trial can cost a hundred times as much in one design as in another. It
   takes the worst endpoint and tries each gate and register of its path one
   strength up and down in the incremental timer. It applies the changes that
   help, best first, each measured again on top of the others and refused when
   it adds a slew, load or fanout violation. It goes on with the endpoint that
   is worst then, and ends when no path within 5% of the worst one gains any
   more. The full timing confirms the whole, also for hold, or drops the later
-  half until it does. `place/path_size.json` has the counts.
+  half until it does. `place/path_size.json` has the counts and the reason.
 - **Sizing at global-route realization.** With placement sizing enabled,
   the real split nets supply the load for each new stage and its driver.
   A leaf can be bypassed together with a change in parent drive strength
   when the combined fanout fits the driving region and the Liberty cell.
-  A stage that needs to stay can take a stronger master. The trial refreshes
+  A stage that needs to stay can take a stronger master, a wider one where
+  the density check of the global route leaves the sites. The trial refreshes
   pin locations and RC on changed nets and checks timing, electrical limits,
   growth and route capacity before replacing the original plan. The recipe
   records accepted changes under `global_router.realize_buffers.resized`
@@ -1464,9 +1770,10 @@ what the placement adds itself is virtual until the global route.
   round that timing refused gave up only the cells next to what got worse and
   was tried again. The routed WNS moved by 3.3 ps at most, which is what a
   restart of the router moves it. TNS got 8% worse on liteeth and 31% worse on
-  litedram, and sha3 kept none of 3984 proposals. The limit is room: 92-98% of
-  the late cells that a stronger drive would help have no space beside them.
-  The code was removed.
+  litedram, and sha3 kept none of 3984 proposals. The code was removed. Its room
+  test asked for free sites beside a cell on a row, which the cells of a global
+  placement do not have, so 92-98% of the late cells that a stronger drive would
+  help could get no wider. The rounds were not repeated with the test by density.
 - **Shared forks.** With `synth.tmap_pairs=true`, two same-source branches on one tile can
   share a two-output buffer. The planner keeps the two original branches available.
   Realization can also pair a buffer with an existing inverter. Each output retains its
@@ -1590,12 +1897,17 @@ counts as generated, so warm and cold runs agree); an imported floorplan or a
 caller-supplied previous floorplan with FS rows rejects it. Supply pins remain physical power/ground pins. No technology, cell or
 signal-pin spelling is hardcoded. Both the physical nets and private graph use
 the selected constant output; later placement/ECO rounds reuse existing ties.
-Constant pins of one macro that lie in the same square of twenty by twenty rows
-share a tie for their value: at most 16 of them, and no more than
-`synth.fanout.max` or the fanout limit that Liberty gives the tie cell. A large
-macro has hundreds of unused inputs, and as many ties would fill the rows and
-tracks beside it. A constant pin of a cell or a port gets a tie of its own. A tie
-gets no buffers.
+Constant pins that lie in the same square of twenty by twenty rows share a tie for
+their value: at most 16 of them, and no more than `synth.fanout.max` or the fanout
+limit that Liberty gives the tie cell. The pins of a macro share with those of the
+same macro, and the pins of standard cells with each other. A large macro has
+hundreds of unused inputs, and as many ties would fill the rows and tracks beside it.
+In a library whose flops all have a set and a reset input, a design has more
+constant pins than flops. Which cells are neighbours is known once they have places:
+until the final placement their constants stay logical (`Options::cell_constants`),
+and only the area of the ties to come is reserved. The new ties start between their
+loads. A placement without later steps gives each pin of a cell a tie of its own, and
+so does every run for the pins of ports. A tie gets no buffers.
 After legalization every tie moves to the free site nearest to its load, or to
 the middle of its loads. Before
 it, while the cells have only wished positions, a tie moves when it is more than
@@ -1852,13 +2164,13 @@ rather than moved. Synthesized memory proxies carry abstract RC geometry and
 are excluded from routing-track alignment. This correction adds no option or
 default change.
 
-`synth.place.halo=auto` (the default) reserves ten selected placement-row heights
+`synth.place.halo_tracks=auto` (the default) reserves ten selected placement-row heights
 per side during macro planning. At the handoff to final placement, channel
 refinement estimates a separate cell clearance for each side of each macro. An imported or previous frame uses its row SITE; a generated frame
 uses the selected mapped-cell SITE. The resolved value is recorded in QoR and
 rounded outward to site/row pitches before placement and legality checks.
-An explicit `synth.place.halo=H` reserves H microns per side around every non-CORE LEF
-macro, including native-memory BLOCK proxies. `synth.place.halo=X,Y` selects
+An explicit `synth.place.halo_tracks=H` reserves H routing tracks per side around every non-CORE LEF
+macro, including native-memory BLOCK proxies. `synth.place.halo_tracks=X,Y` selects
 horizontal and vertical clearance separately, including an explicit zero. Clearance
 rounds up to the technology's site width and row height. CORE standard cells
 receive no halo. Physical dimensions, pin offsets and reported physical area
@@ -1870,12 +2182,13 @@ For FIXED/LOCKED macros, halo exclusion is clipped at the core boundary while
 the physical body must remain inside and all internal clearance is preserved.
 Native movable macros keep their complete halo inside the core. Requested
 microns and effective DBU clearance are recorded in placement QoR. Floorplan
-utilization continues to use physical area. Generated cores also reserve
-capacity for padded macro occupancy at the target density, so a large halo
-cannot consume the entire frame and strand the standard cells. Explicit
+utilization continues to use physical area. Automatic core search includes
+the requested macro clearance in the utilization target. A separate fit
+check reserves the full site- and row-rounded macro footprints and room
+for standard cells at the placement density. Explicit
 die/core or imported outlines remain authoritative and may still be infeasible.
 
-`synth.place.macro.channel` is the minimum clear spacing between two macro
+`synth.place.macro.channel_tracks` is the minimum clear spacing between two macro
 bodies, separate from the halo (as OpenROAD separates `rtl_macro_placer
 -min_channel_size` from the per-macro cell keep-out). `auto` (the default)
 derives it from the technology: the largest minimum metal spacing (plain
@@ -1884,17 +2197,17 @@ macros obstruct. An explicit `OBS LAYER ... SPACING` supplies the clearance
 for the shapes under that declaration, including zero. `DESIGNRULEWIDTH`
 selects width-dependent spacing while preserving the drawn rectangle. Each new
 `LAYER` starts with its own qualifiers. The automatic macro channel has a
-one-manufacturing-grid minimum. `X` or `X,Y` microns are honoured exactly,
+one-manufacturing-grid minimum. `X` or `X,Y` tracks are honoured exactly,
 rounded up only to the LEF `MANUFACTURINGGRID` (else one DBU), never to a site
-width or row height; for example `0.001` keeps a 0.001 µm gap. Two macros keep
+width or row height. Two macros keep
 `max(channel, 2 * halo)` per axis; the halo alone still keeps standard cells
-out, except the planned repeaters in its outer three quarters. Macro
-legalization, routing-track and tile snapping, memory-proxy packing, padded
-occupancy for generated cores (half the channel per side when that exceeds the
-halo), cache reuse and the independent legality checks all use the
-same clearance, and QoR records the resolved `macro_channel` in microns and
-DBU. Snapping only accepts origins that keep the channel. With the default
-`halo=auto` the halos already exceed the channel, so placement is unchanged.
+out, except the buffers. Macro legalization, routing-track and tile snapping,
+memory-proxy packing, padded occupancy for generated cores (half the channel per
+side when that exceeds the halo), cache reuse and the independent legality
+checks all use the same clearance, and QoR records the resolved `macro_channel`
+in microns and DBU. Snapping only accepts origins that keep the channel. With
+the default `halo=auto` the halos already exceed the channel, so placement is
+unchanged.
 With an explicit `halo=0`, macros previously could touch; the channel now keeps
 them apart. This is a legality fix, not a default change: touching macros were
 never legal. The `tools/physical_repair` JSON config takes `"macro_channel"` as
@@ -2037,9 +2350,9 @@ only opens the sub-site remainder; without it a dense frame of abutting
 macros cannot be opened locally ("no legal macro routing-track alignment").
 A channel below one site/row per side adds no padding, and with the default
 `halo=auto` the halo dominates, so default runs are unchanged. Once the macro
-frame is fixed, only the halo keeps standard cells out, and planned repeaters
-only out of its inner quarter: cells (wires, buffers) may use the channel in
-final placement, as OpenROAD's macro channel. The
+frame is fixed, only the halo keeps standard cells out, and it lets buffers in:
+cells (wires, buffers) may use the channel in final placement, as OpenROAD's
+macro channel. The
 planning pad also keeps a movable macro that far from the core edge.
 
 Track alignment prefers a full wire width inside a signal pin. When snapping one
@@ -2058,7 +2371,7 @@ face with more pins first and moves obstructing movable neighbors only as far
 as their clearances require. If neither face can open legally, the original
 placement stands. This does not reserve sites for clocks inserted later by CTS.
 
-`synth.place.macro.edge_snap` (default `auto`) removes slivers between macros
+`synth.place.macro.edge_snap_tracks` (default `auto`) removes slivers between macros
 and the core boundary after native macro legalization (ordinary native macro
 flow; H2D is unaffected). Each movable, ungrouped hard macro is assigned to the
 half of the core holding its center, per axis. Nearest first, it slides toward
@@ -2073,7 +2386,7 @@ fixed non-CORE geometry are obstacles; soft blocks and movable cells are not
 usual. Values: `off`; `auto`, one tenth of the core extent per axis (the notch
 threshold of OpenROAD's `rtl_macro_placer`, which also pulls macros to the
 boundary with `-boundary_weight`) where the standard cells fill at least a
-fifth of the area that the macros leave free; or `X` / `X,Y` microns. In such a
+fifth of the area that the macros leave free; or `X` / `X,Y` tracks. In such a
 core cells have to stand in the strips behind the macros too, far from all the
 others. In an emptier one they stay out of the strips, `auto` does nothing, and
 the macros stay as near to their logic as the placement has put them. QoR
@@ -2185,7 +2498,7 @@ The dead-space collapse, refinement rounds and moving anchors remain opt-in,
 and the edge snap acts in full cores only. To enable all four explicitly:
 
 ```
---set synth.place.macro.edge_snap=auto --set synth.place.macro.dead_space=auto \
+--set synth.place.macro.edge_snap_tracks=auto --set synth.place.macro.dead_space=auto \
 --set synth.place.macro.refine.rounds=1 --set synth.place.macro.anchor=true
 ```
 
@@ -2205,7 +2518,7 @@ demand in a narrow channel justifies the displacement. Pin track phase,
 macro spacing, fixed and locked poses are preserved. The placer checks
 the resulting frame and discards illegal proposals.
 
-With `synth.place.halo=auto` and no explicit cell halo, a rectangular macro
+With `synth.place.halo_tracks=auto` and no explicit cell halo, a rectangular macro
 keeps 75–85% of its planning clearance on a quiet edge. The allowance grows
 with edge length. Two signal pins per halo width, or enough estimated
 bypass wires to fill the tracks in a halo, restore full clearance. Pin
@@ -2216,18 +2529,34 @@ macro handoff. A span across both faces counts on the nearer parallel side.
 This estimate precedes routing and can overcount nets that use upper metals.
 
 The final placer uses a common minimum pad plus placement exclusions for
-the extra clearance on each side. GR keeps the same exclusions for the sites of
-all cells but the repeaters it plans. These may stand in the outer three
-quarters of a margin when the detailed router gives cells their sites, as it
-does by default. Two margins often fill a channel between memories, and hundreds
-of microns of wire without a repeater cost much more than the lost clearance.
-Other cells never count this room as theirs, and the legal sites before the
-detailed route follow the same rule. With `synth.place.legalize=true`
-and no detailed route the terminal legalizer keeps every cell out of the
-margins. The plan then does the same. Clock
-siting and saved checkpoints carry the per-instance values. Signal DR can use
-actual free row sites within the halo if cells need to spread. The physical
-bodies stay blocked.
+the extra clearance on each side. The clearance only keeps room for the wires to
+the macro pins, so it is a preference and not a rule:
+
+- The buffers that later steps add may stand in it, right up to the macro: the
+  repeaters of the global route, the clock tree and the hold buffers. Two margins
+  often fill a channel between memories, and hundreds of microns of wire without
+  a repeater cost much more than the lost clearance.
+- The other cells stay out in the placement and in the first global route. Once
+  that route is short of tracks, pins or sites, the margins are ordinary room for
+  the sizing, the repairs and the legal sites before the detailed route. When a
+  full gcell reaches into a margin, GR plans again with that room and keeps the
+  better of the two plans. A revision of the buffer plan
+  (`synth.place.virtual_buffers.replan`) does not open them, because the plan
+  before it fits without that room. A global placement that goes on after the
+  route still keeps the cells out. `open_margins` in the plan reports and in
+  `gcell.hints` tells that the margins are open.
+- A separate clock stage (`synth.clock.route_stage`) runs after the global route.
+  The flops that it moves may use the margins like the buffers of the tree.
+- Signal DR can use actual free row sites within the halo if cells need to
+  spread.
+
+The first two need the detailed router to give the cells their sites, as it does
+by default. With `synth.place.legalize=true` and no detailed route the terminal
+legalizer keeps every cell out of the margins, and the plan does the same. The
+margins open for other cells only where the plan can tell the later steps: with
+the default late buffers (`synth.place.virtual_buffers.after_gr`), and a gate that
+judges the real capacities of its own frame (`legroute.verdict=real`,
+`legroute.verdict_frame=gate`). Saved checkpoints carry the per-instance values. The physical bodies stay blocked.
 See [the routing diagnostics](../route/README.md#macro-halo-reserves).
 In `place/flow.json`, `macro_halos` records `halo_dbu` and `bypass_nets`
 per instance in left, bottom, right, top order. `cell_halo_um` is the common
@@ -2256,16 +2585,16 @@ that delays a clock then runs back and forth between its places, and every way
 adds delay that the clock plan did not count. So its stages trade places until
 the chain passes each place once. Only stages of the same master trade.
 
-`synth.place.cell_halo=H` or `X,Y` optionally selects a separate clearance for
+`synth.place.cell_halo_tracks=H` or `X,Y` optionally selects a separate clearance for
 standard cells around fixed macros during final cell placement and subsequent
 placed-design repair. An empty setting inherits the macro clearance subject
 to channel refinement as described above.
 Zero explicitly removes this additional cell clearance; physical macro bodies
 remain obstacles. Each axis must be finite, nonnegative and no larger than the
-corresponding `synth.place.halo` axis. Macro placement and macro-to-macro spacing
+corresponding `synth.place.halo_tracks` axis. Macro placement and macro-to-macro spacing
 retain the original
-`synth.place.halo`, including during final legality checks. This lets a staged
-flow reserve, for example, 12 µm for macro placement while using 2 µm around the
+`synth.place.halo_tracks`, including during final legality checks. This lets a staged
+flow reserve, for example, 12 tracks for macro placement while using 2 tracks around the
 fixed macros for cell placement. Both clearances round up to the site/row grid.
 With movable macros, full placement performs the macro-to-cell handoff before
 applying the override. GP-only placement rejects it. Timing-only imports
@@ -2352,7 +2681,7 @@ Every native parameter is exposed as `synth.place.macro.<name>`; use
 lhd synth design.sv --top top --workdir W \
   --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,ram.lef \
   --set synth.place=true --set synth.place.density=0.5 \
-  --set synth.place.macro=h2d --set synth.place.halo=1
+  --set synth.place.macro=h2d --set synth.place.halo_tracks=1
 ```
 
 H2D combines hierarchy/master macro arrays, anchors, relative order, continued
@@ -2395,12 +2724,6 @@ so a brief force is visible even if the gap opens before the next sample.
 channel heuristic, not the derivative of a routed-wire objective; compare
 timing and routed congestion before making QoR claims.
 
-The ASAP7 Eyeriss geometry trial with `synth.place.halo=5`, utilization 0.30 and
-density 0.5 places all 1040 supplied SRAMs and 303436 standard cells legally.
-OpenROAD placement checking and a separate expanded-box audit pass with unchanged
-physical cell counts and sizes. Effective halos are 5.022/5.130 microns; padded
-occupancy is 57.04% versus 30.00% physical utilization. GP does not converge;
-the padded-area lower bound on overflow is already 0.123 at the requested density.
 The native macro LP preserves both axes on infeasible heuristic constraints so
 the existing full Hannan-grid fallback can run. Intermediate grid attempts can
 log failed macro positions before the final accepted legal placement.
@@ -2458,12 +2781,13 @@ row for each site is horizontal and successive rows alternate. A flipped
 cell reverses the local row order. The automatic boundary-pin and bus-order
 mesh yields to multi-row anchoring and records the reason in diagnostics.
 
-`synth.clock.tree.cells` optionally restricts CTS to a comma-separated list
-of Liberty master names. By default CTS uses the buffers that the libraries
-mark for clocks when there are any, however small these are, and
-`synth.clock.tree.cells=all` adds the ordinary ones. Row eligibility, pin
-access, characterization and usage restrictions still apply. With only
-inverting drivers available, CTS uses pairs to deliver the original polarity.
+`synth.clock.tree.cells` chooses the buffers and inverters that CTS may use: a
+comma-separated list of Liberty master names, `marked` or `all`. By default
+CTS uses all of them. With `marked` it uses only the buffers that the
+libraries mark for clocks when there are any, however small these are.
+Row eligibility, pin access, characterization and usage restrictions still
+apply. With only inverting drivers available, CTS uses pairs to deliver the
+original polarity.
 
 For a pre-detail checkpoint, use `--set synth.route=true --until global_router`.
 In `--result-json`, `steps.stopped_after` records the completed stage.
@@ -2904,8 +3228,8 @@ alone do not show whether repeaters can occupy SRAM channels.
 
 A repair trial is kept when it does not lose setup WNS or TNS, hold WNS, delay or electrical margin, and gains something.
 Placement-time hold is an estimate before the clock tree, and the violations already there are repaired later, so one
-exception applies: when hold was already violating and setup is failing, a trial may lose up to 50 ps of hold slack if its
-setup WNS gain is at least four times the loss and total negative slack does not worsen. A hold that was clean and turns
+exception applies: when hold was already violating and setup is failing, a trial may lose hold slack of up to 5% of the
+critical path delay if its setup WNS gain is at least four times the loss and total negative slack does not worsen. A hold that was clean and turns
 violating is still refused. Each trial records the hold WNS it measured (`hold_wns`), so a `hold_wns` refusal shows what it
 cost. Before this rule, a trial that took litepci from -7.3 ns to -0.2 ns of setup was refused for a hold loss in the noise,
 and whether that happened depended on the placement to the picosecond.
@@ -2942,15 +3266,15 @@ iteration; the footprint reaches full size at start + growth iterations.
 The setting is diagnostic and requires `vanished_memory` when nondefault.
 It does not move the independent final-placement timing warm-up.
 
-### Pins in the routing estimate (`synth.place.route.pin_capacity`)
+### Pins in the routing estimate (`synth.place.route.pins_per_inverter`)
 
 A pin takes a via and a landing from the tracks above its cell. So the routing
 estimate adds the pins of the standard cells to the wires of each bin, in both
 directions, and the cells of a bin that needs more tracks than it has inflate.
-`synth.place.route.pin_capacity` is the number of pins per square micron that
+`synth.place.route.pins_per_inverter` is the number of pins per minimum inverter footprint that
 take all tracks of a bin when no wire crosses it. The default `auto` takes one
 pin per site when both routing layers above the cell pins have a pitch of at
-most 50 nm, and leaves the pins out otherwise, as `0` does. Dense logic has
+most 2.25 times the signal access pitch, and leaves the pins out otherwise, as `0` does. Dense logic has
 0.5 to 1 pin per site. A bin full of it thus still inflates where many wires
 pass, and hardly inflates where few do.
 

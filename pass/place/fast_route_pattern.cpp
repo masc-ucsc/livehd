@@ -36,10 +36,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <map>
 #include <numeric>
 #include <stdexcept>
-#include <unordered_map>
+
+#include "absl/container/flat_hash_map.h"
 
 namespace livehd::placement {
 namespace {
@@ -49,6 +49,10 @@ struct Cost {
   size_t blocked = 0, added = 0;
   Cost operator+(const Cost& b) const { return {value + b.value, blocked + b.blocked, added + b.added}; }
   Cost operator-(const Cost& b) const { return {value - b.value, blocked - b.blocked, added - b.added}; }
+};
+struct Priced {
+  double value = 0;
+  bool used = false;  // by this net already
 };
 struct Work_limit {};
 }  // namespace
@@ -79,7 +83,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       }
       return x;
     };
-    std::unordered_map<int, size_t> coincident;
+    absl::flat_hash_map<int, size_t> coincident;
     for (size_t i = 0; i < vertices.size(); ++i) {
       tick();
       if (vertices[i] < 0 || vertices[i] >= cols * rows) {
@@ -103,24 +107,25 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       }
     }
 
-    std::map<Edge, double> used;
+    std::vector<Edge> used;
     // The callback is stable within this call. Retain actual cost separately from
     // the marginal score, so shared metal is paid exactly once in the result.
-    std::map<Edge, double> evaluated;
+    absl::flat_hash_map<Edge, Priced> evaluated;
     const auto cost = [&](int a, int b) -> Cost {
       tick();
       const Edge edge = std::minmax(a, b);
-      auto [it, inserted] = evaluated.try_emplace(edge, 0);
+      auto [it, inserted] = evaluated.try_emplace(edge);
+      auto& priced = it->second;
       if (inserted) {
-        it->second = edge_cost(edge.first, edge.second);
-        if (it->second < 0) {
+        priced.value = edge_cost(edge.first, edge.second);
+        if (priced.value < 0) {
           throw std::invalid_argument("pattern route: negative edge cost");
         }
       }
-      if (!std::isfinite(it->second)) {
+      if (!std::isfinite(priced.value)) {
         return {0, 1, 0};
       }
-      return used.contains(edge) ? Cost{} : Cost{it->second, 0, 1};
+      return priced.used ? Cost{} : Cost{priced.value, 0, 1};
     };
     const auto tile = [cols](int x, int y) { return y * cols + x; };
     for (const auto& [va, vb] : branches) {
@@ -144,7 +149,10 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
           tick();
           const int next = cursor + step;
           const Edge edge = std::minmax(cursor, next);
-          used.try_emplace(edge, evaluated.at(edge));
+          if (auto& priced = evaluated.at(edge); !priced.used) {
+            priced.used = true;
+            used.push_back(edge);
+          }
           cursor = next;
         }
       };
@@ -254,14 +262,15 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       }
       line(b);
     }
+    std::sort(used.begin(), used.end());
     long double total = 0;
-    for (const auto& [edge, value] : used) {
-      result.edges.push_back(edge);
-      total += value;
+    for (const auto& edge : used) {
+      total += evaluated.at(edge).value;
     }
     if (total > std::numeric_limits<double>::max()) {
       throw std::overflow_error("pattern route: total edge cost is not representable");
     }
+    result.edges = std::move(used);
     result.cost = double(total);
     result.status = Pattern_route_status::complete;
   } catch (const Work_limit&) {

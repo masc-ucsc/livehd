@@ -226,7 +226,7 @@ struct Trunk_ways {
   std::map<std::vector<size_t>, std::vector<Clock_branch>> leaf_sizes;  // by the sinks of a leaf, one for each drive step
   // The trunk chosen for these inputs behind this source.
   std::vector<Trunk_pin> pins;
-  std::tuple<std::string, double, double, size_t> source;
+  std::tuple<std::string, double, double, size_t, std::vector<std::pair<std::string, double>>> source;
   std::optional<Trunk> trunk;
 };
 
@@ -273,7 +273,7 @@ public:
   Planner(const std::vector<Clock_sink>& s, const std::vector<Clock_driver>& d, const Clock_limits& l, Clock_plan_cache* session)
       : sinks(s), drivers(d), limits(l), cache(session) {}
 
-  Clock_tree run(const std::optional<Clock_source>& source, Plan_depth depth, bool reuse_regions = false) {
+  Clock_tree run(std::optional<Clock_source> source, Plan_depth depth, bool reuse_regions = false) {
     std::vector<Load> ordinary, top;
     std::unordered_set<Pin_label> names;
     std::map<Pin_label, Name> fork_homes;
@@ -412,6 +412,18 @@ public:
       }
     }
     // Refit the scheduled leaves and pass their actual input loads into trunk sizing.
+    std::string refused;  // the first leaf without such a driver
+    std::vector<uint64_t> asked;
+    const auto refuse = [&](const Clock_branch& leaf, std::string why) {
+      if (refused.empty()) {
+        refused = std::move(why);
+      }
+      for (const auto id : leaf.children) {
+        if (sinks[id].drive_steps) {
+          asked.push_back(sinks[id].graph_pin);
+        }
+      }
+    };
     for (size_t i = 0; i < top.size();) {
       const auto& leaf = tree.branches[top[i].id];
       std::optional<unsigned> steps;
@@ -420,10 +432,11 @@ public:
         const auto& sink = sinks[id];
         if (sink.drive_steps) {
           if (steps && steps != sink.drive_steps) {
-            if (!limits.balance && !limits.split_scheduled_leaves) {
-              throw std::invalid_argument("conflicting clock leaf schedule at " + sink.name);
+            conflict = limits.balance || limits.split_scheduled_leaves;
+            if (!conflict) {
+              refuse(leaf, "conflicting clock leaf schedule at " + sink.name);
+              steps.reset();
             }
-            conflict = true;
             break;
           }
           steps = sink.drive_steps;
@@ -440,9 +453,13 @@ public:
       auto members = leaf_loads(leaf);
       auto fit = fit_at(members, leaf.x_um, leaf.y_um, true, {}, nullptr, steps);
       if (!fit || fit->drive_steps != *steps) {
-        throw Clock_drive_unavailable("unavailable clock leaf drive step at " + sinks[load.first].name);
+        refuse(leaf, "unavailable clock leaf drive step at " + sinks[load.first].name);
+        continue;
       }
       load = store_branch(members, std::move(*fit), load.id);
+    }
+    if (!refused.empty()) {
+      throw Clock_drive_unavailable(refused, std::move(asked));
     }
     if (depth == Plan_depth::leaves) {
       return std::move(tree);
@@ -466,6 +483,16 @@ public:
       }
       return most;
     };
+    double already = 0;  // how much later the only leaf gets the clock when it has a buffer that the source could do without
+    if (chosen && limits.bare_leaf && source->direct.empty() && top.size() == 1) {
+      if (const auto bare = without_buffer(top.front(), *source)) {
+        const double wait = wanted_delay(top.front());
+        already = wait > 0 ? trunk_delay(top, *source) - bare->delay_ps : 0;
+        if (wait <= std::max(0., already / 2)) {
+          return drive_pins(top.front(), *source, bare->size);
+        }
+      }
+    }
     const auto pad = [&](Load& load, double requested) {
       // Each stage drives the actual input capacitance of the preceding stage.
       // Stop at the closest realizable arrival without consuming a site for zero gain.
@@ -495,7 +522,7 @@ public:
       common = std::ranges::min(top | std::views::transform(wanted_delay));
     }
     for (auto& load : top) {
-      pad(load, wanted_delay(load) - common);
+      pad(load, wanted_delay(load) - common - already);
     }
     if (chunks) {
       std::map<std::string_view, std::vector<Load>> homes;
@@ -534,8 +561,16 @@ public:
           return false;
         }
       };
-      chosen = (chosen || (limits.fast_trunk && chunks && choose_trunk(top, *source, false))) && grow([&] { return build_trunk(top, *source); });
+      chosen = chosen || (limits.fast_trunk && chunks && choose_trunk(top, *source, false));
+      auto given = source->driver;
+      if (const auto size = chosen ? grown().trunk->source_size : std::nullopt) {
+        source->driver = source->sizes.at(*size).driver;
+        tree.source_size = size;
+      }
+      chosen = chosen && grow([&] { return build_trunk(top, *source); });
       if (!chosen) {
+        source->driver = std::move(given);
+        tree.source_size.reset();
         grow([&] { return grow_from_source(top, *source); });
       }
       ahead.clear();
@@ -645,7 +680,7 @@ public:
           try {
             top.front() = bridge(top, source->x_um, source->y_um);
             const auto near = source_fit();
-            buffered = near && near->delay_ps + chain_delay(top.front().id) + 1 < from_source;
+            buffered = near && near->delay_ps + chain_delay(top.front().id) + limits.least_gain_ps < from_source;
             if (buffered) {
               trunk = near;
               tree.source_pair_available = false;
@@ -667,7 +702,7 @@ public:
         // the root is the slowest stage of its domain, and every sink below it pays that delay and its slew. When a buffer
         // beside the source is faster, the source drives that one input and the buffer drives the wire. An ideal port has
         // no drive resistance and keeps its wire.
-        if (auto near = fit_shared_root(top, source->x_um, source->y_um, *source); near && near->delay_ps + 1 < trunk->delay_ps) {
+        if (auto near = fit_shared_root(top, source->x_um, source->y_um, *source); near && near->delay_ps + limits.least_gain_ps < trunk->delay_ps) {
           top.front() = store_branch(top, std::move(near->branch), tree.branches.size());
           ++tree.wire_repeaters;
           tree.source_repeaters = 1;
@@ -2161,7 +2196,8 @@ private:
                       .reference_slew_ps = wire.reference_slew_ps,
                       .slew_gain = wire.slew_gain,
                       .room = [&](double x, double y) { return room(x, y); },
-                      .source = source.driver};
+                      .source = source.driver,
+                      .source_sizes = source.sizes};
     const bool ideal = source.driver.arcs.empty() && source.driver.resistance_ohm <= 0;  // a port: it would drive any wire at no cost
     const size_t most = source.driver.max_fanout ? std::min(model.fanout, source.driver.max_fanout) : model.fanout;
     model.source_inputs = ideal ? source_reaches(loads, source) : limits.allow_source_fork && source.direct.empty() ? most : 1;
@@ -2169,7 +2205,11 @@ private:
       model.source_ff += pin.cap_ff + std::abs(pin.x_um - source.x_um) * base[1] + std::abs(pin.y_um - source.y_um) * base[3];
     }
     auto& known = grown();
-    const std::tuple from{source.driver.master, source.driver.reference_slew_ps, model.source_ff, model.source_inputs};
+    std::vector<std::pair<std::string, double>> others;
+    for (const auto& size : source.sizes) {
+      others.emplace_back(size.driver.master, size.price_ps);
+    }
+    const std::tuple from{source.driver.master, source.driver.reference_slew_ps, model.source_ff, model.source_inputs, std::move(others)};
     if (!known.trunk || known.pins != pins || known.source != from) {
       known.trunk = plan_trunk(known.places, pins, model);
       known.pins = std::move(pins);
@@ -2185,6 +2225,72 @@ private:
       }
     }
     return known.trunk.has_value();
+  }
+
+  // The source in front of the pins of its only leaf, without a buffer: in the size that costs least, when that is less than the chosen trunk.
+  struct Bare_leaf {
+    std::optional<size_t> size;  // one of the sizes of the source
+    double delay_ps;
+  };
+  std::optional<Bare_leaf> without_buffer(const Load& load, const Clock_source& source) const {
+    const auto& leaf = tree.branches[load.id];
+    if (std::ranges::any_of(leaf.children, [&](size_t id) { return sinks[id].drive_steps.has_value(); })) {
+      return {};  // a schedule names its buffer
+    }
+    const auto pins = leaf_loads(leaf);
+    const double weight = pins_below(load.id);
+    double least = grown().trunk->cost;
+    std::optional<Bare_leaf> best;
+    const auto offer = [&](const Clock_driver& driver, double price, std::optional<size_t> size) {
+      if (const auto stage = fit_at(pins, source.x_um, source.y_um, true, {}, &driver)) {
+        if (const double cost = weight * felt_ps(*stage) + price; cost < least) {
+          least = cost;
+          best = {size, stage->delay_ps};
+        }
+      }
+    };
+    offer(source.driver, 0, {});
+    for (size_t k = 0; k < source.sizes.size(); ++k) {
+      const auto& other = source.sizes[k];
+      offer(other.driver, other.price_ps + grown().wire->area_price * (other.driver.area_um2 - source.driver.area_um2), k);
+    }
+    return best;
+  }
+  Clock_tree drive_pins(const Load& load, Clock_source source, std::optional<size_t> size) const {
+    if (size) {
+      source.driver = Clock_driver(source.sizes.at(*size).driver);
+    }
+    source.direct = sinks;
+    const std::vector<Clock_sink> none;
+    auto bare = Planner(none, drivers, limits, nullptr).run(std::move(source), Plan_depth::tree);
+    bare.source_size = size;
+    bare.source_pins = tree.branches[load.id].children;
+    bare.arrival_ps = std::exchange(bare.retained_arrival_ps, {});
+    return bare;
+  }
+  // From the source through the chosen trunk to the last pin of the only leaf.
+  double trunk_delay(std::span<const Load> leaf, const Clock_source& source) {
+    const auto branches = tree.branches.size(), repeaters = tree.wire_repeaters;
+    double ps = 0;
+    try {
+      auto driven = build_trunk(leaf, source);
+      if (driven.empty()) {
+        driven.push_back(leaf.front());
+      }
+      if (const auto stage = fit_at(driven, source.x_um, source.y_um, false, {}, &source.driver)) {
+        ps = stage->delay_ps;
+      }
+      for (size_t id = driven.front().id;; id = tree.branches[id].children.front()) {
+        ps += tree.branches[id].delay_ps;
+        if (tree.branches[id].leaf) {
+          break;
+        }
+      }
+    } catch (const Clock_infeasible&) {  // so the plan will not have this trunk either
+    }
+    tree.branches.resize(branches);
+    tree.wire_repeaters = repeaters;
+    return ps;
   }
 
   // Its stages, as branches. Returns what the source drives; nothing when it drives the only leaf itself.

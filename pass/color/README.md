@@ -53,12 +53,13 @@ builds them once. Dead logic, typically a Hotmux that compile keeps for its
 
 What would be lost at a boundary is handed over by `synth.boundary_bits`
 (`pass/synth/color_boundary.cpp`), right before the graph is cut: a reader sees
-the constant bits of a value as constants, a producer drops the bits nobody
-reads, and the index arithmetic of a word select is copied into the color that
-uses it. `pass.partition` copies constant wiring, and the one-bit inversion of a
-port or a register, into every region that reads them: the enable of each
-register of a SystemVerilog design is the same `rst == 0`, and a region that only
-saw it as a free input would build a hold mux beside every synchronous reset.
+the constant bits of a value as constants and reads a signal that is part of
+two values once, a producer drops the bits nobody reads, and the index
+arithmetic of a word select is copied into the color that uses it.
+`pass.partition` copies constant wiring, and the one-bit inversion of a port or a
+register, into every region that reads them: the enable of each register of a
+SystemVerilog design is the same `rst == 0`, and a region that only saw it as a
+free input would build a hold mux beside every synchronous reset.
 
 Liberty RAMs are recognized by their `memory()` group. `lhd synth` supplies
 `synth.liberty`; pass it to a manual `lhd pass color synth` too when the design

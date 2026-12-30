@@ -91,7 +91,7 @@ TEST(RoutingGeometry, RepeatedViaDefinitionSwitchesLayersInBothDirections) {
                            "M1", {191, 91, 309, 109}
   }));
   tech.layers["M3"].width = .018;
-  net.wires.front().paths.push_back({
+  net.wires.edit().front().paths.push_back({
       "M3", {},
        {},
        {Route_point{400, 100, {}}, Route_via{"VIA12"}}
@@ -108,7 +108,7 @@ TEST(RoutingGeometry, ViaTranslationChecksTheWidestEnclosureAtEachPlacement) {
   ASSERT_EQ(shapes.size(), 6u);
   EXPECT_EQ(shapes.back().rect.xh, INT32_MAX);
   // The lower metal and cut still fit. Only the upper enclosure crosses the DEF coordinate limit.
-  net.wires.front().paths.back() = via_path("M1", INT32_MAX - 13, 0, "VIA12");
+  net.wires.edit().front().paths.back() = via_path("M1", INT32_MAX - 13, 0, "VIA12");
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
 }
 
@@ -137,9 +137,9 @@ TEST(RoutingGeometry, SignalPatchUsesAnchorAndViaLayer) {
                std::runtime_error);
   EXPECT_EQ(visits, 2);
   EXPECT_EQ(route_geometry(technology(), fp, net), shapes);
-  net.wires[0].paths[0].steps[2] = Route_rect{0, 0, INT32_MAX, 10};
+  net.wires.edit()[0].paths[0].steps[2] = Route_rect{0, 0, INT32_MAX, 10};
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
-  net.wires[0].paths[0].steps[2] = Route_rect{0, 0, 0, 10};
+  net.wires.edit()[0].paths[0].steps[2] = Route_rect{0, 0, 0, 10};
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
 }
 TEST(RoutingGeometry, GeneratedArrayUsesDefPitchOriginAndOffsets) {
@@ -231,7 +231,7 @@ TEST(RoutingGeometry, PathChangesLayerAtViaAndKeepsFlushExtensions) {
   EXPECT_EQ(shapes[4], (Shape{
                            "M2", {190, 98, 210, 200}
   }));
-  auto& steps = net.wires[0].paths[0].steps;
+  auto& steps = net.wires.edit()[0].paths[0].steps;
   steps = {
       Route_point{200, 100, 0},
       Route_point{100, 100, 2}
@@ -258,11 +258,11 @@ TEST(RoutingGeometry, SpecialWidthsAndInvalidGeometry) {
                                                                 "M2", {0, -60, 1000, 60}
   }));
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
-  net.wires[0].paths[0].width.reset();
+  net.wires.edit()[0].paths[0].width.reset();
   EXPECT_THROW(route_geometry(technology(), fp, net, true), std::runtime_error);
-  net.wires[0].paths[0].steps[1] = Route_point{1000, 1, {}};
+  net.wires.edit()[0].paths[0].steps[1] = Route_point{1000, 1, {}};
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
-  net.wires[0].paths[0].steps = {Route_via{"VIA12"}};
+  net.wires.edit()[0].paths[0].steps = {Route_via{"VIA12"}};
   EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
   auto bad = generated();
   bad.vias[0].generated->row_col = {1000000, 1000000};
@@ -288,7 +288,7 @@ TEST(RoutingGeometry, SpecialStripeEndpointsAreFlushByDefault) {
   EXPECT_EQ(route_geometry(technology(), fp, net, true), (std::vector<Shape>{
                                                              {"M2", {2700, 3453, 15552, 3741}}
   }));
-  std::reverse(net.wires[0].paths[0].steps.begin(), net.wires[0].paths[0].steps.end());
+  std::reverse(net.wires.edit()[0].paths[0].steps.begin(), net.wires.edit()[0].paths[0].steps.end());
   EXPECT_EQ(route_geometry(technology(), fp, net, true), (std::vector<Shape>{
                                                              {"M2", {2700, 3453, 15552, 3741}}
   }));

@@ -31,6 +31,7 @@ struct Settings {
   double clock_trunk_discount = 0;  // additional upper-metal discount for clocks when it saves wire and via delay
   bool clock_trunk_spacing = false;  // reserve the neighboring tracks on upper-metal clock runs
   int trunk_min_rows = 32;          // minimum same-direction span for an ordinary signal to earn the upper-metal discount
+  double fill_cost = 0;             // extra share of the price of a wire where every track of its layer in the gcell is taken (0: off)
   std::string layers;  // optional inclusive LOW:HIGH range for signal wires
   std::string wire_rc_file, rc_liberty;
   double via_cap_ff = 0;
@@ -211,12 +212,12 @@ struct Settings {
   // the landing's weight: 1 / the landings the pin has left, so the last landing of a pin costs the most (0: off).
   double pin_guard = 0;
   double pin_guard_power = 1;
-  double pin_guard_span = 0;       // nets with a wider pin box (um, half perimeter) do not pay the guard; 0: every net  // a landing
+  double pin_guard_span_tracks = 0;       // nets with a wider pin box (tracks, half perimeter) do not pay the guard; 0: every net  // a landing
                                    // weighs 1 / free^power: 2 puts the cost on pins down to their last landings
   double stop_frac = 0;            // stop routing new nets once this fraction of them has wires; the rest stays unrouted
   bool layer_costs_given = false;  // m2_cost or m3_cost came from the caller: the stack does not change them
   double pin_cost = 0;             // extra M2/M3 wire cost over pin-dense tiles: factor 1 + pin_cost * (pins / pin_tile - 1)
-  double pin_footprint = 0;        // with prelegal: signal pins per um2 of row a floating cell may show; 0 is off
+  double pin_footprint_per_site = 0;        // with prelegal: signal pins per placement site of row a floating cell may show; 0 is off
   double spread = 0;               // with prelegal: fill of a tile's free rows above which the cells' wished places spread out; 0 is off
   int spread_rounds = 60;
   int pin_tile = 27;  // Pins in a congestion gcell above which the extra cost starts.
@@ -234,6 +235,10 @@ struct Settings {
   // its global route's gcells (less two gcells, a guided search whose bound can be off by part of a gcell per turn).
   double budget_retry_mult = 1;
   bool guide_heur = false;
+  // A search that expands fewer stops: what is left of a connection is estimated with the price of the cheapest wire along x and
+  // along y, not with the cheapest of all, and its later attempts get budget_retry_mult times the budget of the first one (12,000
+  // expansions and one for every two stops of its length), not max_expand.
+  bool short_search = false;
   // search_closed: a state whose moves were expanded is not opened again by a cheaper arrival (weighted A* without
   // reopening keeps its weight as the bound). leftover_tube widens a guided repair by this many gcells. Live reservations
   // bind the first repair of a net to its guide, with zero selecting the normal margin; after it fails, the net may leave
@@ -250,8 +255,10 @@ struct Settings {
   int elastic = 0;
   int elastic_moves = 4;
   // legalize_frame: every floating cell takes a site, all at once and row by row (row_seats.hpp), and the run ends there: no wire is routed.
-  // Here macro_halo keeps cells out of the margins that placement did not put there, and all of them off the quarter next to the macro.
+  // Here macro_halo keeps cells out of the margins that placement did not put there. With open_margins they are room like any other
+  // (gcell::Hints::open_margins).
   bool legalize_only = false;
+  bool open_margins = false;
 };
 
 // A pin's slack as the placer measured it: "instance:pin" or a port name, picoseconds.
@@ -267,6 +274,11 @@ struct Edge_stub {
   std::string pin, layer;
   int64_t across = 0, pin_lo = 0, lo = 0, hi = 0;
 };
+// An output of a library cell: the resistance through which it charges its net.
+struct Cell_drive {
+  std::string macro, pin;
+  double ohm = 0;
+};
 struct Frame {
   std::string input_def;
   std::string output_def;
@@ -277,6 +289,9 @@ struct Frame {
   std::shared_ptr<const physical::Floorplan> floorplan;
   std::shared_ptr<const gcell::Hints> gcell_hints;  // the global router's gcell decisions, or null
   std::vector<Pin_slack> pin_slack;
+  // From the library, to price the wires of a net by the delay they give its driver. Without them the price depends on the wires alone.
+  std::vector<Cell_drive> drives;
+  double pin_ff = 0;  // capacitance of a typical input
   // The bars an earlier stage of this route (the clock stage) gave the macro edge pins. That stage routed its wires
   // around them, so this one takes them again as they were: fitted anew beside those wires, a bar can find no room.
   std::vector<Edge_stub> edge_stubs;
@@ -311,6 +326,12 @@ struct Outcome {
   std::vector<Verify_finding> verify_findings;  // every finding of the verify, when it ran
   std::vector<Blocked_pin> blocked_pins;
   std::vector<Edge_stub> edge_stubs;  // the bars this run gave the macro edge pins
+  // The gcell (DBU) where most searches gave up, and the nets that needed them. None without gcell hints.
+  struct Hard_gcell {
+    int64_t xl = 0, yl = 0, xh = 0, yh = 0;
+    std::set<std::string> nets;
+  };
+  std::optional<Hard_gcell> hard_gcell;
 };
 
 // Settings::watchdog_s fired: a livelock guard, never a result. The message names the stage and the counters.

@@ -47,6 +47,10 @@ struct State_sweep_stats {
 std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top,
                                                         Preparation_budget* budget);
 
+// The same sweep once more, after the memories that become registers did (build_memory_modules): a column no reader of a
+// read port looks at is unobserved state like any other, and so is a register in front of it. Reports what it removed.
+void sweep_lowered_memories(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top, std::string_view from_pass);
+
 // For each of `pins` (driver pins of `graph`), which of its declared bits something reads, with the per-bit demand of
 // the sweep above computed on this graph alone (its outputs and instance inputs read in full). No value when the
 // demand could not be computed.

@@ -46,6 +46,7 @@ struct Edit {
   // earlier member built with the same master on the same nets, while that cell has fewer than `share` readers.
   // Every member builds its own root.
   unsigned group = 0, share = 0;
+  bool reordered = false;  // the last edit of a batch after which the search put the buffer trees in another order
   uint32_t origin = ~0u;  // scheduler bookkeeping: the window the proposal came from. Not stored.
 };
 

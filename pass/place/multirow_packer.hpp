@@ -226,6 +226,39 @@ struct Packer {
     }
     return common;
   }
+  // Whether a cell on its sites can have another master of the same height at its corner: its rows take this master, and in all of them
+  // the sites that it needs on the right are free.
+  bool fits_corner(size_t cell, const std::string& name) {
+    const auto& at = fp.components[cell].place;
+    const auto& m = tech.macros.at(name);
+    const auto k = multirow_rows(tech, m, fp);
+    if (!k || std::llround(m.height * tech.dbu) != at.height) {
+      return false;
+    }
+    const auto row_height = at.height / int64_t(k);
+    const auto& site = site_rows(multirow_site(tech, m, fp), row_height);
+    const auto band = (at.y - site.origin) / row_height;
+    const auto span = band_span(site, band, k);
+    if (span.empty() || site.origin + band * row_height != at.y) {
+      return false;
+    }
+    const auto start = std::ranges::find_if(*span.front(), [&](size_t r) { return at.x >= rows[r].x && at.x < rows[r].x + rows[r].count * rows[r].step; });
+    if (start == span.front()->end()) {
+      return false;
+    }
+    const auto& row = rows[*start];
+    Refusal refusal = Refusal::none;
+    const auto* master = start_master(tech, rail_model, name, k, size_t(band), fp.rows[row.source].orientation, span_orientations(row, span), options, refusal);
+    if (!master || *master != name) {
+      return false;
+    }
+    const int64_t from = (at.x + at.width - row.x) / row.step, to = (at.x + std::llround(m.width * tech.dbu) - row.x + row.step - 1) / row.step;
+    if (to <= from) {
+      return true;
+    }
+    const auto gaps = common_gaps(row, span, from, to);
+    return !gaps.empty() && gaps.front().first <= from && gaps.front().second >= to;
+  }
   void spend(const ph::Component& c) {
     if (++report.work > options.work) {
       throw Multirow_failure("multirow packing exhausted its work budget at " + c.name + "; no output committed");

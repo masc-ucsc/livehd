@@ -133,11 +133,11 @@ cost if it never does.</li>
 
 <h2>Subtasks — landed</h2>
 <ul>
-<li><a href="../../pass/place/README.md#placement-learning">Cold placement learning</a> compares two to four legal cell placements with
-deterministic trial, iteration and global search limits. The placement watchdog only fails a stalled run.
-Only the first fresh solve spends the budget. The selected positions seed a full macro and cell solve.
-Quadratic initialization anchors flops and macros and relaxes the other cells. GP releases the anchors.
-With zero or one macro, the block goes directly to cell placement with any lone macro fixed.</li>
+<li><a href="../../pass/place/README.md#placement-learning">Cold placement learning</a> places the cells quickly and asks a short
+global route whether they have room. Without macros to arrange, another trial follows only while there is none with room, and the last
+cell solve starts from every cell of the best one. With movable macros, two to four trials compare arrangements. The selected flops and
+macros seed a full macro stage, which releases them in GP. Trials, iterations and route searches have deterministic limits.
+The placement watchdog only fails a stalled run.</li>
 <li>Automatic partitioning follows the memory budget. Local trials hold chunk contacts fixed and compare
 macro and flop seeds using wirelength and density. Production reuses compatible partitions and boundary contacts.
 The entire placed footprint of each member must fit within its accepted chunk.</li>
@@ -149,9 +149,9 @@ a fixed replay of the control and a track check on the channel between inward pi
 <li>The <code>bank-movable</code> trial starts related SRAMs together, then lets macro placement move, align and
 legalize them. The journal records the starting and final positions. This trial competes with ordinary free placement.</li>
 <li><a href="../../pass/place/learn.cpp">Placement lessons</a> preserve legal poses and local pressure, correlate the winner with
-its global routing outcome and reuse compatible starts. Changed designs can prioritize matching bank groups.</li>
-<li>Small physical frames get a short global route for the control and at most one qualifying challenger.
-Local cutouts from a larger physical frame, independent bank choices for multiple groups and the full edit-sequence comparison remain open.</li>
+its global routing outcome and reuse compatible starts. A start that did not route is not used again while there is another one.
+Changed designs can prioritize matching bank groups.</li>
+<li>Local cutouts from a larger physical frame, independent bank choices for multiple groups and the full edit-sequence comparison remain open.</li>
 </ul>
 
 <h2>Design notes</h2>

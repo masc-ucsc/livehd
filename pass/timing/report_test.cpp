@@ -3,7 +3,10 @@
 
 #include <cmath>
 #include <format>
+#include <map>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "cell.hpp"
@@ -48,6 +51,169 @@ TEST(TimingReport, APortOnlyRemapKeepsAnExistingPortTarget) {
   inputs.setup_periods[remapped.port_key] = 180;
   timer.rebind(*g, inputs);
   EXPECT_FLOAT_EQ(timer.engine().report().wns_ps, -20);
+}
+
+namespace {
+// in -> reg -> out, with reg on a clock g that is made behind a buffer of clk, the one cell of the clock tree. With a memory on g,
+// reg also gives its data and its address, and the register `capture` takes what it reads.
+struct Generated_clock {
+  enum class Tree { none, built, planned };
+  hhds::GraphLibrary graphs;
+  std::shared_ptr<hhds::Graph> graph;
+  Report_inputs inputs;
+
+  explicit Generated_clock(bool memory) {
+    auto io = graphs.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("in", 2);
+    io->add_output("out", 3);
+    auto ff = graphs.create_io("FF"), buf = graphs.create_io("BUF");
+    ff->add_input("CLK", 1);
+    ff->add_input("D", 2);
+    ff->add_output("Q", 3);
+    buf->add_input("A", 1);
+    buf->add_output("Y", 2);
+    graph = io->create_graph();
+    const auto instance = [&](const auto& cell, const char* name) {
+      auto node = livehd::graph_util::create_typed_node(*graph, Ntype_op::Sub);
+      node.set_subnode(cell);
+      node.set_name(name);
+      return node;
+    };
+    const auto root = instance(buf, "root"), reg = instance(ff, "reg");
+    const auto g = root.create_driver_pin("Y"), q = reg.create_driver_pin("Q");
+    graph->get_input_pin("clk").connect_sink(root.create_sink_pin("A"));
+    g.connect_sink(reg.create_sink_pin("CLK"));
+    graph->get_input_pin("in").connect_sink(reg.create_sink_pin("D"));
+    q.connect_sink(graph->get_output_pin("out"));
+    if (memory) {
+      // Port 0 writes and port 1 reads.
+      constexpr hhds::Port_id port = Ntype::Memory_port_stride, addr = 0, clock = 2, din = 3;
+      const auto words = livehd::graph_util::create_typed_node(*graph, Ntype_op::Memory), capture = instance(ff, "capture");
+      words.attr(hhds::attrs::name).set("words");
+      g.connect_sink(words.create_sink_pin(clock));
+      g.connect_sink(words.create_sink_pin(port + clock));
+      g.connect_sink(capture.create_sink_pin("CLK"));
+      q.connect_sink(words.create_sink_pin(din));
+      q.connect_sink(words.create_sink_pin(port + addr));
+      const auto word = words.create_driver_pin(1);
+      livehd::graph_util::set_ubits(word, 1);
+      word.connect_sink(capture.create_sink_pin("D"));
+    }
+    inputs.liberty_text = test::library_text(1);
+  }
+  static std::string label(const Bound_graph& bound, uint32_t pin) {
+    const auto cell = bound.netlist->cell_of(pin);
+    for (const auto& port : bound.netlist->ports()) {
+      if (port.cell == cell) {
+        return port.name;
+      }
+    }
+    return std::format("{}:{}", bound.name(cell), bound.netlist->pin_type(pin).name);
+  }
+  // The setup and the hold slack of every check. A plan has the edges of the registers in the built tree.
+  std::map<std::string, std::pair<float, float>> slacks(Tree tree, const std::string& latency) {
+    inputs.sdc_text
+        = "create_clock -name clk -period 100 [get_ports clk]\n"
+          "create_generated_clock -name g -source [get_ports clk] -divide_by 1 [get_pins root/Y]\n"
+          "set_input_delay 5 -clock g [get_ports in]\nset_output_delay 5 -clock g [get_ports out]\n"
+          + latency;
+    inputs.physical_clock_tree = tree != Tree::none;
+    inputs.clock_plan.reset();
+    auto timer = std::make_unique<Synth_timing>(*graph, inputs);
+    if (tree == Tree::planned) {
+      auto plan = std::make_shared<Clock_plan>();
+      const auto& engine = timer->engine();
+      for (uint32_t pin = 0; pin < timer->bound().netlist->pins(); ++pin) {
+        if (!engine.propagated_clock_sink(pin)) {
+          continue;
+        }
+        auto& sink = plan->sinks[label(timer->bound(), pin)];
+        sink.load_ff.resize(1);
+        auto& at = sink.edges.emplace_back();
+        for (unsigned i = 0; i < 4; ++i) {
+          const auto edge = engine.clock_edge(pin, 0, i % 2, i < 2);
+          at.arrival[i] = edge.arrival;
+          at.slew[i] = edge.slew;
+        }
+      }
+      inputs.physical_clock_tree = false;
+      inputs.clock_plan = std::move(plan);
+      timer = std::make_unique<Synth_timing>(*graph, inputs);
+    }
+    EXPECT_TRUE(timer->unsupported().empty());
+    std::map<std::string, std::pair<float, float>> out;
+    for (const auto pin : timer->engine().endpoint_pins()) {
+      out.emplace(label(timer->bound(), pin), std::pair{timer->engine().endpoint_setup_slack(pin), timer->engine().hold_slack(pin)});
+    }
+    return out;
+  }
+};
+}  // namespace
+
+// The flow propagates the clocks once their tree is built, or planned. The registers of a generated clock then get the source
+// latency of its master through the tree, and the ports and memories that name the generated clock from the constraints.
+TEST(TimingReport, ABuiltTreeGivesThePortsOfAGeneratedClockTheLatencyOfItsMaster) {
+  using Tree = Generated_clock::Tree;
+  for (const bool memory : {false, true}) {
+    Generated_clock design(memory);
+    for (const auto tree : {Tree::none, Tree::built, Tree::planned}) {
+      const auto plain = design.slacks(tree, ""), late = design.slacks(tree, "set_clock_latency -source 30 [get_clocks clk]\n");
+      ASSERT_EQ(plain.size(), memory ? 5u : 2u);
+      ASSERT_EQ(late.size(), plain.size());
+      for (const auto& [end, slack] : plain) {
+        EXPECT_NEAR(late.at(end).first, slack.first, 1e-3) << "setup of " << end << ", tree " << static_cast<int>(tree);
+        EXPECT_NEAR(late.at(end).second, slack.second, 1e-3) << "hold of " << end << ", tree " << static_cast<int>(tree);
+      }
+    }
+  }
+}
+
+// The tree is the network of its clocks. Their network latency is then for the ports only: neither the registers nor the memories
+// have it.
+TEST(TimingReport, ABuiltTreeReplacesTheNetworkLatencyOfAMemory) {
+  using Tree = Generated_clock::Tree;
+  Generated_clock design(true);
+  for (const auto tree : {Tree::none, Tree::built, Tree::planned}) {
+    const auto plain = design.slacks(tree, ""), late = design.slacks(tree, "set_clock_latency 30 [all_clocks]\n");
+    ASSERT_EQ(late.size(), 5u);
+    for (const auto& [end, slack] : plain) {
+      const float gain = tree == Tree::none ? 0 : end == "out" ? 30 : end == "reg:D" ? -30 : 0;
+      EXPECT_NEAR(late.at(end).first, slack.first + gain, 1e-3) << "setup of " << end << ", tree " << static_cast<int>(tree);
+      EXPECT_NEAR(late.at(end).second, slack.second - gain, 1e-3) << "hold of " << end << ", tree " << static_cast<int>(tree);
+    }
+  }
+}
+
+// No relation takes the arrival at a register out of a deadline once the tree is built. The deadline then counts it, as it does
+// without the flag, and the report says so. All paths are checked, so it still has every frequency.
+TEST(TimingReport, ADeadlineThatCountsTheLatencyOfItsTreeLeavesTheReportComplete) {
+  Generated_clock design(false);
+  design.inputs.physical_clock_tree = true;
+  const auto report = [&](const char* flag) {
+    design.inputs.sdc_text = std::format(
+        "create_clock -name clk -period 100 [get_ports clk]\n"
+        "create_generated_clock -name g -source [get_ports clk] -divide_by 1 [get_pins root/Y]\n"
+        "set_input_delay 5 -clock clk [get_ports in]\nset_output_delay 5 -clock g [get_ports out]\n"
+        "set_max_delay {} 80 -from [get_clocks clk] -to [get_clocks g]\n",
+        flag);
+    return report_json(design.graphs, "top", design.inputs);
+  };
+  const auto plain = report("");
+  auto flagged = report("-ignore_clock_latency");
+  for (const auto& text : {plain, flagged}) {
+    for (const char* whole :
+         {R"("constraints_complete":true)", R"("timing_cells_complete":true)", R"("frequency_status":"available")", R"("unsupported":[])"}) {
+      EXPECT_TRUE(text.contains(whole)) << whole << " in " << text;
+    }
+  }
+  const std::string list = R"("approximated":[)";
+  EXPECT_TRUE(plain.contains(list + "]")) << plain;
+  const auto at = flagged.find(list + "\"set_max_delay -ignore_clock_latency");
+  ASSERT_NE(at, std::string::npos) << flagged;
+  const auto first = at + list.size();
+  flagged.erase(first, flagged.find(']', first) - first);
+  EXPECT_EQ(flagged, plain);
 }
 
 TEST(TimingReport, AShorterPathGroupCanBorrowAtItsOwnClockPeriod) {
@@ -133,6 +299,23 @@ struct Star {
   double length(const livehd::physical::Unplaced_wire& wire) { return Star_estimate(netlist, wire, context).length(netlist, driver, sinks); }
 };
 }  // namespace
+
+TEST(StarEstimate, BypassedStagesHaveTheSameFootprintAsAfterDeletion) {
+  const auto library = livehd::liberty::timing::parse(test::library_text(1));
+  const std::vector<const livehd::liberty::timing::Library*> corner{&library};
+  const auto types = Cell_types::build(corner, std::vector<std::string>{"c"});
+  livehd::physical::Unplaced_wire wire;
+  wire.cap_ff_um = wire.res_ohm_um = 1;
+  wire.reference_area_um2 = wire.reference_liberty_area = 3;
+  wire.color = true;
+  Star before(types, 20, 100, 0), after(types, 20, 80, 0);
+  std::vector<uint8_t> retired(before.netlist.cells());
+  std::fill(retired.begin() + after.netlist.cells(), retired.end(), 1);
+  Star_estimate trial(before.netlist, wire, before.context, {}, retired);
+  EXPECT_GT(before.length(wire), after.length(wire));
+  EXPECT_DOUBLE_EQ(trial.length(before.netlist, before.driver, before.sinks), after.length(wire));
+  EXPECT_DOUBLE_EQ(trial.regions()->design, Star_estimate(after.netlist, wire, after.context).regions()->design);
+}
 
 TEST(StarEstimate, OnlyTheReadersOfAWideNetAreSpreadOverTheColor) {
   const auto library = livehd::liberty::timing::parse(test::library_text(1));

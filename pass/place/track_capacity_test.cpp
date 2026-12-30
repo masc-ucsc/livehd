@@ -36,11 +36,19 @@ TEST(TrackCapacity, OnePinPerSiteTakesTheTracks) {
   EXPECT_DOUBLE_EQ(lef_pin_capacity(stack(.05, .05), site), lef_pin_capacity(stack(.028, .032), site));
 }
 
+TEST(TrackCapacity, PinCapacityScalesWithTheSignalPitch) {
+  auto tech = stack(.28, .32);
+  const double site = 480 * 1680;
+  EXPECT_EQ(lef_pin_capacity(tech, site), 0);
+  tech.layers.at("M1").pitch_x = .24;
+  EXPECT_DOUBLE_EQ(lef_pin_capacity(tech, site) * site, 1);
+}
+
 TEST(TrackCapacity, PinsAreLeftOutOnCoarsePitches) {
   const double site = 460 * 2720;
   EXPECT_EQ(lef_pin_capacity(stack(.34, .46), site), 0);
   EXPECT_EQ(lef_pin_capacity(stack(.028, .056), site), 0);
-  EXPECT_GT(lef_pin_capacity(stack(.028, .056), site, .06), 0);
+  EXPECT_GT(lef_pin_capacity(stack(.028, .056), site, 2.5), 0);
   // a direction without tracks says nothing about them, and neither does a missing site
   EXPECT_EQ(lef_pin_capacity(stack(.028, 0), site), 0);
   EXPECT_EQ(lef_pin_capacity(stack(.028, .032), 0), 0);

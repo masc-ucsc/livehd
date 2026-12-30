@@ -91,6 +91,7 @@ struct Cone_choice {
   float target = 0;
   // Region output bit, or input bit of a memory in the region -> the time the rest of the design needs it, in inverter delays
   // from the same clock edge. An output with time to spare is mapped for area next to a late one. Only read with a target.
+  // Also = and the bit of a register in the region that reads its input before the end of the period.
   std::map<std::string, int32_t, std::less<>> due;
   // Area worth one ps of the design. Set: the region maps its forms one knob at a time against `late` and `due` and keeps the
   // cheapest. `prefix` and `reverse` then say which knobs it has. Zero: the form named above.
@@ -118,6 +119,7 @@ struct Cone_group {
   // that drives the port, and its bit.
   std::map<std::pair<Source_pin, int>, uint32_t> late;
   std::map<std::pair<Source_pin, int>, int32_t> due;
+  std::map<std::string, int32_t, std::less<>> registers;  // the = entries of Cone_choice::due. A register keeps its name
 };
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;

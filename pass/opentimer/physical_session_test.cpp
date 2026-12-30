@@ -1387,7 +1387,7 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   fixed_endpoint.floorplan.nets.back().connections.push_back({"u", "X"});
   EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work));
   fixed_endpoint.floorplan.nets.back().connections.pop_back();
-  fixed_endpoint.floorplan.nets.back().wires.front().type = "ROUTED";
+  fixed_endpoint.floorplan.nets.back().wires.edit().front().type = "ROUTED";
   EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work));
   tight.floorplan.rows.clear();
   EXPECT_FALSE(proposer.propose(tight, {}, "u:X", {100, 10}, work));

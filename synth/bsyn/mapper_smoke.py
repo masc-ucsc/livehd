@@ -190,11 +190,12 @@ assert "backward cover native " in auto_log, auto_log
 assert "synth.fanout.realized" in auto_log, auto_log
 
 
-def covers(calls, replay="off", band=None):
+def covers(calls, replay="off", band=None, full=False):
     out = root / "covers.json"
     # Two calls leave no room to move the aim. Work towards the requested clock in all runs, so that the scores compare.
     log = run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}", "--set", "synth.backsynth.aim=requested",
               *(["--set", f"synth.backsynth.critical_band_percent={band}"] if band is not None else []),
+              *(["--set", "synth.timing.local_sizing=false", "--set", "synth.timing.fast_candidates=false"] if full else []),
               "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
     assert "backward cover native " not in log, log
     data = json.loads(out.read_text())
@@ -208,7 +209,10 @@ base = covers(2)
 assert base["cover_calls"] == 0 and base["baseline"] == base["seed"] == base["selected"]
 priced = covers(80)
 assert 2 < priced["cover_calls"] < priced["calls"]
-assert priced["baseline"] == base["baseline"]
+# Covers that compete are sized along their worst paths only, a single one everywhere. Where all get all sizes, the first one does
+# not depend on the calls that follow.
+assert priced["baseline"]["wns_ps"] <= base["baseline"]["wns_ps"] + 0.0001, (priced["baseline"], base["baseline"])
+assert covers(80, full=True)["baseline"] == covers(2, full=True)["baseline"]
 assert priced["seed"]["wns_ps"] >= base["baseline"]["wns_ps"] - 0.0001
 again = covers(80, "only")
 assert covers(80, "only", band=5)["selected"] == priced["selected"]

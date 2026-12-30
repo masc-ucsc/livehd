@@ -11,6 +11,8 @@ from pathlib import Path
 def clock_placement(data_fanout):
     return (
         "synth.place.utilization=0.30",
+        "synth.place.core_margin_tracks=3",
+        "synth.dr.hold_setup_margin_percent=0.35",
         "synth.place.legroute.plan.dense=false",
         "synth.place.cell_repulsion.weight=1",
         "synth.wire_spread=none",

@@ -762,6 +762,105 @@ TEST(PcrsClock, ASourceThatIsTooWeakForTheArmsOfAChosenTrunkGetsAStage) {
   EXPECT_EQ(plan(40), 1u);
 }
 
+TEST(PcrsClock, AChosenTrunkGivesItsSourceTheSizeThatPays) {
+  // A gate with a larger size. Behind it stands one leaf at first, then many.
+  auto source = outward_source(0, 0);
+  source.driver = outward_drivers[0];
+  source.driver.master = "gate";
+  auto larger = source.driver;
+  larger.master = "large_gate";
+  larger.resistance_ohm /= 4;
+  larger.area_um2 += .1;
+  source.sizes = {
+      {larger, 60}
+  };
+  auto limits = outward_limits();
+  limits.fast_trunk = true;
+  const auto plan = [&](int leaves) {
+    std::vector<Clock_sink> sinks;
+    for (int i = 0; i < 8 * leaves; ++i) {
+      sinks.push_back({std::to_string(i), 60. + 60 * (i / 8) + i % 4, double(i % 8 / 4), 1});
+    }
+    Clock_plan_cache cache;
+    const auto tree = plan_clock_tree(sinks, outward_drivers, limits, source, &cache);
+    // The same tree comes out when the source has the chosen size from the start.
+    auto fixed = source;
+    fixed.driver = tree.source_size ? source.sizes.at(*tree.source_size).driver : source.driver;
+    fixed.sizes.clear();
+    const auto again = plan_clock_tree(sinks, outward_drivers, limits, fixed, &cache);
+    EXPECT_FALSE(again.source_size);
+    EXPECT_EQ(again.arrival_ps, tree.arrival_ps);
+    EXPECT_EQ(again.source_cell_delay_ps, tree.source_cell_delay_ps);
+    EXPECT_EQ(plan_clock_tree(sinks, outward_drivers, limits, source, &cache).source_size, tree.source_size);
+    return tree;
+  };
+  EXPECT_FALSE(plan(1).source_size);
+  const auto many = plan(12);
+  ASSERT_EQ(many.source_size, 0u);
+  limits.fast_trunk = false;  // nothing else asks for a size
+  EXPECT_FALSE(plan(12).source_size);
+}
+
+TEST(PcrsClock, AStrongSourceNeedsNoBufferInFrontOfItsOnlyLeaf) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 6; ++i) {
+    sinks.push_back({std::to_string(i), 1. + i % 3, double(i / 3), 3});
+  }
+  auto weak = outward_source(0, 0);
+  weak.driver = outward_drivers[0];
+  weak.driver.master = "gate";
+  weak.driver.resistance_ohm *= 5;
+  auto strong = weak;
+  strong.driver = outward_drivers[1];
+  strong.driver.master = "strong_gate";
+  strong.driver.area_um2 = weak.driver.area_um2 + .1;
+  auto limits = outward_limits();
+  limits.fast_trunk = true;
+  Clock_plan_cache cache;
+  const auto plan = [&](const Clock_source& source) {
+    const auto tree = plan_clock_tree(sinks, outward_drivers, limits, source, &cache);
+    const auto alone = plan_clock_tree(sinks, outward_drivers, limits, source);
+    EXPECT_EQ(tree.arrival_ps, alone.arrival_ps);
+    EXPECT_EQ(tree.source_pins, alone.source_pins);
+    EXPECT_EQ(tree.branches.empty(), tree.source_pins.size() == sinks.size());
+    EXPECT_EQ(tree.arrival_ps.size(), sinks.size());
+    return tree;
+  };
+  const auto last = [](const Clock_tree& tree) { return tree.source_cell_delay_ps + std::ranges::max(tree.arrival_ps); };
+  const auto buffered = plan(strong);
+  EXPECT_EQ(buffered.branches.size(), 1u);
+  limits.bare_leaf = true;
+  const auto bare = plan(strong);
+  EXPECT_TRUE(bare.branches.empty());
+  EXPECT_LT(last(bare), last(buffered) - 5);
+  EXPECT_FALSE(plan(weak).branches.empty());
+  // Its larger size makes the buffer needless.
+  auto either = weak;
+  either.sizes = {
+      {strong.driver, 1}
+  };
+  const auto resized = plan(either);
+  EXPECT_EQ(resized.source_size, 0u);
+  EXPECT_EQ(resized.arrival_ps, bare.arrival_ps);
+  // Pins that have to wait about as long as a buffer takes, or longer, keep it, and the wait counts from the arrival without one.
+  for (auto& pin : sinks) {
+    pin.leaf_delay_ps = 2;
+  }
+  EXPECT_TRUE(plan(strong).branches.empty());
+  for (const double wait : {40., 80.}) {
+    for (auto& pin : sinks) {
+      pin.leaf_delay_ps = wait;
+    }
+    const auto late = plan(strong);
+    EXPECT_FALSE(late.branches.empty());
+    EXPECT_NEAR(last(late), last(bare) + wait, 6);
+  }
+  // A buffer that a schedule names stays.
+  sinks[0].leaf_delay_ps = 0;
+  sinks[0].drive_steps = 0;
+  EXPECT_FALSE(plan(strong).branches.empty());
+}
+
 TEST(PcrsClock, ATrunkChosenAsAWholeIsFaster) {
   // Leaves in rows along the way to the far ones. Clusters of eight sinks 60 um apart, over 900 by 240 um.
   std::vector<Clock_sink> sinks;
@@ -1428,6 +1527,13 @@ TEST(PcrsClock, WeakSourceGetsABufferBesideItOnlyWhenTheRootIsReachedSooner) {
   EXPECT_EQ(direct.source_repeaters, 0u);
   EXPECT_NEAR(direct.source_wire_um, 100, 5);
   EXPECT_LT(latest(buffered), latest(direct) - 100);
+  // The buffer has to be worth its place at this clock.
+  limits.source_buffer = true;
+  limits.least_gain_ps = 100;
+  EXPECT_EQ(plan_clock_tree(sinks, buffers, limits, weak).source_repeaters, 1u);
+  limits.least_gain_ps = 10000;
+  EXPECT_EQ(plan_clock_tree(sinks, buffers, limits, weak).source_repeaters, 0u);
+  limits.least_gain_ps = 0;
   // A strong source and an ideal port keep driving the wire themselves.
   limits.source_buffer = true;
   for (const double ohm : {10., 0.}) {

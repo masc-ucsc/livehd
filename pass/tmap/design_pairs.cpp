@@ -147,17 +147,24 @@ Score score(hhds::Graph& top, const fast::Report_inputs& inputs, const std::vect
   return s;
 }
 
-bool fits(const Score& old, const Score& now) {
+// What the pairs make worse. Empty when they can stay.
+std::string_view lost(const Score& old, const Score& now) {
   const auto safe = [](float a, float b) { return (!std::isfinite(a) && !std::isfinite(b)) || (std::isfinite(b) && b >= a - 0.001f); };
-  if (old.hold.size() != now.hold.size() || now.excess > old.excess) {
-    return false;
+  if (now.excess > old.excess || now.electrical > old.electrical) {
+    return "electrical";
+  }
+  if (old.hold.size() != now.hold.size()) {
+    return "hold";
   }
   for (size_t i = 0; i < old.hold.size(); ++i) {
     if (!safe(std::min(0.f, old.hold[i].first), now.hold[i].first) || !safe(old.hold[i].second, now.hold[i].second)) {
-      return false;
+      return "hold";
     }
   }
-  return safe(old.worst, now.worst) && safe(old.total, now.total) && now.electrical <= old.electrical && now.unsupported <= old.unsupported;
+  if (!safe(old.worst, now.worst) || !safe(old.total, now.total)) {
+    return "setup";
+  }
+  return now.unsupported > old.unsupported ? "unsupported" : "";
 }
 }  // namespace
 
@@ -325,11 +332,11 @@ Pair_stats pack_design_pairs(hhds::GraphLibrary& library, std::string_view top, 
   }
   if (before) {
     const auto after = score(*root, inputs, edits);
-    if (!fits(*before, after)) {
+    if (const auto worse = lost(*before, after); !worse.empty()) {
       for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
         it->undo();
       }
-      return {.candidates = stats.candidates, .reverted = true};
+      return {.candidates = stats.candidates, .reverted = true, .lost = worse, .wns = after.worst, .tns = after.total};
     }
     stats.design_area = after.area;
     stats.wns = after.worst;

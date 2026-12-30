@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "hash_util.hpp"
 
 TEST(PhysicalRc, PersistsGeometryAndEscapedNamesWithoutChangingSchema) {
   using namespace livehd::physical;
@@ -52,6 +53,7 @@ TEST(PhysicalRc, ExactCheckpointReaderRoundTripsAllStoredDoubles) {
     EXPECT_EQ(restored.identity, original.identity);
     EXPECT_EQ(restored.nets, original.nets);
     EXPECT_EQ(restored.timing_cuts, original.timing_cuts);
+    EXPECT_EQ(livehd::physical::hash_parasitics(original), livehd::hash_util::fnv1a64(livehd::physical::serialize_parasitics(original)));
   }
 }
 TEST(PhysicalRc, PersistsTheVirtualBufferModelOnlyWhenPresent) {
@@ -61,11 +63,15 @@ TEST(PhysicalRc, PersistsTheVirtualBufferModelOnlyWhenPresent) {
   original.virtual_roots["u:Y"] = {"BUF_X1", 8};
   original.virtual_default = {"BUF_X1", 16};
   original.virtual_strengths = {"BUF_X1", "BUF_X4"};
+  original.virtual_shields = true;
   const auto restored = livehd::physical::deserialize_parasitics_exact(livehd::physical::serialize_parasitics(original));
   EXPECT_TRUE(restored.has_virtual_buffers());
   EXPECT_EQ(restored.virtual_roots, original.virtual_roots);
   EXPECT_EQ(restored.virtual_default, original.virtual_default);
   EXPECT_EQ(restored.virtual_strengths, original.virtual_strengths);
+  EXPECT_TRUE(restored.virtual_shields);
+  original.virtual_shields = false;
+  EXPECT_FALSE(livehd::physical::deserialize_parasitics_exact(livehd::physical::serialize_parasitics(original)).virtual_shields);
   const std::string malformed
       = R"({"version":3,"identity":"bad","approximate":true,"timing_cuts":[],"virtual_buffers":{"roots":[["",""]],"default":["",16],"strengths":[]},"cells":[],"terminals":[],"nets":[]})";
   EXPECT_THROW(livehd::physical::deserialize_parasitics(malformed), std::runtime_error);

@@ -70,10 +70,10 @@ inline std::string timed_cell(const std::string& name, double area, double cap, 
   return text + "    }\n  }\n";
 }
 // Three inverters and two NAND2 (pin A is 20 ps faster than pin B): a size up halves the load slope and doubles
-// the area and the pin capacitance.
-inline std::string sized_library() {
-  std::string text
-      = "library(sized) {\n  delay_model : table_lookup;\n  time_unit : \"1ps\";\n  capacitive_load_unit (1,ff);\n"
+// the area and the pin capacitance. `unit_ps`: a slower technology, where every delay is that many times longer.
+inline std::string sized_library(int unit_ps = 1) {
+  std::string text = "library(sized) {\n  delay_model : table_lookup;\n  time_unit : \"" + std::to_string(unit_ps)
+                     + "ps\";\n  capacitive_load_unit (1,ff);\n"
         "  lu_table_template(t) {\n    variable_1 : input_net_transition;\n"
         "    variable_2 : total_output_net_capacitance;\n    index_1 (\"1, 100\");\n    index_2 (\"0, 100\");\n  }\n";
   text += timed_cell("INVx1", 1, 1, {"A"}, {10}, 4, "!A") + timed_cell("INVx2", 2, 2, {"A"}, {10}, 2, "!A") + timed_cell("INVx4", 4, 4, {"A"}, {10}, 1, "!A")

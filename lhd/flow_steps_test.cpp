@@ -56,6 +56,7 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.place.legroute.plan.learn").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.meet_limits").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.path_size").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.place.path_size.moves").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.recover_area").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.learn").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.tune").first_reader, "pass.abc");
@@ -76,6 +77,7 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.place.virtual_data_buffers.realize").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.virtual_clock_buffers.realize").first_reader, "pass.abc");
   EXPECT_EQ(option_reader("synth.place.area_search.start").first_reader, "pass.abc");
+  EXPECT_EQ(option_reader("lhd.ram_budget_gb").first_reader, "fp_plan.boundary_resynth");  // sizes the chunks
   EXPECT_EQ(option_reader("synth.liberty").first_reader, "compile");  // unlisted: the first step
   EXPECT_EQ(option_reader("lhd.stats").cls, Option_class::nonsemantic);
   // what signoff.timing depends on: everything read before it, never the statistics switch
@@ -208,6 +210,37 @@ TEST(Flow_steps, ARecordedOptionOfTheStepItselfMayChange) {
       EXPECT_THROW((void)s.load_entry("final_plan.clock_tree"), Step_error);
     }
   }
+}
+
+// These were off by default when the first records were written. A record without one stands for that, not for the default of today.
+TEST(Flow_steps, ARecordWithoutAnOptionThatIsOnTodayMeansOff) {
+  EXPECT_EQ(off_value("synth.place.meet_limits"), "off");
+  EXPECT_EQ(off_value("synth.clock.tree.cells"), "marked");
+  EXPECT_EQ(off_value("synth.clock.tree.window_hold_loss"), "0");
+  EXPECT_TRUE(off_value("synth.clock.tree.windows").empty());
+  Run_plan plan;
+  plan.from = "detail_router.route";
+  const auto restart = [&](const std::string& recorded, const std::string& now) -> std::string {
+    const auto w = fresh_dir("off");
+    const auto with = [](const std::string& value) {
+      auto o = opts();
+      if (!value.empty()) {
+        o.emplace_back("synth.place.meet_limits", value);
+      }
+      return o;
+    };
+    Workdir_steps(w, Mode::light, {}, with(recorded), "salts").save_entry(plan.from, {}, "{}");
+    try {
+      (void)Workdir_steps(w, Mode::light, plan, with(now), "salts").load_entry(plan.from);
+      return "accepted";
+    } catch (const Step_error& e) {
+      return e.what();
+    }
+  };
+  EXPECT_EQ(restart("", ""), "accepted");
+  EXPECT_EQ(restart("20", "20"), "accepted");
+  EXPECT_NE(restart("", "20").find("synth.place.meet_limits=20 (checkpoint: off) is read by global_router"), std::string::npos);
+  EXPECT_NE(restart("20", "").find("synth.place.meet_limits=off (checkpoint: 20) is read by global_router"), std::string::npos);
 }
 
 TEST(Flow_steps, MissingEntryAndUnknownStep) {
@@ -352,4 +385,37 @@ TEST(Flow_steps, RestartPoints) {
   EXPECT_TRUE(restart_point("compile")->rerun);
   EXPECT_FALSE(restart_point("final_plan.optimize")->rerun);
   EXPECT_EQ(restart_point("pass.nope"), nullptr);
+}
+
+// The outputs of the recorded command when the run starts again at `from` and stops after `until`.
+TEST(Flow_steps, RestartOutputs) {
+  constexpr auto write = Output::write, keep = Output::keep, stale = Output::stale;
+  struct Row {
+    std::string_view kind;
+    bool mapped;
+    std::string_view from, until;
+    Output expected;
+  };
+  for (const auto& row : {
+           // the netlist or layout of the whole run
+           Row{ "verilog", false, "fp_plan.frame",              "", write},
+           Row{      "lg", false,       "compile",              "", write},
+           Row{     "def", false,              "",       "compile", write},
+           // the synthesis netlist: each run that maps exports it
+           Row{"synth-lg", false,       "compile",              "", write},
+           Row{"synth-lg", false,     "pass.bsyn",              "", write},
+           Row{"synth-lg", false,              "",      "pass.abc", write},
+           Row{"synth-lg", false, "fp_plan.frame",              "",  keep},
+           Row{"synth-lg", false,           "120",              "",  keep},
+           // the same netlist in an output that a longer run would fill with another one
+           Row{ "verilog",  true,       "compile",      "pass.abc", write},
+           Row{      "lg",  true,    "pass.color",            "30", write},
+           Row{ "verilog",  true,      "pass.abc",              "", stale},
+           Row{      "lg",  true,              "", "fp_plan.frame", stale},
+           Row{ "verilog",  true, "fp_plan.frame",              "",  keep},
+           Row{      "lg",  true, "global_router",              "",  keep},
+  }) {
+    EXPECT_TRUE(restart_output(row.kind, row.mapped, row.from, row.until) == row.expected)
+        << row.kind << ' ' << row.mapped << " from '" << row.from << "' until '" << row.until << "'";
+  }
 }

@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "hash_util.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/writer.h"
 namespace livehd::physical {
@@ -18,6 +19,12 @@ struct Rc_json_size {
   using Ch = char;
   size_t bytes = 0;
   void Put(char) { ++bytes; }
+  void Flush() {}
+};
+struct Rc_json_hash {
+  using Ch = char;
+  uint64_t value = hash_util::fnv1a64({});
+  void Put(char c) { value = hash_util::fnv1a64({&c, 1}, value); }
   void Flush() {}
 };
 class Rc_json_buffer {
@@ -115,6 +122,10 @@ static void write_parasitics(Buffer& buffer, const Parasitics& rc) {
       w.String(master.c_str());
     }
     w.EndArray();
+    if (rc.virtual_shields) {
+      w.Key("shields");
+      w.Bool(true);
+    }
     w.EndObject();
   }
   w.Key("cells");
@@ -180,6 +191,11 @@ std::string serialize_parasitics(const Parasitics& rc) {
   write_parasitics(buffer, rc);
   return buffer.take();
 }
+uint64_t hash_parasitics(const Parasitics& rc) {
+  Rc_json_hash hash;
+  write_parasitics(hash, rc);
+  return hash.value;
+}
 static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
   const auto require = [](bool ok) {
     if (!ok) {
@@ -229,6 +245,10 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
     for (const auto& master : v["strengths"].GetArray()) {
       require(master.IsString());
       result.virtual_strengths.emplace_back(master.GetString());
+    }
+    if (v.HasMember("shields")) {
+      require(v["shields"].IsBool());
+      result.virtual_shields = v["shields"].GetBool();
     }
   }
   for (const auto& cell : json["cells"].GetArray()) {

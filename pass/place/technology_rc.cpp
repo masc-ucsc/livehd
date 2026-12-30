@@ -786,48 +786,53 @@ void add_pin_access(physical::Rc_net& tree, const Pin_access& access) {
     }
   }
 }
-namespace {
-struct Floorplan_pins {
-  const physical::Floorplan& fp;
-  const physical::Technology& tech;
-  std::unordered_map<Name, const physical::Component*, Name::Identity_hash> instances;
-  std::unordered_map<std::string_view, const physical::Terminal*> ports;
-
-  Floorplan_pins(const physical::Floorplan& floorplan, const physical::Technology& technology) : fp(floorplan), tech(technology) {
-    instances.reserve(fp.components.size());
-    for (const auto& c : fp.components) {
-      instances.emplace(c.name, &c);
+Floorplan_pins::Floorplan_pins(const physical::Floorplan& frame, const physical::Technology& tech) : frame_(frame), tech_(tech) {
+  instances_.reserve(frame.components.size());
+  for (const auto& c : frame.components) {
+    instances_.emplace(c.name, &c);
+  }
+  for (const auto& t : frame.terminals) {
+    ports_.emplace(t.name, &t);
+  }
+}
+std::optional<Floorplan_pins::Pose> Floorplan_pins::pose(const physical::Connection& pin) const {
+  if (pin.instance == "PIN") {
+    const auto& t = *ports_.at(pin.pin.view());
+    if (t.status == physical::Status::UNPLACED) {
+      return std::nullopt;
     }
-    for (const auto& t : fp.terminals) {
-      ports.emplace(t.name, &t);
+    return Pose{double(t.x), double(t.y), t.direction == "INPUT"};
+  }
+  const auto& c = cell(pin.instance);
+  const auto& master = tech_.macros.at(c.macro);
+  if (c.place.status == physical::Status::UNPLACED) {
+    return std::nullopt;
+  }
+  const auto offset = placement_pin_offset(master, pin.pin, c.place.orientation, frame_.dbu);
+  return Pose{double(c.place.x) + offset.first, double(c.place.y) + offset.second, master.pins.at(pin.pin).direction == "OUTPUT"};
+}
+Floorplan_pins::Placed_net Floorplan_pins::net(const physical::Net& net) const {
+  Placed_net placed;
+  placed.pins.reserve(net.connections.size());
+  for (const auto& pin : net.connections) {
+    const auto label = physical::connection_label(pin);
+    const auto at = pose(pin);
+    if (!at) {
+      throw std::invalid_argument("missing placement for " + label);
+    }
+    placed.pins.emplace_back(label, std::pair{at->x, at->y});
+    if (at->drives) {
+      if (!placed.driver.empty()) {
+        throw std::invalid_argument("multiple physical drivers on " + net.name);
+      }
+      placed.driver = label;
     }
   }
-  std::optional<std::tuple<double, double, bool>> pin(const physical::Connection& conn) const {
-    double x, y;
-    bool output;
-    if (conn.instance == "PIN") {
-      const auto& t = *ports.at(conn.pin.view());
-      if (t.status == physical::Status::UNPLACED) {
-        return std::nullopt;
-      }
-      x = t.x;
-      y = t.y;
-      output = t.direction == "INPUT";
-    } else {
-      const auto& c = *instances.at(conn.instance);
-      const auto& master = tech.macros.at(c.macro);
-      if (c.place.status == physical::Status::UNPLACED) {
-        return std::nullopt;
-      }
-      const auto offset = placement::placement_pin_offset(master, conn.pin, c.place.orientation, fp.dbu);
-      x = c.place.x + offset.first;
-      y = c.place.y + offset.second;
-      output = master.pins.at(conn.pin).direction == "OUTPUT";
-    }
-    return std::tuple{x, y, output};
+  if (placed.driver.empty()) {
+    throw std::invalid_argument("no physical driver on " + net.name);
   }
-};
-}  // namespace
+  return placed;
+}
 std::optional<Wire_span> placed_wire_span(const physical::Floorplan& fp, const physical::Technology& tech) {
   const Floorplan_pins locations(fp, tech);
   Wire_span total{};
@@ -838,12 +843,11 @@ std::optional<Wire_span> placed_wire_span(const physical::Floorplan& fp, const p
     }
     std::optional<physical::Rect> bounds;
     for (const auto& conn : net.connections) {
-      const auto p = locations.pin(conn);
+      const auto p = locations.pose(conn);
       if (!p) {
         return std::nullopt;
       }
-      const auto [x, y, output] = *p;
-      const physical::Rect point{x, y, x, y};
+      const physical::Rect point{p->x, p->y, p->x, p->y};
       bounds = bounds ? bounds->hull(point) : point;
     }
     total[0] += bounds->xh - bounds->xl;
@@ -879,28 +883,11 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
     if (!has_placed_wire(net)) {
       continue;
     }
-    std::vector<std::pair<std::string, std::pair<double, double>>> pins;
-    std::string driver;
-    for (const auto& conn : net.connections) {
-      const auto pose = locations.pin(conn);
-      if (!pose) {
-        throw std::invalid_argument("missing placement for " + physical::connection_label(conn));
+    const auto [driver, pins] = locations.net(net);
+    if (pin_locations) {
+      for (const auto& [label, at] : pins) {
+        pin_locations->emplace(label, at);
       }
-      const auto [x, y, output] = *pose;
-      const auto label = physical::connection_label(conn);
-      pins.emplace_back(label, std::pair{x, y});
-      if (pin_locations) {
-        pin_locations->emplace(label, std::pair{x, y});
-      }
-      if (output) {
-        if (!driver.empty()) {
-          throw std::invalid_argument("multiple physical drivers on " + net.name);
-        }
-        driver = label;
-      }
-    }
-    if (driver.empty()) {
-      throw std::invalid_argument("no physical driver on " + net.name);
     }
     const auto override = driver_rc.find(driver);
     const auto& rc = override == driver_rc.end() ? net_wire_rc(fp, net, wire) : override->second;

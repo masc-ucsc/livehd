@@ -39,6 +39,15 @@ uint64_t steps_get(std::string_view& in) {
   in.remove_prefix(sizeof v);
   return v;
 }
+std::string steps_get_text(std::string_view& in, const fs::path& file) {
+  const auto size = steps_get(in);
+  if (in.size() < size) {
+    throw Lhd_error{"checkpoint", "truncated entry file", file.string()};
+  }
+  const auto out = std::string(in.substr(0, size));
+  in.remove_prefix(size);
+  return out;
+}
 }  // namespace
 
 // access.bin: the layer names, then per net its frame index and per landing (connection index, layer index, x, y).
@@ -89,12 +98,7 @@ std::vector<livehd::routing::Net_access> steps_read_access(const fs::path& file,
   std::string_view in(text);
   std::vector<std::string> layers(steps_get(in));
   for (auto& l : layers) {
-    const auto size = steps_get(in);
-    if (in.size() < size) {
-      throw Lhd_error{"checkpoint", "truncated entry file", file.string()};
-    }
-    l = std::string(in.substr(0, size));
-    in.remove_prefix(size);
+    l = steps_get_text(in, file);
   }
   std::vector<livehd::routing::Net_access> out(steps_get(in));
   for (auto& na : out) {
@@ -143,10 +147,15 @@ livehd::placement::Clock_driver_pins steps_read_clock_drivers(const fs::path& fi
 }
 // pin_locations.bin: the placement's pin positions when they do not follow from the frame and the LEF (the final
 // legalization keeps its RC geometry's): per frame (net, connection) that has one, its x and y (doubles, bit exact).
-std::string steps_write_pin_locations(const fs::path& file, const livehd::physical::Pin_locations& pins, const livehd::physical::Floorplan& fp) {
+// Then, by label, the pins that lost their net after the measurement (a flop output whose last reader went away).
+void steps_write_pin_locations(const fs::path& file, const livehd::physical::Pin_locations& pins, const livehd::physical::Floorplan& fp) {
   std::string body;
   uint64_t count = 0;
-  std::unordered_set<std::string> found;  // transient: every label of the map must be a frame connection
+  std::unordered_set<const livehd::Pin_label*> found;
+  const auto put = [&](const std::pair<double, double>& xy) {
+    steps_put(body, std::bit_cast<uint64_t>(xy.first));
+    steps_put(body, std::bit_cast<uint64_t>(xy.second));
+  };
   for (uint64_t n = 0; n < fp.nets.size(); ++n) {
     for (uint64_t c = 0; c < fp.nets[n].connections.size(); ++c) {
       const auto& conn = fp.nets[n].connections[c];
@@ -154,32 +163,41 @@ std::string steps_write_pin_locations(const fs::path& file, const livehd::physic
       if (at == pins.end()) {
         continue;
       }
-      found.insert(livehd::physical::connection_label(conn));
+      found.insert(&at->first);
       steps_put(body, n);
       steps_put(body, c);
-      steps_put(body, std::bit_cast<uint64_t>(at->second.first));
-      steps_put(body, std::bit_cast<uint64_t>(at->second.second));
+      put(at->second);
       ++count;
     }
   }
-  if (found.size() != pins.size()) {
-    return std::format("{} pin locations are not connections of the frame", pins.size() - found.size());
+  for (const auto& [label, xy] : pins) {
+    if (!found.contains(&label)) {
+      const auto text = label.str();
+      steps_put(body, text.size());
+      body += text;
+      put(xy);
+    }
   }
   std::string out;
   steps_put(out, count);
   std::ofstream(file, std::ios::binary) << out << body;
-  return {};
 }
 livehd::physical::Pin_locations steps_read_pin_locations(const fs::path& file, const livehd::physical::Floorplan& fp) {
   const auto text = livehd::file_utils::read_file(file.string()).value_or("");
   std::string_view in(text);
   livehd::physical::Pin_locations out;
+  const auto get = [&] {
+    const auto x = std::bit_cast<double>(steps_get(in));
+    return std::pair{x, std::bit_cast<double>(steps_get(in))};
+  };
   for (auto n = steps_get(in); n > 0; --n) {
     const auto net = steps_get(in);
     const auto& c = fp.nets.at(net).connections.at(steps_get(in));
-    const auto x = std::bit_cast<double>(steps_get(in));
-    const auto y = std::bit_cast<double>(steps_get(in));
-    out.emplace(livehd::Pin_label(c.instance, c.pin), std::pair{x, y});
+    out.emplace(livehd::Pin_label(c.instance, c.pin), get());
+  }
+  while (!in.empty()) {
+    const auto label = steps_get_text(in, file);
+    out.emplace(livehd::Pin_label(label), get());
   }
   return out;
 }

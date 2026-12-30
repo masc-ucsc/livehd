@@ -91,6 +91,22 @@ TEST_F(GraphLibrarySingleton, RepeatedScopesReleaseBodiesAndLeaveDiskUntouched) 
   }
 }
 
+TEST_F(GraphLibrarySingleton, RetryReadsTheNewArtifactWithoutThePreviousSpecializations) {
+  for (const auto* name : {"first", "second"}) {
+    Registry::Scoped_instance scope(path, Registry::Scoped_instance::Load::on_first_use);
+    EXPECT_THROW(Registry::Scoped_instance duplicate(path), std::logic_error);
+    hhds::GraphLibrary artifact;
+    auto body = artifact.create_io(name)->create_graph();
+    ASSERT_TRUE(body);
+    artifact.save(path);
+    Registry::save(path);  // A reserved path has no in-memory changes to publish.
+    auto& lib = Registry::instance(path);
+    ASSERT_TRUE(lib.find_io(name));
+    EXPECT_FALSE(lib.find_io("specialized"));
+    ASSERT_TRUE(lib.create_io("specialized")->create_graph());
+  }
+}
+
 TEST_F(GraphLibrarySingleton, ExceptionReleasesScopeAndNestedClaimCannotReplaceIt) {
   const auto count = Registry::registered_instances();
   std::weak_ptr<hhds::GraphIO> weak;

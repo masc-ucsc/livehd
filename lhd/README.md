@@ -261,6 +261,31 @@ threshold above), `combloop`, `fanout`
 (`bits`, `width`, `max_ports`). `lhd list options synth.lint` lists them
 with their defaults.
 
+## Timing, spacing and area units
+
+Timing options ending in `_percent` accept `1` and `1%` as one percent.
+The reference delay is the achieved critical path, the capture period minus
+setup slack. Both positive and negative slack count. When placement timing
+is unavailable, initial clock planning uses the shortest constrained period.
+A zero clock slew target uses the Liberty transition limit.
+
+Hold repair starts with a 1% hold target and a 1% setup margin.
+`synth.dr.hold_setup_tolerance_percent` limits cumulative setup loss to
+0.1% of the path measured before repair. There is no fixed minimum loss.
+Clock fallback checks each routed candidate against its own path delay.
+
+Spacing options ending in `_tracks` use the pitch perpendicular to the
+first signal routing layer in the LEF. Fractional counts are allowed.
+The placer rounds to each operation's legal grid. Automatic core clearance
+is six placement rows. Explicit die and core rectangles, fixed locations
+and measured geometry use physical coordinates. The default flow derives
+the frame from the design.
+
+Area limits ending in `_inverters` and pin densities ending in
+`_per_inverter` use the LEF footprint of the smallest Liberty inverter.
+The generated SRAM model uses Liberty inverter areas per bit and fanout-of-four
+inverter delays for access time. Reports retain physical units.
+
 ## Routing options and parasitic files
 
 Use `--set synth.route=true` to run routing. Shared options under
@@ -321,9 +346,9 @@ lhd synth clock-fallback bank.sv --top bank --workdir W \
 If an enable limits both setup and hold, preserving all setup slack
 can prevent hold repair. For a design with positive setup slack, try
 `--set synth.dr.hold_keep_wns=false`. Apply the same policy to every
-candidate in the comparison. `synth.dr.hold_setup_margin_ps` sets the
-setup floor for delayed pins and `synth.dr.hold_target_ps` sets the
-repair target. Both default to 10 ps. The separate `--set synth.clock.fallback.hold_ps=N` reserve
+candidate in the comparison. `synth.dr.hold_setup_margin_percent` sets the
+setup floor for delayed pins and `synth.dr.hold_target_percent` sets the
+repair target. Both default to 1% of the achieved critical path delay. The separate `--set synth.clock.fallback.hold_percent=N` reserve
 still applies to final extracted timing. Use fresh workdirs to compare
 policies and check which endpoints limit the final result.
 
@@ -334,7 +359,7 @@ while keeping the default final reserve.
 lhd synth clock-fallback bank.sv --top bank --workdir W \
   --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc --set synth.backsynth.clock_balance=true \
-  --set synth.dr.hold_keep_wns=false --set synth.dr.hold_target_ps=25
+  --set synth.dr.hold_keep_wns=false --set synth.dr.hold_target_percent=2.5
 ```
 
 An output register can acquire different physical names across regions
@@ -716,17 +741,17 @@ names and timing corners. A cut RC loop disqualifies a candidate. A loop in the 
 prevents certification of any arrival comparison. Designs with missing
 checks, estimated RC, routing violations,
 negative setup or insufficient hold slack are ineligible. The default hold
-reserve here is 10 ps (`--set synth.clock.fallback.hold_ps=N`). The maximum displacement of each early
+reserve is 1% of the candidate's critical path delay (controlled by `synth.clock.fallback.hold_percent`). The maximum displacement of each early
 and late clock arrival on each edge is 5% of the period by default
 (`--set synth.clock.tree.skew_period_fraction=0.05`). Among qualifying
 designs the highest routed setup slack wins. An exact tie keeps the earlier
 candidate. The ranking does not estimate power.
 
 To protect each endpoint across fallback alternatives, add
-`--set synth.clock.tree.skew_hold_margin_ps=auto` or specify a
-nonnegative margin in ps. PCRS already uses this setting within its own
+`--set synth.clock.tree.skew_hold_margin_percent=auto` or specify a
+nonnegative percentage of the critical path delay. PCRS already uses this setting within its own
 tree search. Passing it explicitly extends that check to the comparison
-between implementations, alongside the absolute `--set synth.clock.fallback.hold_ps=N` requirement.
+between implementations, alongside the independent `--set synth.clock.fallback.hold_percent=N` requirement.
 With `auto`, the comparison reads the delay of the fastest legal buffer
 stage from the PCRS report. Every trial must use the same margin.
 
@@ -799,6 +824,10 @@ Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.place.cell_repulsion.weight`, `synth.place.pcrs.reset_pipeline`,
 `synth.dr.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
 `lhd.incremental`. The last three apply to every child command.
+`synth.clock.tree.bypass_buffers`, `synth.clock.tree.cells` and
+`synth.clock.tree.fast_trunk` change the clock trees of all candidates,
+and `synth.place.meet_limits`, `synth.place.path_size` and
+`synth.place.recover_area` the sizing before their detailed routes.
 
 ## Detailed routing
 
@@ -831,41 +860,48 @@ choices under each option keep their own types and defaults.
 |---|---|---|
 | `synth.tune` | ABC tries unpinned arithmetic options. `synth.tune.export` writes the selections as JSON. | Apply compatible options from metadata or the workdir. |
 | `synth.place.tune` | Repeat the automatic utilization or density search from the configured start. | Check the previous values in `place_search.txt` first and keep them if feasible. |
-| `synth.place.learn` | Remeasure placement choices and calibrate setup, area and routing pressure. `synth.place.learn.extra` adds nearby area targets. | Compare short placements on a fresh run. Reuse compatible `place_lessons.json` and `place_calibration.json` observations. |
+| `synth.place.learn` | Remeasure placement choices and calibrate setup, area and routing pressure. `synth.place.learn.extra` adds nearby area targets. | Look for a start with room for the wires on a fresh run. Reuse compatible `place_lessons.json` and `place_calibration.json` observations. Follow the adjustments in `place_difficulties.json`. |
 | `synth.place.legroute.plan.learn` | Record the successful tile inflation stopping point. | Reuse a matching point and recheck capacity. |
 | `synth.place.virtual_buffers.learn` | Record buffer counts, flop positions and routing shortages after routing. | Use matching `realization.tsv` data for placement. |
 | `sim.learn` | Collect missing kernel counts. | Use existing counts for branch weights and JIT layout. |
 | `formal.lec.learn` | Derive fresh strategy and state-pair hints when a proof is needed. | Reuse eligible hints and remember successful decisions. |
 
-[Placement learning](../pass/place/README.md#placement-learning) normally
-compares two to four short legalized placements before full placement,
-including on a scratch run. Set `synth.place.learn.trials=2` to cap the
-comparison at two or `0` to disable it. The default GP cap is 200
-iterations per stage. Large, densely connected macro banks trigger
-1,500 iterations unless `synth.place.learn.iterations` is set explicitly.
-Macro trials skip chunks with fewer than three movable hard macros.
-Trial count, solver iterations and
-routing search limits bound the work. Elapsed time is reported for
-diagnostics. The placement watchdog (`synth.place.watchdog_s`) fails
-a stalled run. No learning trial goes beyond global routing.
-Independent probes can run together under `lhd.jobs`. Check
-`peak_batch` in `place_lessons.json` for concurrency and
-`extension_candidate` for a short comparison that improved timing
-and wirelength without increasing estimated routing overflow.
-This signal is advisory and never starts another run.
+[Placement learning](../pass/place/README.md#placement-learning) looks for
+a start from which the placement can be routed, including on a scratch
+run. A trial places the cells in at most `synth.place.learn.iterations=500`
+iterations without timing, then a short global route tells whether the
+wires and their repeaters have room. The full placement starts from the
+trial with the most room. Most designs need one trial. Another follows
+while there is none with room, up to `synth.place.learn.trials=4`. Zero
+disables learning. Trial count, solver iterations and routing search
+limits bound the work. Elapsed time is reported for diagnostics. The
+placement watchdog (`synth.place.watchdog_s`) fails a stalled run. No
+learning trial goes beyond global routing.
 
 With automatic floorplanning, `synth.place.learn.color_density=auto`
-can spend trial slots comparing area allocations. Each measurement
-covers at least 2,000 standard cells, grouping connected smaller colors
-in the same chunk. Use `local` to hold each chunk's area, `replan` to
-allow a different split across chunks, or `off` to skip these trials.
-The full footprint of each cell and macro must fit its assigned chunk.
+can spend trial slots on other area allocations. A design without macros
+to arrange does so only when there is no room. Each measurement covers
+at least 2,000 standard cells, grouping connected smaller colors in the
+same chunk. Use `local` to always compare one that holds each chunk's
+area, `replan` to allow a different split across chunks, or `off` to
+skip these trials. The full footprint of each cell
+and macro must fit its assigned chunk.
 
-The winning trial supplies movable macro and flop seeds and fixed
-boundary pins. A sole macro stays at its learned location and the block
-goes directly to cell placement. Blocks with several macros get a full
-macro solve before cell placement. `synth.place.gui.explore.*` controls
-the separate interactive GUI workers.
+With several movable macros, the trials compare arrangements of them. The
+winner supplies macro and flop seeds and fixed boundary pins, and a full
+macro solve follows before cell placement. In every other design the full
+placement starts from the cells of the selected trial.
+
+Macro trials skip chunks with fewer than three movable hard macros. Large,
+densely connected macro banks get up to 1,500 iterations per solve unless
+`synth.place.learn.iterations` is set explicitly. Independent macro trials
+can run together under `lhd.jobs`. Check `peak_batch` in
+`place_lessons.json` for concurrency and `extension_candidate` for a short
+comparison that improved timing and wirelength without increasing
+estimated routing overflow. This signal is advisory and never starts
+another run.
+
+`synth.place.gui.explore.*` controls the separate interactive GUI workers.
 
 To refresh the placement journal and the area profile, add
 `--set synth.place.learn=on --until global_router` to a placed and routed

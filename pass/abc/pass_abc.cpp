@@ -94,8 +94,9 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "true");
   m.add_label_optional("boundary_bits",
                        "true|false: on every colored graph right before it is cut into regions, the readers of another color "
-                       "read the known constant bits of a value as constants, and a value only partly read crosses as "
-                       "`value & read` so the producer drops the unread logic (default true; the synth.boundary_bits spelling)",
+                       "read the known constant bits of a value as constants and one signal once, and a value only partly read "
+                       "crosses as `value & read` so the producer drops the unread logic (default true; the synth.boundary_bits "
+                       "spelling)",
                        "true");
   m.add_label_optional("specialize",
                        "true|false: run pass.specialize (constant instance inputs folded into state-free callees) on "
@@ -131,7 +132,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "ABC command string, run verbatim (empty => ABC9 flow2/K6 restructuring plus Liberty mapping when delay is set; "
                        "otherwise area_flow's baseline). Built-ins preserve registers, without sequential correlation or retiming. "
                        "Commands run in order, ';'-separated; {D}/{L} are substituted from the delay/load options, {F} is the bare "
-                       "max_fanout number and {B} the region's delay BUDGET as `-D <ps>` (delay minus reg_margin when the region holds "
+                       "max_fanout number and {B} the region's delay BUDGET as `-D <ps>` (delay minus reg_margin_percent when the region holds "
                        "flops; empty without a delay) for the SCL sizing commands. "
                        "A custom flow must still include a technology-mapping step (`&nf {D}`) so the result is a cell netlist. "
                        "The standard abc.rc synthesis scripts and their short-name building blocks are pre-registered as aliases, "
@@ -206,9 +207,9 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "");
   // ABC's SCL timer sees one region's combinational cone; the period OpenSTA checks also pays the launch flop's clk->Q and
   // the capture flop's setup, so a region sized to the full period misses it by exactly that.
-  m.add_label_optional("reg_margin",
+  m.add_label_optional("reg_margin_percent",
                        "register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the "
-                       "mapped DFF cell's clk->Q + setup from the Liberty tables, a number = that many ps, 0 = no margin",
+                       "mapped DFF cell's clk->Q + setup from the Liberty tables, a number = that percentage of the region delay budget, 0 = no margin",
                        "auto");
 
   m.add_label_optional("large_flow",
@@ -261,7 +262,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "");
   m.add_label_optional("delay",
                        "the timing BUDGET in ps (ABC normalizes every Liberty to ps): `{D}` in a flow, and the target "
-                       "the built-in objective sizes to (minus reg_margin when the region holds flops) and judges the "
+                       "the built-in objective sizes to (minus reg_margin_percent when the region holds flops) and judges the "
                        "area candidate against. Empty = untimed (logic-depth mapping, no sizing)",
                        "");
   m.add_label_optional("load", "{L} substitution in flow", "");
@@ -503,10 +504,10 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     j += std::format(
         "\"physical\":{{\"max_fanout\":{},\"fanout_trees\":\"{}\",\"boundary\":{},\"port_bypass\":{},\"drop_init\":{},"
         "\"derived_clock\":{},\"memory\":\"{}\",\"boundary_drive\":\"{}\",\"io_load\":{:.6g},\"boundary_rounds\":{},"
-        "\"reg_margin\":\"{}\",\"area_relax\":{}}},",
+        "\"reg_margin_percent\":\"{}\",\"area_relax\":{}}},",
         opts.max_fanout, opts.max_fanout == 0 ? "disabled" : (opts.post_fanout ? "post" : "mapper"), opts.boundary, opts.port_bypass, opts.drop_init,
         opts.derived_clock, livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
-        jesc(opts.reg_margin), opts.area_relax_pct);
+        jesc(opts.reg_margin_percent), opts.area_relax_pct);
   }
   j += std::format("\"register\":{},\"memory\":\"{}\",", opts.map_register ? "true" : "false", livehd::synth::memory_fold_name(opts.memory_fold));
   // The `auto` fold threshold, so a QoR reader can tell a memory kept native by
@@ -827,7 +828,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   auto qor_path = std::string{var.get("qor", "")};
   auto region_opts_s = std::string{var.get("region_opts", "")};
   auto area_flow = std::string{var.get("area_flow", "")};
-  auto reg_margin = std::string{var.get("reg_margin", "auto")};
+  auto reg_margin_percent = std::string{var.get("reg_margin_percent", "auto")};
   auto flatten = livehd::partition::parse_flatten_mode(var.get("flatten", "auto"), "pass.abc");
 
   livehd::abc::Region_opts_map region_opts;
@@ -956,14 +957,17 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   // No silent fallback, as for max_fanout: a mistyped margin would quietly
   // move every flop-bearing region's budget.
-  if (reg_margin != "auto") {
-    const auto* b = reg_margin.data();
-    const auto* e = reg_margin.data() + reg_margin.size();
+  if (reg_margin_percent != "auto") {
+    if (reg_margin_percent.ends_with('%')) {
+      reg_margin_percent.pop_back();
+    }
+    const auto* b = reg_margin_percent.data();
+    const auto* e = reg_margin_percent.data() + reg_margin_percent.size();
     double v = 0;
     auto [p, ec] = std::from_chars(b, e, v);
-    if (ec != std::errc{} || p != e || v < 0) {
+    if (ec != std::errc{} || p != e || !std::isfinite(v) || v < 0) {
       livehd::diag::err("pass.abc", "bad-reg-margin", "io")
-          .msg("pass.abc: reg_margin must be `auto` or a non-negative number of picoseconds, got '{}'", reg_margin)
+          .msg("pass.abc: reg_margin_percent must be `auto` or a non-negative percentage of the delay budget, got '{}'", reg_margin_percent)
           .hint("auto = the mapped DFF cell's clk->Q + setup from the Liberty; 0 disables the margin")
           .fatal();
       return;
@@ -1055,7 +1059,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.input_clock_min = input_clock_min;
   opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);
   opts.area_flow = area_flow;
-  opts.reg_margin = reg_margin;
+  opts.reg_margin_percent = reg_margin_percent;
   opts.large_flow = large_flow;
   opts.large_flow_latches = large_flow == kDefaultLargeFlow;
   opts.large_ge = large_ge;
@@ -1168,17 +1172,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   resolve_graphs.insert(resolve_graphs.end(), ware_modules.begin(), ware_modules.end());
   resolve_graphs.insert(resolve_graphs.end(), memory_modules.begin(), memory_modules.end());
   if (var.get("state_sweep", "false") == "true" && !memory_modules.empty()) {
-    // A lowered memory is flops behind a read mux: a column no reader looks at is unobserved state like any other,
-    // and only now is it visible (the first sweep ran before the memories became modules).
-    if (const auto swept = livehd::synth::sweep_unobserved_state(resolve_graphs, top, nullptr);
-        swept && swept->registers_removed + swept->registers_trimmed + swept->registers_split + swept->cells_removed > 0) {
-      livehd::diag::stat("pass.abc", "state-swept-memory", "progress")
-          .msg(
-              "pass.abc: state sweep of the lowered memories removed {} unobserved register(s) and {} cell(s), narrowed {} and "
-              "split {} register(s), dropping {} unobserved register bit(s)",
-              swept->registers_removed, swept->cells_removed, swept->registers_trimmed, swept->registers_split, swept->trimmed_bits)
-          .emit();
-    }
+    livehd::synth::sweep_lowered_memories(resolve_graphs, top, "pass.abc");
   }
 
   auto& outlib = livehd::Hhds_graph_library::instance(out);
@@ -1300,7 +1294,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // pass.satopt's proof-backed `boundary` stage is not run here: lhd synth runs it as its own pass.satopt step
   // after pass.color, ahead of either mapper (pass/satopt/README.md).
   std::function<void(hhds::Graph*)> boundary_stage;
-  // synth.boundary_bits: the structural part, always on. No constant and no unread bit crosses a color.
+  // synth.boundary_bits: the structural part, always on. No constant, no second copy and no unread bit crosses a color.
   livehd::synth::Color_boundary_stats color_boundary;
   const bool boundary_bits = var.get("boundary_bits", "true") != "false";
   // synth.fanout.replicate: registers whose Q is critical and fans out past max_fanout get replicas, on the colored
@@ -1321,15 +1315,17 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       /*want_pre_bodies=*/mapper.incremental() || opts.ware_trials || !var.get("tune_file", "").empty() || opts.tune_store->imported(),
       threads == 1 ? livehd::partition::Body_batch_builder{} : [&mapper](std::span<const livehd::partition::Region_body> batch) { mapper.map_regions(batch); },
       2 * livehd::synth::synthesis_thread_limit(threads, std::thread::hardware_concurrency()), loops.preserved_defs, boundary_stage);
-  if (boundary_bits && color_boundary.constant_values + color_boundary.unread_values > 0) {
+  if (boundary_bits && color_boundary.constant_values + color_boundary.wire_values + color_boundary.unread_values > 0) {
     livehd::diag::stat("pass.abc", "boundary-bits", "progress")
         .msg(
-            "pass.abc: color boundaries: {} constant bit(s) of {} value(s) read as constants by other colors, {} unread "
-            "bit(s) of {} value(s) cleared",
-            color_boundary.constant_bits, color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values)
+            "pass.abc: color boundaries: {} constant bit(s) of {} value(s) read as constants by other colors, {} bit(s) of {} "
+            "value(s) read from where they come from, {} unread bit(s) of {} value(s) cleared",
+            color_boundary.constant_bits, color_boundary.constant_values, color_boundary.wire_bits, color_boundary.wire_values, color_boundary.unread_bits,
+            color_boundary.unread_values)
         .emit();
-    std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n", color_boundary.constant_bits,
-               color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values);
+    std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} wire bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n",
+               color_boundary.constant_bits, color_boundary.constant_values, color_boundary.wire_bits, color_boundary.wire_values, color_boundary.unread_bits,
+               color_boundary.unread_values);
   }
   if (replicate.copies > 0) {
     livehd::diag::stat("pass.abc", "fanout-replicate", "progress")

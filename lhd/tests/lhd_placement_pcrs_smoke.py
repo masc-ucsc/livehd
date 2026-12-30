@@ -198,15 +198,18 @@ if shards == 1 or shard != 0:
 if part(1):
     run('clock_repeat', clock_opts)
     # The default tree, a balanced one and one with small leaves must build, and say how they were decided.
-    for tag, cap, overrides in [('clock_default', 24, []), ('clock_balanced', 24, ['--set', 'synth.clock.tree.balance=true']),
+    for tag, cap, overrides in [('clock_default', 24, []),
+                                ('clock_balanced', 24, ['--set', 'synth.clock.tree.balance=true', '--set', 'synth.clock.tree.pad_limit_percent=2%']),
                                 ('clock_narrow', 4, ['--set', 'synth.fanout.clock_max=4'])]:
         run(tag, ['--set', 'synth.clock.tree=true', '--set', 'synth.fanout.audit=true'] + overrides, default_shape=True)
         audit = json.loads((root / tag / 'synth/place/fanout.json').read_text())
         clocks = [n for n in audit['nets'] if n['role'] == 'clock']
         assert clocks and all(n['limit'] == cap and n['loads'] <= cap for n in clocks), clocks
-    decision = json.loads((root / 'clock_balanced/synth/place/pcrs_clock.json').read_text())['useful_skew']['balance_decision']
+    balanced = json.loads((root / 'clock_balanced/synth/place/pcrs_clock.json').read_text())
+    decision = balanced['useful_skew']['balance_decision']
     assert network['pad_limit_ps'] is None  # default off
-    assert decision in ('accepted', 'accepted_unverified', 'clock_offset', 'timing_regression', 'lower_ranked', 'no_timing_gain'), decision
+    assert balanced['pad_limit_ps'] == 0.02 * balanced['useful_skew']['reference_path_ps'] > 0
+    assert decision in ('accepted', 'accepted_unverified', 'clock_offset', 'hold_margin', 'timing_regression', 'lower_ranked', 'no_timing_gain'), decision
     automatic = json.loads((root / 'clock_default/synth/place/pcrs_clock.json').read_text())
     shared = automatic['useful_skew']
     assert automatic['requested_leaf_drive_steps'] == 4 and 'balance_decision' not in shared, automatic
@@ -217,12 +220,12 @@ if part(1):
     # optimized positions is there and exported. synth.clock.tree.initial=true builds the first tree as well.
     assert not (root / 'clock/synth/place/clock_initial').exists()
     assert (root / 'clock/synth/place/pcrs_clock.sdc').is_file()
-    run('clock_early', clock_opts + ['--set', 'synth.clock.tree.initial=true', '--set', 'synth.clock.tree.pad_limit_ps=auto',
-                                     '--set', 'synth.clock.tree.skew_period_fraction=0.01', '--set', 'synth.clock.tree.skew_hold_margin_ps=0'])
+    run('clock_early', clock_opts + ['--set', 'synth.clock.tree.initial=true', '--set', 'synth.clock.tree.pad_limit_percent=auto',
+                                     '--set', 'synth.clock.tree.skew_period_fraction=0.01', '--set', 'synth.clock.tree.skew_hold_margin_percent=0'])
     assert (root / 'clock_early/synth/place/clock_initial').is_dir()
     early = json.loads((root / 'clock_early/synth/place/pcrs_clock.json').read_text())
     assert early['useful_skew']['hold_margin_ps'] == 0
-    assert early['pad_limit_ps'] == 100, early['pad_limit_ps']  # 1% of the 10 ns clock
+    assert early['pad_limit_ps'] == 0.01 * early['useful_skew']['reference_path_ps'] > 0
     assert early['mode'] == 'tree' and early['networks'], early
     assert [(d['root'], d['flop_clock_pins']) for d in structure['domains']] == [('clk', 48)], structure
     assert structure['unresolved_clock_pins'] == 0 and structure['items'] == [], structure
@@ -382,7 +385,7 @@ if part(2):
     # Use the library slew limit for this topology comparison. The 400 ps limit fixes the same
     # branch partition for both arrival targets on this fixture.
     schedule_opts = ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.balance=true',
-                  '--set', 'synth.clock.tree.max_slew_ps=0']
+                  '--set', 'synth.clock.tree.max_slew_percent=0']
     # Give the scheduled comparison I/O hold constraints that permit a delayed leaf.
     # The general clock checks above still exercise the baseline hold acceptance guard.
     schedule_sdc = root / 'schedule.sdc'
@@ -449,21 +452,21 @@ if part(3):
     # The unrebuilt asynchronous reset is cut during pre-CTS optimization. Once the
     # native clock exists, every DFF's recovery/removal checks must reach the handoff.
     run('clock_async', ['--set', 'synth.place.pcrs=false', '--set', 'synth.clock.tree=true',
-                        '--set', 'synth.clock.tree.skew_rounds=1', '--set', 'synth.clock.tree.hold_area_um2=0.01'])
+                        '--set', 'synth.clock.tree.skew_rounds=1', '--set', 'synth.clock.tree.hold_area_inverters=0.01'])
     async_tree = json.loads((root / 'clock_async/synth/place/pcrs_clock.json').read_text())
     repair = async_tree['useful_skew']['hold_repair']
-    assert repair['budget_um2'] == 0.01 and not repair['buffers'] and repair['added_area_um2'] == 0, repair
+    assert repair['budget_um2'] == 0.01 * (1.38 * 2.72) and not repair['buffers'] and repair['added_area_um2'] == 0, repair
     async_report = json.loads((root / 'clock_async/synth/timing.json').read_text())['designs'][0]
     reset_checks = [p for p in async_report['endpoint_slacks'] if p['pin'].endswith(':RESET_B')]
     assert len(reset_checks) == 48 and all(isinstance(p.get('setup'), (float, int)) and
                                            isinstance(p.get('hold'), (float, int)) for p in reset_checks), reset_checks
 
     # A positive budget can repair multiple disjoint short paths on one propagated timing evaluation.
-    hold_opts = ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.hold_area_um2=80']
+    hold_opts = ['--set', 'synth.clock.tree=true', '--set', 'synth.clock.tree.hold_area_inverters=80']
     run('hold', hold_opts)
     hold_search = json.loads((root / 'hold/synth/place/pcrs_clock.json').read_text())['useful_skew']
     hold = hold_search['hold_repair']
-    assert 0 < hold['added_area_um2'] <= 80 and hold['accepted_batches'] > 0, hold
+    assert hold['budget_um2'] == 80 * (1.38 * 2.72) and 0 < hold['added_area_um2'] <= hold['budget_um2'] and hold['accepted_batches'] > 0, hold
     assert hold['selected']['hold_tns_ps'] > hold_search['selected']['hold_tns_ps'], hold
     placed_delays = dict(re.findall(r'^\s*- (__pcrs_hold_\S+) (\S+) ', components('hold'), re.M))
     assert placed_delays == {cell['instance']: cell['master'] for cell in hold['buffers']}, placed_delays

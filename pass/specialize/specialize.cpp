@@ -770,8 +770,8 @@ std::vector<hhds::Pin_class> site_drivers(const Site& s, hhds::Port_id pid) {
 constexpr uint32_t kMaxKnownWidth = 1U << 20;  // wider ports keep their bits
 
 // `with_bits`: also the per-bit facts (false when no parent of an instance changed since they were last joined: the
-// walk behind each fact is the costly part of a round).
-Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std::vector<Site>& sites, bool with_bits) {
+// walk behind each fact is the costly part of a round, so `facts` keeps them while no body changes).
+Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std::vector<Site>& sites, bool with_bits, synth::bit_facts::Facts& facts) {
   Context ctx;
   // Inputs a rolled loop drives per ordinal (index, activation, carries) never
   // take one value for the whole body.
@@ -856,7 +856,7 @@ Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std
           joined.reset();
           break;
         }
-        const auto known = synth::bit_facts::known_bits(drivers.front(), static_cast<int>(port.bits));
+        const auto known = facts.known(drivers.front(), static_cast<int>(port.bits));
         if (!joined) {
           joined = known;
         } else {
@@ -886,6 +886,78 @@ Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std
     ctx.key += std::format(":nonnegative_index={}", *index);
   }
   return ctx;
+}
+
+// Instances of one definition that drive it with the same constants and constant bits.
+struct Kind {
+  std::string ties;  // those, as text
+  std::vector<Site> sites;
+};
+
+// The instances that get a definition of their own, a copy for each kind, taken out of `sites`: every kind but the one with the
+// least to gain, and at most `most` of them, those with the most constant bits first. A rolled loop's body keeps its definition.
+std::vector<Kind> split_sites(const hhds::Graph& body, const hhds::GraphIO& io, std::vector<Site>& sites, int most, synth::bit_facts::Facts& facts) {
+  if (most <= 0 || sites.size() < 2) {
+    return {};
+  }
+  struct Found {
+    size_t bits = 0;  // constant bits of one instance
+    std::vector<Site> sites;
+  };
+  std::map<std::string, Found> kinds;
+  std::vector<Site> loops;
+  for (const auto& site : sites) {
+    if (site.node.subnode_loop()) {
+      loops.push_back(site);
+      continue;
+    }
+    std::string ties;
+    size_t bits = 0;
+    for (const auto& port : io.get_input_pin_decls()) {
+      const auto input = body.get_input_pin(port.name);
+      if (input.is_invalid() || input.out_edges().begin() == input.out_edges().end() || port.bits == 0 || port.bits > kMaxKnownWidth) {
+        continue;
+      }
+      const auto drivers = site_drivers(site, port.port_id);
+      if (drivers.size() != 1 || (!port.unsign && !drivers.front().is_const())) {  // join_context's rule for bits
+        continue;
+      }
+      const auto known = facts.known(drivers.front(), static_cast<int>(port.bits));
+      if (const auto n = std::ranges::count(known.zero, true) + std::ranges::count(known.one, true); n > 0) {
+        ties += std::format(":{}={}", port.port_id, known_text(known));
+        bits += static_cast<size_t>(n);
+      }
+    }
+    auto& found = kinds[ties];
+    found.bits = bits;
+    found.sites.push_back(site);
+  }
+  if (kinds.size() + (loops.empty() ? 0 : 1) < 2) {
+    return {};
+  }
+  using Entry = std::map<std::string, Found>::iterator;
+  std::vector<Entry> order;
+  for (auto it = kinds.begin(); it != kinds.end(); ++it) {
+    order.push_back(it);
+  }
+  std::ranges::stable_sort(order,
+                           [](const Entry& a, const Entry& b) { return a->second.bits * a->second.sites.size() > b->second.bits * b->second.sites.size(); });
+  if (loops.empty()) {
+    order.pop_back();
+  }
+  std::vector<Kind> out;
+  for (const auto& entry : order) {
+    if (entry->second.bits > 0 && std::cmp_less(out.size(), most)) {
+      out.push_back({entry->first, std::move(entry->second.sites)});
+      entry->second.sites.clear();
+    }
+  }
+  std::vector<Site> rest = std::move(loops);
+  for (auto& [ties, found] : kinds) {
+    rest.insert(rest.end(), found.sites.begin(), found.sites.end());
+  }
+  sites = std::move(rest);
+  return out;
 }
 
 // Apply `ctx` to `g` (a copy this pass owns): fit the narrower inputs, tie
@@ -1099,6 +1171,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
   std::set<const hhds::Graph*> pending;             // bodies to refold
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_set<uint64_t>> existed;
   absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*> cloned_from;
+  absl::flat_hash_map<const hhds::Graph*, int> splits_of;                           // definition of the design -> copies for other ties
   absl::flat_hash_set<std::pair<const hhds::Graph*, hhds::Port_id>> fitted_inputs;  // (copy, input) already fitted
   absl::flat_hash_set<std::pair<uint64_t, uint64_t>> fitted_outputs;
   absl::flat_hash_map<std::pair<const hhds::Graph*, hhds::Port_id>, synth::bit_facts::Known> known_inputs;  // (copy, input)
@@ -1151,44 +1224,95 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
     }
     // Parents-first order over the design reachable from the roots, and every
     // instance of each definition.
-    std::vector<std::shared_ptr<hhds::Graph>> order;
     absl::flat_hash_map<const hhds::Graph*, std::vector<Site>> sites;
-    absl::flat_hash_set<const hhds::Graph*> seen;
     std::vector<std::shared_ptr<hhds::Graph>> postorder;
-    const auto visit = [&](auto& self, const std::shared_ptr<hhds::Graph>& g) -> void {
-      if (!seen.insert(g.get()).second) {
-        return;
-      }
-      for (auto n : g->body().nodes()) {
-        if (!gu::is_type_sub(n)) {
-          continue;
+    const auto walk = [&] {
+      sites.clear();
+      postorder.clear();
+      absl::flat_hash_set<const hhds::Graph*> seen;
+      const auto visit = [&](auto& self, const std::shared_ptr<hhds::Graph>& g) -> void {
+        if (!seen.insert(g.get()).second) {
+          return;
         }
-        if (auto c = n.get_subnode_graph()) {
-          sites[c.get()].push_back(Site{.parent = g.get(), .node = n});
-          self(self, c);
+        for (auto n : g->body().nodes()) {
+          if (!gu::is_type_sub(n)) {
+            continue;
+          }
+          if (auto c = n.get_subnode_graph()) {
+            sites[c.get()].push_back(Site{.parent = g.get(), .node = n});
+            self(self, c);
+          }
         }
+        postorder.push_back(g);
+      };
+      for (const auto& r : roots) {
+        visit(visit, r);
       }
-      postorder.push_back(g);
     };
-    for (const auto& r : roots) {
-      visit(visit, r);
-    }
-    order.assign(postorder.rbegin(), postorder.rend());
+    walk();
+    const std::vector<std::shared_ptr<hhds::Graph>> order(postorder.rbegin(), postorder.rend());
     bool changed = false;
-    // top-down: the shared context into each child
-    for (const auto& body : order) {
-      auto it = sites.find(body.get());
-      if (it == sites.end() || !body->get_io()) {
-        continue;
-      }
-      if (options.state_free_only && !created.contains(body.get()) && !is_state_free(*body, state_free_memo)) {
-        if (!options.stateful_in_place) {
-          continue;
+    // `sites` follows what the top-down step does to a body, so a definition below it joins the instances that are there then:
+    // `left` lost its instances (or its cells changed), `now` has them.
+    const auto leave_sites = [&](const hhds::Graph& left) {
+      absl::flat_hash_set<const hhds::Graph*> below;
+      for (auto n : left.body().nodes()) {
+        if (const auto c = gu::is_type_sub(n) ? n.get_subnode_graph() : nullptr; c && below.insert(c.get()).second) {
+          std::erase_if(sites[c.get()], [&](const Site& site) { return site.parent == &left; });
         }
-        created.insert(body.get());  // refined in place from here on, like a copy this pass owns
       }
-      const bool parents_changed = all_dirty || std::ranges::any_of(it->second, [&](const Site& site) { return dirty.contains(site.parent); });
-      auto ctx = join_context(*body, *body->get_io(), it->second, parents_changed);
+    };
+    const auto enter_sites = [&](hhds::Graph& now) {
+      for (auto n : now.body().nodes()) {
+        if (const auto c = gu::is_type_sub(n) ? n.get_subnode_graph() : nullptr) {
+          sites[c.get()].push_back(Site{.parent = &now, .node = n});
+        }
+      }
+    };
+    // A copy of `body` for the instances with these ties. Two sets of instances never share one, because a copy is refined in
+    // place: a name that is in use gets a suffix, one that nothing instantiates any more is refreshed.
+    const auto copy_for = [&](const std::shared_ptr<hhds::Graph>& body, std::string_view ties) {
+      const auto base = std::format("{}__k{:016x}", body->get_name(), livehd::hash_util::fnv1a64(ties));
+      auto name = base;
+      const auto in_use = [&] {
+        const auto io = body->get_io()->get_library()->find_io(name);
+        const auto* graph = io ? io->get_graph().get() : nullptr;
+        const auto users = sites.find(graph);
+        return created.contains(graph) || (users != sites.end() && !users->second.empty());
+      };
+      for (int k = 1; in_use(); ++k) {
+        name = std::format("{}_{}", base, k);
+      }
+      auto copy = copy_specialized_body(graphs, body, body->get_io(), name);
+      created.insert(copy.get());
+      const auto source = cloned_from.find(body.get());
+      cloned_from[copy.get()] = source == cloned_from.end() ? body.get() : source->second;
+      for (const auto& port : body->get_io()->get_input_pin_decls()) {
+        if (const auto spelled = known_inputs.find({body.get(), port.port_id}); spelled != known_inputs.end()) {
+          auto bits = spelled->second;
+          known_inputs[{copy.get(), port.port_id}] = std::move(bits);
+        }
+        if (fitted_inputs.contains({body.get(), port.port_id})) {
+          fitted_inputs.insert({copy.get(), port.port_id});
+        }
+      }
+      ++copies;
+      return copy;
+    };
+    const auto move_to = [&](const std::vector<Site>& mine, const hhds::Graph& definition) {
+      for (const auto& site : mine) {
+        auto node = site.node;
+        if (const auto loop = node.subnode_loop()) {
+          node.set_subnode(definition.get_io(), *loop);
+        } else {
+          node.set_subnode(definition.get_io());
+        }
+        pending.insert(site.parent);
+      }
+    };
+    // The shared context of `mine`, all the instances of `body`, into it (or into its one copy).
+    const auto refine = [&](const std::shared_ptr<hhds::Graph>& body, const std::vector<Site>& mine, bool parents_changed, synth::bit_facts::Facts& facts) {
+      auto ctx = join_context(*body, *body->get_io(), mine, parents_changed, facts);
       if (created.contains(body.get())) {
         std::erase_if(ctx.widths, [&](const auto& w) { return fitted_inputs.contains({body.get(), std::get<0>(w)}); });
         // a copy is refined in place: only the bits it does not spell yet (the merged set is what its readers read)
@@ -1202,29 +1326,12 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
         });
       }
       if (ctx.empty()) {
-        continue;
+        return body;
       }
-      std::shared_ptr<hhds::Graph> target = body;
-      if (!created.contains(body.get())) {
-        auto* library = body->get_io()->get_library();
-        const auto name = std::format("{}__k{:016x}", body->get_name(), livehd::hash_util::fnv1a64(ctx.key));
-        if (auto known = library->find_io(name); known && known->get_graph() && created.contains(known->get_graph().get())) {
-          target = known->get_graph();
-        } else {
-          target = copy_specialized_body(graphs, body, body->get_io(), name);
-          created.insert(target.get());
-          cloned_from[target.get()] = body.get();
-          ++copies;
-        }
-        for (const auto& s : it->second) {
-          auto node = s.node;
-          if (const auto loop = node.subnode_loop()) {
-            node.set_subnode(target->get_io(), *loop);
-          } else {
-            node.set_subnode(target->get_io());
-          }
-          pending.insert(s.parent);
-        }
+      const std::shared_ptr<hhds::Graph> target = created.contains(body.get()) ? body : copy_for(body, ctx.key);
+      leave_sites(*body);
+      if (target != body) {
+        move_to(mine, *target);
       }
       apply_context(*target, ctx);
       for (const auto& w : ctx.widths) {
@@ -1236,7 +1343,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
         }
       }
       if (ctx.zero_index_fold) {
-        for (const auto& s : it->second) {
+        for (const auto& s : mine) {
           const auto loop = s.node.subnode_loop();
           for (auto shift : zero_index_shifts(*target, *loop->index_input)) {
             const auto driver = shift.get_driver_pin(0);
@@ -1254,8 +1361,47 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
       if (options.modified) {
         options.modified->insert(target.get());
       }
+      enter_sites(*target);
       next_dirty.insert(target.get());
       changed = true;
+      return target;
+    };
+    // top-down: the shared context into each child
+    for (const auto& body : order) {
+      auto it = sites.find(body.get());
+      if (it == sites.end() || it->second.empty() || !body->get_io()) {
+        continue;
+      }
+      const bool state_free = !options.state_free_only || is_state_free(*body, state_free_memo);
+      if (!state_free && !created.contains(body.get())) {
+        if (!options.stateful_in_place) {
+          continue;
+        }
+        created.insert(body.get());  // refined in place from here on, like a copy this pass owns
+      }
+      auto mine = std::move(it->second);  // `sites` changes below
+      const bool parents_changed
+          = all_dirty || std::ranges::any_of(mine, [&](const Site& site) { return dirty.contains(site.parent) || next_dirty.contains(site.parent); });
+      synth::bit_facts::Facts facts;
+      const auto source = cloned_from.find(body.get());
+      int& splits = splits_of[source == cloned_from.end() ? body.get() : source->second];
+      const auto kinds = parents_changed && state_free ? split_sites(*body, *body->get_io(), mine, options.max_splits - splits, facts) : std::vector<Kind>{};
+      splits += static_cast<int>(kinds.size());
+      for (const auto& kind : kinds) {
+        const auto copy = copy_for(body, kind.ties);
+        move_to(kind.sites, *copy);
+        enter_sites(*copy);
+        next_dirty.insert(copy.get());
+        changed = true;
+        facts = {};
+        refine(copy, kind.sites, true, facts);
+        facts = {};
+      }
+      const auto target = refine(body, mine, parents_changed, facts);
+      sites[target.get()] = std::move(mine);
+    }
+    if (changed) {
+      walk();
     }
     // bottom-up: constant outputs into parents; narrower outputs of copies
     for (const auto& body : postorder) {
@@ -1272,7 +1418,8 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
           pending.insert(s.parent);
           changed = true;
         }
-        if ((all_dirty || dirty.contains(body.get()) || dirty.contains(s.parent) || next_dirty.contains(body.get())) && publish_known_bits(s, known_outputs)) {
+        if ((all_dirty || dirty.contains(body.get()) || dirty.contains(s.parent) || next_dirty.contains(body.get()) || next_dirty.contains(s.parent))
+            && publish_known_bits(s, known_outputs)) {
           pending.insert(s.parent);
           changed = true;
         }

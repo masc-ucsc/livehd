@@ -230,7 +230,19 @@ public:
     const auto at = pin_.find(c);
     return at == std::string::npos ? at : instance_.size() + 1 + at;
   }
-  [[nodiscard]] bool starts_with(std::string_view prefix) const { return str().starts_with(prefix); }
+  [[nodiscard]] bool starts_with(std::string_view prefix) const noexcept {
+    const auto text = parts();
+    for (const auto piece : text.piece) {
+      if (prefix.size() <= piece.size()) {
+        return piece.starts_with(prefix);
+      }
+      if (!prefix.starts_with(piece)) {
+        return false;
+      }
+      prefix.remove_prefix(piece.size());
+    }
+    return false;
+  }
   [[nodiscard]] std::string substr(size_t pos = 0, size_t count = std::string::npos) const {
     if (!bare() && pos == 0 && count == instance_.size()) {
       return instance_.str();

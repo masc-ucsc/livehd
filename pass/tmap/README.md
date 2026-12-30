@@ -33,7 +33,7 @@ settings are experimental. The values in the command are examples.
 | `synth.depth.adaptive_cuts` | false | Widen the priority cut list at critical nodes. |
 | `synth.depth.guard_percent` | 2 | Minimum retained positive slack, capped at the original slack, in percent of setup budget. |
 | `synth.depth.area_percent` | 1 | Maximum whole-design area increase. |
-| `synth.depth.relax` | false | Allow a bounded loss on a non-worst failing endpoint only with compensating WNS, TNS and worst-ten improvements. |
+| `synth.depth.relax` | false | Allow a loss of up to 0.2% of its path delay on a non-worst failing endpoint only with compensating WNS, TNS and worst-ten improvements. |
 
 A depth target or protection enables reporting. Read
 `designs[0].logic_depth` in `W/synth/timing.json` and the
@@ -95,7 +95,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `tree_widths.{hpp,cpp}` | how many loads a stage of a fanout tree is to have when its wire is resistive (`tree_widths`) |
 | `stage_times.{hpp,cpp}` | the delay of a net with other buffers, wires and loads than it has, for the two planners above |
 | `bus_bits.hpp` | cells in the wires of single bits of a bus |
-| `dead_gates.{hpp,cpp}` | removes the gates that no output, register or memory of the mapped design depends on |
+| `dead_gates.{hpp,cpp}` | removes the cells that no output or memory of the mapped design depends on, and folds the gates that read constants |
 | `synth/ware/paired_cells.cpp`, `design_pairs.cpp` | two-output Liberty inventory and atomic mapped graph replacements |
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `size_plan.{hpp,cpp}` | incremental BSYN sizing decisions by mapped definition, with one-edge boundary selection |
@@ -262,10 +262,66 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    without tables maps with unit delays, is not sized, and reports cell depth.
 9. **Design sizing.** The sizing of item 7 is a cold regional estimate: a
    region does not know when its inputs arrive nor what its outputs drive
-   outside it. With `synth.timing.targets=true` (off by default) `lhd synth`
+   outside it. With design sizing enabled (automatic for constrained BSYN), `lhd synth`
    sizes the whole mapped design again after mapping (`design_sizer.hpp`,
    phase `pass.tmap.size`): the hierarchy is timed in place by `pass/timing`
    with the SDC and the synthesis wire estimate, as the timing report times it.
+   - *Candidate comparison.* With local sizing disabled,
+     [bounded BSYN sizing](../../synth/bsyn/README.md#sizing-large-candidate-mappings)
+     limits the strength search for large competing mappings. Narrow
+     windows use timed path trials. Wider windows try adjacent strengths
+     in batches. Only the winning graph continues to the regular handoff.
+     Use `synth.timing.fast_candidates=false` for the broad search.
+   - *Local sizing.* By default, constrained BSYN with virtual data loads
+     changes gates on the latest paths before ranking a cover. A round picks
+     one gate on each path, the one with the best estimate, at the smallest
+     strength that keeps 60% of that gain. The incremental timer checks the
+     changes of a round together, including the cost of changing virtual
+     loads. They stay if the worst slack improves, or the deficit inside the
+     setup window while the worst slack holds. A set that does not help is
+     halved, down to single changes. The first round takes four paths and
+     the next one doubles when every change helped, so hundreds of equally
+     late paths need few trials. A gate gets two trials. A step between two
+     strengths that failed on other gates counts less in the estimates.
+     The search ends after 32 paths and trials in a row without a gain. Once
+     it has looked at 32 paths it also ends when the clocks are met or the
+     latest path has nothing left to try.
+     The timer caches stage interpolation by both Liberty tables and the
+     exact slew and load. A changed input invalidates a hit. The cache
+     stores no arrival times.
+     A gate next to a pin that is over a slew, load or fanout limit already
+     can change too, as long as no other limit breaks and all changes
+     together add at most 1% to the excess, like the final check asks.
+     A fresh check can reject the batch, including for a hold regression.
+     The winning synthesis export runs the joint driver and tree search,
+     including direct nets and retained buffers. Independent off-path stages
+     can share an endpoint check when their input and output nets are disjoint.
+     The joint pass preserves time for logic and area within the existing
+     work limit. If rebuilding wire loads
+     worsens WNS, the path trials run once more and give up after four paths
+     and trials without a gain. For a rejected batch,
+     recheck the proposed identity bypasses away from the worst path
+     and then, if needed, independent bypasses outside the timing window.
+     The timing work limit includes refused trials. Validation stays mandatory.
+   - *Frozen criticality experiment.* See the [BSYN options and counters](../../synth/bsyn/README.md#comparing-sizing-with-frozen-criticality).
+     To isolate strength selection, run the fixed-topology benchmark below.
+     Each group of 32 equally late outputs shares a virtual input tree.
+     The two arguments control the number of outputs and gates per path.
+     Each mode starts from the same graph and gets a fresh timing check.
+
+     ```sh
+     bazel build -c opt //pass/tmap:frozen_sizer_bench
+     ./bazel-bin/pass/tmap/frozen_sizer_bench 4096 4
+     ./bazel-bin/pass/tmap/frozen_sizer_bench 4096 48 mesh
+     ```
+
+     The optional `mesh` connects two-input gates across lanes and
+     shares a control across each word every fourth stage. It uses virtual
+     data trees, a 10% cell budget and BSYN's work allowance. The last
+     row uses automatic selection. All rows check the graph against
+     fresh STA. Compare WNS and TNS as well as elapsed time. Path trials
+     do not raise the worst slack of the mesh. A stronger gate on one path
+     loads the driver of a neighbour that is just as late.
    - *Incremental BSYN.* A timing-checked [sizing plan](../../synth/bsyn/README.md#reusing-design-sizing)
      restores previous choices on matching definitions. Only changed definitions and
      immediate boundary cells are open to new choices. Timing still includes every occurrence.
@@ -328,7 +384,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      reset distribution keep their separate isolation rules.
    - *How many sweeps.* The window follows the worst path, so each sweep sees
      other cells. Sweeps go on while one gains 0.5% of the total negative slack
-     or 1 ps of the worst, up to 12.
+     or 0.1% of the critical path delay on the worst, up to 12.
    - *Area.* Two sweeps then give a timed cell outside the window its
      smallest drive strength that preserves the guard band. With multiple
      setup relations the timer checks each launch group, capture clock,
@@ -349,8 +405,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      to two sweeps. The second sweep can shrink a driver whose load changed.
      `synth.timing.window_percent` protects the last part of each setup
      relation's achieved worst delay, even when the clock passes. With the
-     default 10% and a 500 ps worst path, a path shorter than 450 ps may
-     trade speed for area up to 450 ps. Zero disables this extra recovery.
+     default 15% and a 500 ps worst path, a path shorter than 425 ps may
+     trade speed for area up to 425 ps. Zero disables this extra recovery.
      Each occurrence must qualify. A trial must keep passing checks passing,
      preserve the slack of late and protected checks and respect fanout and
      electrical limits. Clock and reset trees, mandatory region crossings
@@ -407,7 +463,7 @@ The ABC-only options are not read: `area_relax`, `boundary`,
 Regions are cached under `bsyn_cache/tmap`, apart from the regions of
 `synth.mapper=abc`, so one workdir can alternate mappers and keep both warm. The key includes `//pass/tmap:tmap_salt`, a hash of the mapper sources
 over `//pass/synth:synth_salt`: the first run after a change to this directory
-is a full miss.
+is a full miss. A run with [other options](../../synth/bsyn/README.md#after-another-option) has a cache of its own.
 
 ## Physical record
 
@@ -415,7 +471,8 @@ A placed run leaves what it measured at
 the mapped roots of every region in
 `<workdir>/bsyn_cache/physical_record.json`
 (`pass/synth/physical_record.{hpp,cpp}`). Nothing is written without a
-user workdir. No mapping reads the record by default: the one reader is
+user workdir. By default only [generated blocks](../../synth/ware/README.md)
+read it, for the port times that the placement measured. The other reader is
 behind `pass.bsyn.record_wires` (default false), for the
 reason measured below.
 
@@ -748,6 +805,11 @@ and, by inheritance, to leaves and trunks. See [PCRS](../place/pcrs/README.md).
   `buffers` and `inverters` count instances. Timed audits include `setup_endpoints`
   with pin names and `slack_ps` (null for untimed endpoints).
   Check `checked.over` and `unresolved` separately.
+- The `synth.fanout.deferred` recipe record splits the virtual buffer
+  count into `data`, `reset` and `clock`. At a synthesis-only export,
+  data can be fully realized while an ideal clock still carries a
+  projected buffer count. During routing this record describes the
+  synthesis checkpoint. A separate netlist export leaves it unchanged.
 - `W/synth/place/fanout.json` counts physical contacts by LEF and DEF
   direction. Placement alone can still have virtual trees. To inspect
   realized branches before detail, enable placement and routing and

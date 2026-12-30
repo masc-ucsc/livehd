@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <climits>
 #include <format>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -15,6 +16,7 @@
 #include <string>
 #include <tuple>
 
+#include "absl/container/flat_hash_set.h"
 #include "affine_amount.hpp"
 #include "attr_carry.hpp"
 #include "coloring_info.hpp"
@@ -104,6 +106,47 @@ std::string describe_affine(const Affine_amount& a) {
   return d;
 }
 
+// The word selects a module keeps in place, by what computes their amounts. An operator module in such an amount would hide the
+// index: the shift would then read an arbitrary amount of many bits, and everything that knows a word select by its index
+// (the bit facts, the boundaries of the colors, the blaster) would see a full shifter over the whole array.
+class Word_selects {
+public:
+  explicit Word_selects(const hhds::Graph& graph) {
+    for (auto node : graph.body().nodes()) {
+      const auto op = gu::type_op_of(node);
+      if (op != Ntype_op::SHL && op != Ntype_op::SRA) {
+        continue;
+      }
+      if (const auto amount = affine_amount(node)) {
+        shifts_.insert(node);
+        for (const auto& link : amount->chain.links) {
+          links_.insert(link.first);
+        }
+      }
+    }
+  }
+  // Does `sink` read an amount, or a part of one?
+  [[nodiscard]] bool reads(const hhds::Pin_class& sink) const {
+    const auto node = sink.get_master_node();
+    return links_.contains(node) || (shifts_.contains(node) && sink.get_port_id() == Ntype::get_sink_pid(gu::type_op_of(node), "b"));
+  }
+  // Nothing but amounts reads `node`.
+  [[nodiscard]] bool only(const hhds::Node_class& node) const {
+    if (!links_.contains(node)) {
+      return false;
+    }
+    for (const auto& e : node.out_edges()) {
+      if (!reads(e.sink)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+private:
+  absl::flat_hash_set<hhds::Node_class> shifts_, links_;
+};
+
 std::string family(const hhds::Node_class& node, bool direct) {
   const auto op = gu::type_op_of(node);
   int width = 0;
@@ -157,8 +200,9 @@ std::string section_info(hhds::Graph& graph, int color) {
   return {buffer.GetString(), buffer.GetSize()};
 }
 
+// Move `node` into a module. The readers `stays` names keep reading the node itself.
 std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& node, const std::string& kind, const std::set<int>& option_colors,
-                                     const Direct_ware& direct) {
+                                     const Direct_ware& direct, const std::function<bool(const hhds::Pin_class&)>& stays) {
   // Sink-port ascending by contract (the pin chain is kept sorted), which is the
   // whole of the order now. The sort_drivers_within_pin call that used to follow
   // is GONE: it imposed a deterministic order on the SEVERAL DRIVERS OF ONE SINK
@@ -339,11 +383,17 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     // view walks, and `node` is not deleted until after every port is rewired.
     std::vector<hhds::Pin_class> readers;
     for (auto e : pin.out_edges()) {
-      readers.push_back(e.sink);
+      if (!stays(e.sink)) {
+        readers.push_back(e.sink);
+      }
     }
-    for (const auto& reader : readers) {
+    for (auto& reader : readers) {
+      reader.del_sink(pin);
       driver.connect_sink(reader);
     }
+  }
+  if (node.has_out_edges()) {
+    return io->get_graph();
   }
   node.del_node();
   if (affine) {
@@ -385,7 +435,8 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
     // module then took the full amount as an input and built a generic barrel
     // over a wide word array (dino's ALU result select: 4x the area of the
     // word mux). Enclosing the shift clones the chain into its body, and the
-    // second scan only sees the Sums that still have other readers.
+    // second scan only sees the Sums that still have other readers. A select
+    // that stays in this module keeps its amount as well (Word_selects).
     for (const bool shifts : {true, false}) {
       if (direct && shifts) {
         continue;
@@ -396,6 +447,8 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
         Direct_ware direct;
       };
       std::vector<Candidate> nodes;
+      // The word selects that no module of their own takes along.
+      const auto selects = shifts ? std::nullopt : std::make_optional<Word_selects>(*graph);
       for (auto node : graph->body().nodes()) {
         Direct_ware choice;
         if (direct) {
@@ -404,6 +457,9 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
             continue;
           }
           choice = std::move(*wanted);
+        }
+        if (selects && !choice.asked && selects->only(node)) {
+          continue;
         }
         auto kind = family(node, bool(direct));
         // Keep source-selected operations in their region: sharing an extracted
@@ -439,7 +495,8 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
         }
       }
       for (const auto& [node, kind, choice] : nodes) {
-        auto child = enclose(*graph, node, kind, option_colors, choice);
+        const auto stays = [&](const hhds::Pin_class& sink) { return selects && !choice.asked && selects->reads(sink); };
+        auto child = enclose(*graph, node, kind, option_colors, choice, stays);
         if (std::find(modules.begin(), modules.end(), child) == modules.end()) {
           modules.push_back(child);
         }

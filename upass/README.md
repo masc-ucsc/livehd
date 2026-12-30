@@ -345,7 +345,9 @@ ports) and the loop becomes a `rolled_for` node that upass.tolg lowers to a
   to the slices `v[p + w ..]`, `x`, `v[0 .. p]` once `p` is constant (the
   masked RMW `(v & ~(m << p)) | ((x << p) & (m << p))` does not fold: a
   word-wide And with a one-hole mask stays per write). A data-dependent `p`
-  keeps the masked RMW, which is cheaper for a genuinely runtime position.
+  keeps the masked RMW, which is cheaper for a genuinely runtime position:
+  the simulator runs it as it is, and `lhd synth` splits it by entry
+  (`pass/synth/array_writes.cpp`).
   Independently of loops, when every arm of an `if` (or a non-exhaustive
   `unique if`/`match`) that writes `v` writes the SAME window of the same
   pre-`if` value, the arms' narrow lanes are muxed and the window is written

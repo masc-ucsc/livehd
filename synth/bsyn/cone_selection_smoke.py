@@ -21,10 +21,10 @@ def run(*args):
     return proc.stdout
 
 
-def design(name, expression, other="a2<<b2[3:0]"):
+def design(name, expression, other="a2<<b2[3:0]", bits=20):
     rtl = root / (name + ".v")
-    rtl.write_text(f"""module m(input clk, input [19:0] a,b, input [7:0] a1,b1, input [15:0] a2,b2,
-                  output reg [19:0] y, output reg [7:0] z, output reg [15:0] w);
+    rtl.write_text(f"""module m(input clk, input [{bits - 1}:0] a,b, input [7:0] a1,b1, input [15:0] a2,b2,
+                  output reg [{bits - 1}:0] y, output reg [7:0] z, output reg [15:0] w);
       always @(posedge clk) begin y<={expression}; z<=a1+b1; w<={other}; end
     endmodule
     """)
@@ -51,7 +51,7 @@ def resumed(log):
     return "covers: 1 mapped and sized, " in log and "backward cover " not in log
 
 
-add = design("add", "a+b")
+add = design("add", "a+b", bits=24)
 # Sizes depend on the clock. A cover reuses the ones of the other regions while the design works towards the same clock.
 one_clock = "synth.backsynth.aim=requested"
 # Only the wide sum has a deadline here, so the last measured round has nothing else to map.
@@ -119,7 +119,7 @@ sdc.write_text(original)
 # a winner that got worse. The record is the design's and the constraints': other ones search again.
 tried = lambda log: re.search(r"covers: (\d+) mapped and sized, (\S+) kept", log).groups()
 memo = root / "loser-auto/synth/cover_choice.json"
-loser = design("loser", "a+b")
+loser = design("loser", "a+b", bits=24)
 log, _, net = synth(loser, "auto", "synth.ware.direct=auto")
 first = tried(log)
 lost = json.loads(memo.read_text())["lost"]

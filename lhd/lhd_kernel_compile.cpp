@@ -64,6 +64,9 @@ void validate_emits(const Options& opts) {
   if (opts.command != "synth" || find_slot(opts.emit_dirs, "rcx-rules")) {
     reject_emit_kind(opts, "rcx-rules", {"usage", "RCX rules are a single technology file", "use lhd synth --emit rcx-rules:FILE"});
   }
+  if (opts.command != "synth") {
+    reject_emit_kind(opts, "synth-lg", {"usage", "--emit-dir synth-lg: is the sized synthesis netlist of lhd synth", ""});
+  }
   // Kinds with no implementation yet anywhere:
   reject_emit_kind(opts, "graphviz", {"unsupported", "--emit graphviz: is not implemented yet", ""});
   reject_emit_kind(opts, "metadata", {"unsupported", "--emit metadata: is not implemented yet (needs [3c] hashes)", ""});
@@ -73,7 +76,8 @@ void validate_emits(const Options& opts) {
   // file. (pyrope: is allowed as a single file for a one-unit design; the
   // multi-unit check lives in emit_pyrope_single_file.)
   for (const auto& e : opts.emits) {
-    if (e.kind == "ln" || e.kind == "lg" || e.kind == "lnast-dump" || e.kind == "isabelle" || e.kind == "lean" || e.kind == "report" || e.kind == "def") {
+    if (e.kind == "ln" || e.kind == "lg" || e.kind == "lnast-dump" || e.kind == "isabelle" || e.kind == "lean" || e.kind == "report" || e.kind == "def"
+        || e.kind == "synth-lg") {
       throw Lhd_error{"usage", std::format("--emit {0}:PATH is a directory container; use --emit-dir {0}:DIR/", e.kind),
                       "ln: is a Forest save dir, lg: a GraphLibrary save dir, lnast-dump:/isabelle:/lean: one file per unit, "
                       "report: the synth qor.json + timing.json"};

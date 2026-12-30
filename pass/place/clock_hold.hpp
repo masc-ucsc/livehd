@@ -28,7 +28,7 @@ struct Hold_repair_options {
   int64_t halo_x_dbu = 0, halo_y_dbu = 0;
   const Satlegalize_route_grid* pin_access = nullptr;
   bool batch = false;      // synth.clock.tree.hold_batch
-  double target_ps = 0;    // synth.clock.tree.hold_target_ps
+  double target_ps = 0;    // synth.clock.tree.hold_target_percent
   unsigned max_cells = 0;  // synth.clock.tree.hold_max_cells (0: no cap)
 };
 void reserve_hold_pin_access(std::vector<Row_gaps>& rows, const Satlegalize_route_grid& grid);

@@ -144,7 +144,9 @@ def mixed_tracks():
     result, layout = run("blend", "tracks", rtl, mapped + legal)
     assert result["qor"]["place"]["cells_legalized"]
     check_sites("tracks", layout, expected)
-    result, _ = run("blend_route", "tracks", rtl, mapped + legal + ["synth.route=true"])
+    # The clock tree of the route leaves the clock driver where it is: the only cell of eight rows.
+    routed = mapped + legal + ["synth.route=true", "synth.clock.tree.bypass_buffers=false"]
+    result, _ = run("blend_route", "tracks", rtl, routed)
     route = result["qor"]["place"]["global_route"]
     assert route["checkpoint_completed"] and route["verdict"] == "passed", route
     assert not route["capacity"]["overflow_tracks"] and not route["capacity"]["unrouted"]
@@ -167,7 +169,7 @@ def mixed_tracks():
         key = f"BY {height} ;\n  SYMMETRY X Y ;\n  SITE reed ;"
         assert key in lef
         lef = lef.replace(key, key.replace("SITE reed", f"SITE {name}"))
-    result, _ = run("stacked", "tracks", rtl, mapped + legal + ["synth.route=true", "synth.place.utilization=0.30"], lef=lef)
+    result, _ = run("stacked", "tracks", rtl, routed + ["synth.place.utilization=0.30"], lef=lef)
     assert "fp_plan.net_weights" in result["recipe"]
     assert "pass.place.skip_busorder.multirow" in result["recipe"]
     detailed = result["qor"]["place"]["route"]
@@ -304,10 +306,12 @@ def rows():
 
 
 def clocks():
-    cts = mapped + legal + ["synth.clock.tree=true"]
+    # Exercise the multirow driver choices before trunk shortcuts or buffer bypass can replace them.
+    cts = mapped + legal + ["synth.clock.tree=true", "synth.clock.tree.fast_trunk=false",
+                            "synth.clock.tree.bypass_buffers=false", "synth.clock.tree.window_split=false"]
     key = "synth.clock.tree.cells="
     for profile, name, choice, ff, height in [
-        ("single", "B17", [], "FD", 1),
+        ("single", "B17", [key], "FD", 1),  # the cells the library marks for clocks, without cells=all
         ("tall", "B99", [key + "B99,B06"], "FD", 2),
         (
             "tall",

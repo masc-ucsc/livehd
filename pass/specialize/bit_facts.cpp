@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "affine_amount.hpp"
 #include "node_util.hpp"
 
@@ -18,18 +20,6 @@ void shape(const hhds::Pin_class& from, const hhds::Pin_class& to) {
   gu::set_bits(to, std::max(gu::bits_of(from), 1));
   gu::is_unsign(from) ? gu::set_unsign(to) : gu::set_sign(to);
 }
-
-// Pins one query may inspect. The walk is a tree over a DAG (no memo), and a wide Hotmux or a
-// stack of Mux levels would otherwise visit a shared cone once per path.
-constexpr int kVisitBudget = 4096;
-
-// The instances the walk is inside of, outermost first: an instance output is read through its definition, and an
-// input of that definition is then whatever THIS instance drives it with (the walk is context sensitive, like a flat
-// one). Empty: the walk is in the graph it started in, whose own inputs are unknown.
-using Ctx = std::vector<hhds::Node_class>;
-std::vector<bool> facts(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx);
-std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx);
-std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx);
 
 // Every value a shift amount can take, when they are few: a constant, the `index*scale + bias` of a word select over a
 // narrow index (affine_amount.hpp), or any value of a narrow unsigned amount. A bit of `a >> amount` is known when the
@@ -86,565 +76,550 @@ std::optional<std::vector<int>> amounts_of(const hhds::Pin_class& b, int depth =
   }
   return out;
 }
+}  // namespace
 
-// `pin` is an input of the definition the walk entered through `ctx.back()`: the pin that instance drives it with,
-// for an unsigned port. Invalid when there is none.
-hhds::Pin_class instance_driver(const hhds::Pin_class& pin, const Ctx& ctx) {
-  if (ctx.empty() || !gu::is_unsign(pin) || gu::bits_of(pin) <= 0) {
-    return {};
-  }
-  const auto sink = ctx.back().get_sink_pin(pin.get_port_id());
-  return sink.is_invalid() ? hhds::Pin_class{} : sink.get_driver_pin();
+namespace {
+using Bits = std::vector<bool>;
+
+Known nothing(int width) {
+  const auto n = static_cast<size_t>(std::max(width, 0));
+  return {.zero = Bits(n, false), .one = Bits(n, false)};
 }
 
-// The driver, inside its definition, of the instance output `pin` (an unsigned port), and the port's width.
-std::pair<hhds::Pin_class, int> callee_output(const hhds::Pin_class& pin) {
-  const auto node = pin.get_master_node();
-  if (node.is_loop_subnode()) {
-    return {};
-  }
-  const auto callee = node.get_subnode_graph();
-  const auto io = node.get_subnode_io();
-  if (!callee || !io) {
-    return {};
-  }
-  for (const auto& decl : io->get_output_pin_decls()) {
-    if (decl.port_id == pin.get_port_id()) {
-      if (decl.bits <= 0 || !decl.unsign) {
-        return {};
+Known all_zero(int width) {
+  auto k = nothing(width);
+  k.zero.flip();
+  return k;
+}
+
+// The bits [0, width) of a constant: a negative one has ones above its sign bit. A `?` is known to be nothing.
+Known constant_bits(const Dlop& c, int width) {
+  auto k = nothing(width);
+  if (c.is_numeric()) {
+    for (int i = 0; i < width; ++i) {
+      if (!c.unknown_bit_test(i)) {
+        (c.bit_test(i) ? k.one : k.zero)[static_cast<size_t>(i)] = true;
       }
-      const auto out = callee->get_output_pin(decl.name);
-      return {out.is_invalid() ? hhds::Pin_class{} : out.get_driver_pin(), static_cast<int>(decl.bits)};
     }
   }
-  return {};
+  return k;
+}
+
+// Only the bits [0, width).
+void resize(Known& k, int width) {
+  k.zero.resize(static_cast<size_t>(width), false);
+  k.one.resize(static_cast<size_t>(width), false);
+}
+
+// Up to `width` bits: above its own a value has zeros, or copies of its sign.
+void extend(Known& k, int width, bool unsign) {
+  const auto n = k.zero.size();
+  const bool zero = n > 0 && (unsign || k.zero[n - 1]), one = n > 0 && !unsign && k.one[n - 1];
+  k.zero.resize(std::max(n, static_cast<size_t>(width)), zero);
+  k.one.resize(k.zero.size(), one);
+}
+
+// A value that is one of two others: known where both are, and alike.
+void join(Known& a, const Known& b) {
+  for (size_t i = 0; i < a.zero.size(); ++i) {
+    a.zero[i] = a.zero[i] && b.zero[i];
+    a.one[i] = a.one[i] && b.one[i];
+  }
+}
+
+int low_zeros(const Known& k) { return static_cast<int>(std::ranges::find(k.zero, false) - k.zero.begin()); }
+
+// sum += term, or sum -= term, which is sum + ~term + 1. Bit by bit: the carry into a bit is known when two of the three bits
+// below it are, and alike.
+void accumulate(Known& sum, const Known& term, bool subtract) {
+  bool carry_zero = !subtract, carry_one = subtract;
+  const auto &zero = subtract ? term.one : term.zero, &one = subtract ? term.zero : term.one;
+  for (size_t i = 0; i < sum.zero.size(); ++i) {
+    const bool az = sum.zero[i], ao = sum.one[i], bz = zero[i], bo = one[i];
+    const bool known = (az || ao) && (bz || bo) && (carry_zero || carry_one);
+    const bool odd = (ao != bo) != carry_one;
+    sum.zero[i] = known && !odd;
+    sum.one[i] = known && odd;
+    const int zeros = az + bz + carry_zero, ones = ao + bo + carry_one;
+    carry_zero = zeros >= 2;
+    carry_one = ones >= 2;
+  }
+}
+
+std::vector<hhds::Pin_class> operands(const hhds::Node_class& node) {
+  std::vector<hhds::Pin_class> in;
+  for (const auto& sink : node.inp_sorted_pins()) {
+    for (const auto& d : sink.get_driver_pins()) {
+      in.push_back(d);
+    }
+  }
+  return in;
+}
+
+// How many bits hold the whole value: what is above them repeats the sign, or is 0. 0: nobody said.
+int whole_width(const hhds::Pin_class& pin) {
+  if (pin.is_const()) {
+    return gu::const_of(pin).is_numeric() ? std::max(gu::const_of(pin).get_signed_bits(), 1) : 0;
+  }
+  return std::max(gu::bits_of(pin), 0);
+}
+
+// A condition: 0 or 1.
+bool one_bit(const hhds::Pin_class& pin) {
+  if (pin.is_const()) {
+    const auto& c = gu::const_of(pin);
+    return c.is_numeric() && !c.has_unknowns() && c.is_just_i64() && (c.to_just_i64() == 0 || c.to_just_i64() == 1);
+  }
+  return gu::bits_of(pin) == 1 && gu::is_unsign(pin);
 }
 }  // namespace
 
-std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width) {
-  int budget = kVisitBudget;
-  Ctx ctx;
-  return facts(pin, width, 0, budget, ctx);
+// Pins one question may look into. What it finds out is kept, so only what it was cut short in costs again.
+constexpr int kVisitBudget = 4096;
+constexpr int kMaxDepth = 128;
+constexpr size_t kMaxInstances = 8;  // one inside the other
+constexpr int kMaxWidth = 1 << 24;
+constexpr int64_t kMaxProduct = int64_t{1} << 18;  // bits added up for one product
+
+Facts::Facts(const hhds::Node_class& instance) { path_.push_back({instance, ++paths_}); }
+
+Known Facts::known(const hhds::Pin_class& pin, int width) {
+  budget_ = kVisitBudget;
+  return value(pin, width);
 }
+
+// What the readers of `pin` see: its declared width cuts what the cell computes.
+Known Facts::value(const hhds::Pin_class& pin, int width) {
+  if (pin.is_invalid() || width <= 0) {
+    return nothing(width);
+  }
+  if (pin.is_const()) {
+    return constant_bits(gu::const_of(pin), width);
+  }
+  const int declared = gu::bits_of(pin);
+  if (declared <= 0) {
+    auto k = remembered(pin, width);
+    k.one.assign(k.one.size(), false);  // nobody said how far this value goes, and what is above it may read as 0
+    return k;
+  }
+  auto k = remembered(pin, std::min(width, declared));
+  extend(k, width, gu::is_unsign(pin));
+  return k;
+}
+
+Known Facts::remembered(const hhds::Pin_class& pin, int width) {
+  const auto key = key_of(pin);
+  int all = width;
+  if (const auto it = memo_.find(key); it != memo_.end()) {
+    if (it->second.zero.size() >= static_cast<size_t>(width)) {
+      auto k = it->second;
+      resize(k, width);
+      return k;
+    }
+    all = std::max(width, gu::bits_of(pin));  // the next window of a wide value: work out all of it, once
+  }
+  if (budget_ <= 0 || depth_ >= kMaxDepth || !active_.insert(key).second) {
+    cut_ = true;
+    return nothing(width);
+  }
+  --budget_;
+  ++depth_;
+  const bool cut = std::exchange(cut_, false);
+  auto k = compute(pin, all);
+  if (!cut_) {
+    memo_[key] = k;
+  }
+  cut_ |= cut;
+  --depth_;
+  active_.erase(key);
+  resize(k, width);
+  return k;
+}
+
+// The bits [0, width) of what drives `pin`, before its declared width cuts them. LiveHD values are integers: an unsigned one has
+// zeros above its width, and a negative one has ones.
+Known Facts::compute(const hhds::Pin_class& pin, int width) {
+  if (gu::is_graph_input_pin(pin)) {
+    // Inside an instance: what that instance drives the port with, read in the parent.
+    const auto sink = path_.empty() || gu::bits_of(pin) <= 0 ? hhds::Pin_class{} : path_.back().instance.get_sink_pin(pin.get_port_id());
+    if (sink.is_invalid()) {
+      return nothing(width);
+    }
+    const auto inside = path_.back();
+    path_.pop_back();
+    auto k = value(sink.get_driver_pin(), width);
+    path_.push_back(inside);
+    return k;
+  }
+  const auto node = pin.get_master_node();
+  const auto op = gu::type_op_of(node);
+  switch (op) {
+    case Ntype_op::And:
+    case Ntype_op::Or:
+    case Ntype_op::Xor: return bitwise(op, operands(node), width);
+    case Ntype_op::Not: {
+      const auto in = operands(node);
+      auto k = in.size() == 1 ? value(in.front(), width) : nothing(width);
+      std::swap(k.zero, k.one);
+      return k;
+    }
+    case Ntype_op::Sum: {
+      auto sum = all_zero(width);
+      for (const auto& sink : node.inp_sorted_pins()) {
+        const bool subtract = Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id()) != 0;
+        for (const auto& d : sink.get_driver_pins()) {
+          accumulate(sum, value(d, width), subtract);
+        }
+      }
+      return sum;
+    }
+    case Ntype_op::Mult: return product(operands(node), width);
+    case Ntype_op::EQ  : return equal(operands(node), width);
+    case Ntype_op::Ror : {
+      auto k = all_zero(width);
+      k.zero[0] = true;
+      for (const auto& d : operands(node)) {
+        const auto v = value(d, whole_width(d));
+        k.one[0] = k.one[0] || std::ranges::find(v.one, true) != v.one.end();
+        k.zero[0] = k.zero[0] && !v.zero.empty() && std::ranges::find(v.zero, false) == v.zero.end();
+      }
+      return k;
+    }
+    case Ntype_op::Mux: {
+      hhds::Pin_class select;
+      std::vector<hhds::Pin_class> arms;
+      for (const auto& sink : node.inp_sorted_pins()) {
+        if (const auto pid = static_cast<size_t>(sink.get_port_id()); pid == 0) {
+          select = sink.get_driver_pin();
+        } else {
+          arms.resize(std::max(arms.size(), pid));
+          arms[pid - 1] = sink.get_driver_pin();
+        }
+      }
+      return one_of(select, arms, width);
+    }
+    case Ntype_op::Hotmux: {
+      const auto in = gu::hotmux_inputs(node);
+      std::vector<hhds::Pin_class> read;
+      bool none = true;  // no control needs to be active: then it reads the last value, or 0
+      for (const auto& [control, arm] : in.arms) {
+        const auto active = one_bit(control) ? value(control, 1) : nothing(1);
+        if (!active.zero[0]) {
+          read.push_back(arm);
+        }
+        none = none && !active.one[0];
+      }
+      if (none && !in.fallback.is_invalid()) {
+        read.push_back(in.fallback);
+      }
+      auto k = none && in.fallback.is_invalid() ? all_zero(width) : value(read.back(), width);
+      for (const auto& arm : read) {
+        join(k, value(arm, width));
+      }
+      return k;
+    }
+    case Ntype_op::Concat: {
+      auto k = all_zero(width);
+      const auto lanes = gu::concat_lanes(node);
+      for (const auto& lane : lanes) {
+        const int n = std::min(lane.width, width - lane.offset);
+        if (n > 0) {
+          const auto v = value(lane.value, n);
+          std::copy(v.zero.begin(), v.zero.end(), k.zero.begin() + lane.offset);
+          std::copy(v.one.begin(), v.one.end(), k.one.begin() + lane.offset);
+        }
+      }
+      return lanes.empty() ? nothing(width) : k;
+    }
+    case Ntype_op::SHL:
+    case Ntype_op::SRA     : return shift(gu::get_driver_of_sink_name(node, "a"), gu::get_driver_of_sink_name(node, "b"), width, op == Ntype_op::SHL);
+    case Ntype_op::Get_mask: {  // a window of a, as a non-negative value
+      const auto range = gu::bit_range(node);
+      if (!range || range->second > kMaxWidth) {
+        return nothing(width);
+      }
+      const auto [lo, hi] = *range;
+      const auto a = value(gu::get_driver_of_sink_name(node, "a"), hi);
+      auto k = all_zero(width);
+      std::copy_n(a.zero.begin() + lo, std::min(width, hi - lo), k.zero.begin());
+      std::copy_n(a.one.begin() + lo, std::min(width, hi - lo), k.one.begin());
+      return k;
+    }
+    case Ntype_op::Set_mask: {  // a, with a window replaced by the low bits of value
+      const auto range = gu::bit_range(node);
+      if (!range || range->second > kMaxWidth) {
+        return nothing(width);
+      }
+      const auto [lo, hi] = *range;
+      auto k = value(gu::get_driver_of_sink_name(node, "a"), width);
+      if (const int n = std::min(width, hi) - lo; n > 0) {
+        const auto v = value(gu::get_driver_of_sink_name(node, "value"), n);
+        std::copy(v.zero.begin(), v.zero.end(), k.zero.begin() + lo);
+        std::copy(v.one.begin(), v.one.end(), k.one.begin() + lo);
+      }
+      return k;
+    }
+    case Ntype_op::Sext: {  // the low b bits of a, and copies of the highest of them
+      const auto b = gu::get_driver_of_sink_name(node, "b");
+      if (!b.is_const() || !gu::const_of(b).is_just_i64() || gu::const_of(b).to_just_i64() < 1) {
+        return nothing(width);
+      }
+      auto k = value(gu::get_driver_of_sink_name(node, "a"), static_cast<int>(std::min<int64_t>(width, gu::const_of(b).to_just_i64())));
+      extend(k, width, false);
+      return k;
+    }
+    case Ntype_op::Sub: return instance_output(pin, width);
+    default           : return nothing(width);  // registers, memories: what they hold is not a matter of structure
+  }
+}
+
+Known Facts::bitwise(Ntype_op op, const std::vector<hhds::Pin_class>& in, int width) {
+  if (in.empty()) {
+    return nothing(width);
+  }
+  auto k = value(in.front(), width);
+  for (size_t n = 1; n < in.size(); ++n) {
+    const auto v = value(in[n], width);
+    for (size_t i = 0; i < k.zero.size(); ++i) {
+      const bool az = k.zero[i], ao = k.one[i], bz = v.zero[i], bo = v.one[i];
+      switch (op) {
+        case Ntype_op::And:
+          k.zero[i] = az || bz;
+          k.one[i] = ao && bo;
+          break;
+        case Ntype_op::Or:
+          k.zero[i] = az && bz;
+          k.one[i] = ao || bo;
+          break;
+        default: k.zero[i] = (az && bz) || (ao && bo); k.one[i] = (az && bo) || (ao && bz);
+      }
+    }
+  }
+  return k;
+}
+
+// a * b is the sum of the multiples of a that the bits of b ask for. An unknown bit of b may ask or not: only the zeros of its
+// multiple are sure. So the low zeros of the factors add up (a word select `idx * 32` has five), and `cond * K`, as cprop spells
+// `cond ? K : 0`, is zero where K is.
+Known Facts::product(const Pins& in, int width) {
+  auto k = nothing(width);
+  if (in.empty()) {
+    return k;
+  }
+  k = value(in.front(), width);
+  for (size_t n = 1; n < in.size(); ++n) {
+    auto a = std::move(k), b = value(in[n], width);
+    if (std::ranges::count(a.zero, false) < std::ranges::count(b.zero, false)) {
+      std::swap(a, b);
+    }
+    const int low = std::min(width, low_zeros(a) + low_zeros(b));
+    if (std::ranges::count(b.zero, false) * width > kMaxProduct) {
+      k = nothing(width);
+      std::fill_n(k.zero.begin(), low, true);
+      continue;
+    }
+    k = all_zero(width);
+    for (int at = 0; at < width; ++at) {
+      const auto i = static_cast<size_t>(at);
+      if (b.zero[i]) {
+        continue;
+      }
+      auto multiple = all_zero(width);
+      std::copy(a.zero.begin(), a.zero.end() - at, multiple.zero.begin() + at);
+      if (b.one[i]) {
+        std::copy(a.one.begin(), a.one.end() - at, multiple.one.begin() + at);
+      }
+      accumulate(k, multiple, false);
+    }
+  }
+  return k;
+}
+
+// 1 when all operands are the same number.
+Known Facts::equal(const std::vector<hhds::Pin_class>& in, int width) {
+  auto k = all_zero(width);
+  k.zero[0] = false;
+  int whole = 1;
+  for (const auto& d : in) {
+    const int w = whole_width(d);
+    if (w <= 0) {
+      return k;
+    }
+    whole = std::max(whole, w + 1);  // the bit above shows the difference between 7 and -1
+  }
+  Bits zero(static_cast<size_t>(whole), false), one = zero;
+  bool complete = !in.empty();
+  for (const auto& d : in) {
+    const auto v = value(d, whole);
+    for (size_t i = 0; i < zero.size(); ++i) {
+      zero[i] = zero[i] || v.zero[i];
+      one[i] = one[i] || v.one[i];
+      complete = complete && (v.zero[i] || v.one[i]);
+      k.zero[0] = k.zero[0] || (zero[i] && one[i]);
+    }
+  }
+  k.one[0] = complete && !k.zero[0];
+  return k;
+}
+
+// The arm that `select` names, among those its known bits leave. A number past the last arm reads a `?`: what all arms agree on
+// is one of its values.
+Known Facts::one_of(const hhds::Pin_class& select, const std::vector<hhds::Pin_class>& arms, int width) {
+  std::vector<bool> taken(arms.size(), true);
+  if (const int bits = whole_width(select);
+      bits > 0 && bits <= kAmountIndexBits && (select.is_const() ? !gu::const_of(select).is_negative() : gu::is_unsign(select))) {
+    const auto s = value(select, bits);
+    std::vector<bool> possible(arms.size(), false);
+    bool outside = false;  // no arm has this number
+    for (size_t v = 0; v < (size_t{1} << bits); ++v) {
+      bool fits = true;
+      for (int b = 0; b < bits && fits; ++b) {
+        fits = !(((v >> b) & 1U) != 0 ? s.zero : s.one)[static_cast<size_t>(b)];
+      }
+      if (fits) {
+        v < arms.size() ? possible[v] = true : outside = true;
+      }
+    }
+    if (!outside) {
+      taken = std::move(possible);
+    }
+  }
+  std::optional<Known> k;
+  for (size_t a = 0; a < arms.size(); ++a) {
+    if (taken[a]) {
+      auto v = value(arms[a], width);
+      k ? join(*k, v) : void(k = std::move(v));
+    }
+  }
+  return k ? *std::move(k) : nothing(width);
+}
+
+Known Facts::shift(const hhds::Pin_class& a, const hhds::Pin_class& b, int width, bool left) {
+  auto k = nothing(width);
+  if (a.is_invalid() || b.is_invalid()) {
+    return k;
+  }
+  const auto amounts = amounts_of(b);
+  if (!amounts || amounts->empty() || static_cast<int64_t>(amounts->size()) * width > (int64_t{1} << 22)) {
+    // By any amount: what comes in at one end is 0, and a run of zeros there only grows.
+    if (left) {
+      std::fill_n(k.zero.begin(), low_zeros(value(a, width)), true);
+    } else if (const int whole = whole_width(a); whole > 0) {
+      const auto v = value(a, whole + 1);  // with a copy of the sign
+      size_t top = v.zero.size();
+      while (top > 0 && v.zero[top - 1]) {
+        --top;
+      }
+      if (top < v.zero.size()) {
+        std::fill(k.zero.begin() + std::min<int64_t>(static_cast<int64_t>(top), width), k.zero.end(), true);
+      }
+    }
+    return k;
+  }
+  // By one of a few amounts: a bit is known when what it reads is, and alike, for each of them. A left shift reads zeros below
+  // bit 0, a right shift reads what is above.
+  const auto v = value(a, left ? width : width + *std::ranges::max_element(*amounts));
+  for (int i = 0; i < width; ++i) {
+    bool zero = true, one = true;
+    for (const int by : *amounts) {
+      const int from = left ? i - by : i + by;
+      zero = zero && (from < 0 || v.zero[static_cast<size_t>(from)]);
+      one = one && from >= 0 && v.one[static_cast<size_t>(from)];
+    }
+    k.zero[static_cast<size_t>(i)] = zero;
+    k.one[static_cast<size_t>(i)] = one;
+  }
+  return k;
+}
+
+// An instance output is what its definition drives it with.
+Known Facts::instance_output(const hhds::Pin_class& pin, int width) {
+  const auto node = pin.get_master_node();
+  const auto callee = node.is_loop_subnode() ? nullptr : node.get_subnode_graph();
+  const auto io = node.get_subnode_io();
+  if (!callee || !io) {
+    return nothing(width);
+  }
+  for (const auto& decl : io->get_output_pin_decls()) {
+    if (decl.port_id != pin.get_port_id()) {
+      continue;
+    }
+    const auto out = callee->get_output_pin(decl.name);
+    if (decl.bits <= 0 || out.is_invalid()) {
+      break;
+    }
+    if (path_.size() >= kMaxInstances) {
+      cut_ = true;
+      break;
+    }
+    const auto [it, fresh] = path_of_.try_emplace(std::tuple{path_.empty() ? 0U : path_.back().id, node.get_graph(), node}, paths_ + 1);
+    paths_ += fresh ? 1 : 0;
+    path_.push_back({node, it->second});
+    auto k = value(out.get_driver_pin(), std::min(width, static_cast<int>(decl.bits)));
+    path_.pop_back();
+    extend(k, width, decl.unsign);
+    return k;
+  }
+  return nothing(width);
+}
+
+std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width) { return Facts{}.known(pin, width).zero; }
 
 std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width, const std::vector<hhds::Node_class>& instances) {
   if (instances.empty()) {
     return known_zero_bits(pin, width);
   }
   std::vector<bool> zero(static_cast<size_t>(std::max(width, 0)), true);
-  for (const auto& inst : instances) {
-    int budget = kVisitBudget;
-    Ctx ctx{inst};
-    const auto z = facts(pin, width, 0, budget, ctx);
+  for (const auto& instance : instances) {
+    const auto k = Facts{instance}.known(pin, width);
     for (size_t i = 0; i < zero.size(); ++i) {
-      zero[i] = zero[i] && z[i];
+      zero[i] = zero[i] && k.zero[i];
     }
   }
   return zero;
 }
 
-Known known_bits(const hhds::Pin_class& pin, int width) {
-  Known k;
-  int budget = kVisitBudget;
-  Ctx ctx;
-  k.zero = facts(pin, width, 0, budget, ctx);
-  budget = kVisitBudget;
-  ctx.clear();
-  k.one = ones(pin, width, 0, budget, ctx);
-  for (size_t i = 0; i < k.one.size(); ++i) {
-    if (k.zero[i]) {
-      k.one[i] = false;  // never both: an unreachable value would be the only way
-    }
-  }
-  return k;
-}
+Known known_bits(const hhds::Pin_class& pin, int width) { return Facts{}.known(pin, width); }
 
 namespace {
-std::vector<bool> facts(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx) {
-  auto zero = facts_core(pin, width, depth, budget, ctx);
-  // An unsigned value of declared width b is zero above bit b.
-  if (!pin.is_invalid() && !pin.is_const()) {
-    const int b = gu::bits_of(pin);
-    if (b > 0 && gu::is_unsign(pin)) {
-      for (int i = b; i < width; ++i) {
-        zero[static_cast<size_t>(i)] = true;
-      }
+// The constant with these bits. In a signed value the highest one goes on above the width, as in the value itself.
+hhds::Pin_class constant_like(hhds::Graph& g, const hhds::Pin_class& driver, const std::vector<bool>& bits) {
+  std::string text(bits.size(), '0');  // MSB first
+  for (size_t i = 0; i < bits.size(); ++i) {
+    if (bits[i]) {
+      text[bits.size() - 1 - i] = '1';
     }
   }
-  return zero;
+  return gu::create_const(g, *Dlop::from_binary(text, gu::is_unsign(driver)));
 }
 
-std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx) {
-  std::vector<bool> zero(static_cast<size_t>(std::max(width, 0)), false);
-  if (pin.is_invalid() || width <= 0 || depth > 8 || budget <= 0) {
-    return zero;
-  }
-  --budget;
-  if (pin.is_const()) {
-    const auto& c = gu::const_of(pin);
-    if (c.has_unknowns() || !c.is_integer()) {
-      return zero;
-    }
-    for (int i = 0; i < width; ++i) {
-      zero[static_cast<size_t>(i)] = !c.bit_test(i);
-    }
-    return zero;
-  }
-  if (gu::is_graph_input_pin(pin)) {
-    // Inside an instance: what that instance drives the port with, read in the parent (the wrapper adds the zeros
-    // above the port's own width).
-    const auto drv = instance_driver(pin, ctx);
-    if (drv.is_invalid()) {
-      return zero;
-    }
-    const auto inst = ctx.back();
-    ctx.pop_back();
-    const auto zp = facts(drv, std::min(width, gu::bits_of(pin)), depth + 1, budget, ctx);
-    ctx.push_back(inst);
-    for (size_t i = 0; i < zp.size(); ++i) {
-      zero[i] = zp[i];
-    }
-    return zero;
-  }
-  const auto node = pin.get_master_node();
-  const auto op = gu::type_op_of(node);
-  const auto all_of_inputs = [&](bool and_mode, const std::vector<hhds::Pin_class>& inputs) {
-    // and_mode: zero if ANY input is zero at the bit; else zero if ALL are.
-    std::vector<bool> acc(zero.size(), and_mode ? false : true);
-    for (const auto& in : inputs) {
-      const auto z = facts(in, width, depth + 1, budget, ctx);
-      for (size_t i = 0; i < acc.size(); ++i) {
-        acc[i] = and_mode ? (acc[i] || z[i]) : (acc[i] && z[i]);
-      }
-    }
-    if (inputs.empty()) {
-      std::fill(acc.begin(), acc.end(), false);
-    }
-    return acc;
-  };
-  if (op == Ntype_op::And || op == Ntype_op::Or) {
-    std::vector<hhds::Pin_class> in;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      for (const auto& d : sink.get_driver_pins()) {
-        in.push_back(d);
-      }
-    }
-    return all_of_inputs(op == Ntype_op::And, in);
-  }
-  if (op == Ntype_op::Mult) {
-    // cprop spells `cond ? K : 0` as `cond * K`: a one-bit unsigned operand
-    // times a non-negative constant is zero wherever the constant is.
-    std::vector<hhds::Pin_class> in;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      for (const auto& d : sink.get_driver_pins()) {
-        in.push_back(d);
-      }
-    }
-    if (in.size() == 2) {
-      for (int k = 0; k < 2; ++k) {
-        const auto& c = in[static_cast<size_t>(k)];
-        const auto& v = in[static_cast<size_t>(1 - k)];
-        if (c.is_const() && !gu::const_of(c).has_unknowns() && gu::const_of(c).is_integer() && !gu::const_of(c).is_negative() && !v.is_const()
-            && gu::bits_of(v) == 1 && gu::is_unsign(v)) {
-          for (int i = 0; i < width; ++i) {
-            zero[static_cast<size_t>(i)] = !gu::const_of(c).bit_test(i);
-          }
-          return zero;
-        }
-      }
-    }
-    // A product is a multiple of every constant factor, so its low bits below the
-    // factor's trailing zeros are 0 (a word select `idx * 32` has five).
-    int low_zero = 0;
-    for (const auto& d : in) {
-      if (d.is_const() && !gu::const_of(d).has_unknowns() && gu::const_of(d).is_integer() && !gu::const_of(d).is_negative()
-          && !gu::const_of(d).is_known_zero()) {
-        low_zero += gu::const_of(d).get_trailing_zeroes();
-      }
-    }
-    for (int i = 0; i < std::min(low_zero, width); ++i) {
-      zero[static_cast<size_t>(i)] = true;
-    }
-    return zero;
-  }
-  if (op == Ntype_op::Sum) {
-    // A sum has the low zero bits every operand has (a carry only comes from below): the
-    // `idx * 32 + 32` of a word select keeps its five low zeros.
-    int low_zero = width;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      for (const auto& d : sink.get_driver_pins()) {
-        const auto z = facts(d, width, depth + 1, budget, ctx);
-        int n = 0;
-        while (n < width && z[static_cast<size_t>(n)]) {
-          ++n;
-        }
-        low_zero = std::min(low_zero, n);
-      }
-    }
-    for (int i = 0; i < low_zero; ++i) {
-      zero[static_cast<size_t>(i)] = true;
-    }
-    return zero;
-  }
-  if (op == Ntype_op::Mux) {  // pid 0 is the select; the arms are the rest
-    std::vector<hhds::Pin_class> arms;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      if (sink.get_port_id() != 0) {
-        arms.push_back(sink.get_driver_pin());
-      }
-    }
-    return all_of_inputs(false, arms);
-  }
-  if (op == Ntype_op::Hotmux) {  // interleaved (control, value) pairs, optional trailing default
-    std::vector<hhds::Pin_class> pins;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      pins.push_back(sink.get_driver_pin());
-    }
-    std::vector<hhds::Pin_class> vals;
-    for (size_t idx = 0; idx < pins.size(); ++idx) {
-      if ((idx % 2 == 1) || (pins.size() % 2 == 1 && idx + 1 == pins.size())) {
-        vals.push_back(pins[idx]);
-      }
-    }
-    // no control active and no default reads 0, so a missing default is one more zero arm
-    return all_of_inputs(false, vals);
-  }
-  if (op == Ntype_op::Concat) {
-    // sinks: (value, width) pairs, MSB lane first; lane i is p(2i), p(2i+1)
-    std::vector<std::pair<hhds::Pin_class, int>> lanes;  // MSB first
-    hhds::Pin_class pending;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      if (sink.get_port_id() % 2 == 0) {
-        pending = sink.get_driver_pin();
-      } else {
-        const auto w = sink.get_driver_pin();
-        if (!w.is_const() || !gu::const_of(w).is_just_i64() || gu::const_of(w).to_just_i64() < 0 || gu::const_of(w).to_just_i64() > (int64_t{1} << 24)) {
-          return zero;
-        }
-        lanes.emplace_back(pending, static_cast<int>(gu::const_of(w).to_just_i64()));
-      }
-    }
-    int offset = 0;
-    for (auto it = lanes.rbegin(); it != lanes.rend(); ++it) {
-      const auto z = facts(it->first, it->second, depth + 1, budget, ctx);
-      for (int i = 0; i < it->second && offset + i < width; ++i) {
-        zero[static_cast<size_t>(offset + i)] = z[static_cast<size_t>(i)];
-      }
-      offset += it->second;
-    }
-    for (int i = offset; i < width; ++i) {
-      zero[static_cast<size_t>(i)] = true;  // a Concat is non-negative: zero above its lanes
-    }
-    return zero;
-  }
-  if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
-    // A shift by one of a few amounts: a result bit is zero when the bit it reads is zero for every amount (a left
-    // shift reads below itself, and nothing below bit 0; a right shift of an unsigned value reads above itself).
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto b = gu::get_driver_of_sink_name(node, "b");
-    if (a.is_invalid() || (op == Ntype_op::SRA && !a.is_const() && !gu::is_unsign(a))) {
-      return zero;
-    }
-    const auto amounts = amounts_of(b);
-    if (!amounts || amounts->empty() || static_cast<int64_t>(amounts->size()) * width > (int64_t{1} << 22)) {
-      return zero;
-    }
-    const int most = *std::ranges::max_element(*amounts);
-    const int span = op == Ntype_op::SHL ? width : width + most;
-    const auto za = facts(a, span, depth + 1, budget, ctx);
-    for (int i = 0; i < width; ++i) {
-      bool z = true;
-      for (const int sh : *amounts) {
-        const int from = op == Ntype_op::SHL ? i - sh : i + sh;
-        if (from >= 0 && !za[static_cast<size_t>(from)]) {
-          z = false;
-          break;
-        }
-      }
-      zero[static_cast<size_t>(i)] = z;
-    }
-    return zero;
-  }
-  if (op == Ntype_op::Sub) {
-    // An instance output is whatever its definition drives it with; the definition's own inputs are unknown there.
-    const auto [drv, bits] = callee_output(pin);
-    if (!drv.is_invalid() && ctx.size() < 8) {
-      ctx.push_back(node);
-      const auto zc = facts(drv, std::min(width, bits), depth + 1, budget, ctx);
-      ctx.pop_back();
-      for (size_t i = 0; i < zc.size(); ++i) {
-        zero[i] = zc[i];
-      }
-    }
-    return zero;
-  }
-  if (op == Ntype_op::Set_mask) {
-    // a with the window [lo, hi) replaced by the low hi-lo bits of value: the window takes the value's facts, every other bit
-    // the base's (the e-graph engine's spelling of a partial write; the classic engine's is a Concat of Get_mask lanes)
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto value = gu::get_driver_of_sink_name(node, "value");
-    const auto range = gu::bit_range(node);
-    if (!a.is_invalid() && !value.is_invalid() && range && range->second <= (1 << 24)) {
-      const auto [l, h] = *range;
-      const auto za = facts(a, width, depth + 1, budget, ctx);
-      const auto zv = facts(value, h - l, depth + 1, budget, ctx);
-      for (int i = 0; i < width; ++i) {
-        zero[static_cast<size_t>(i)] = (i >= l && i < h) ? zv[static_cast<size_t>(i - l)] : za[static_cast<size_t>(i)];
-      }
-    }
-    return zero;
-  }
-  if (op == Ntype_op::Get_mask) {
-    // the half-open window [lo, hi) of a, as a non-negative value
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto range = gu::bit_range(node);
-    if (!a.is_invalid() && range && range->second <= (1 << 24)) {
-      const auto [l, h] = *range;
-      const auto za = facts(a, h, depth + 1, budget, ctx);
-      for (int i = 0; i < width; ++i) {
-        zero[static_cast<size_t>(i)] = l + i >= h || za[static_cast<size_t>(l + i)];
-      }
-    }
-    return zero;
-  }
-  return zero;
-}
-}  // namespace
-
-namespace {
-// The known-one twin of facts(): which bits of `pin` are provably 1. Same shapes, the dual rules (an Or has the ones
-// of any operand, an And only the ones every operand has); arithmetic says nothing.
-std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& budget, Ctx& ctx) {
-  std::vector<bool> one(static_cast<size_t>(std::max(width, 0)), false);
-  if (pin.is_invalid() || width <= 0 || depth > 8 || budget <= 0) {
-    return one;
-  }
-  --budget;
-  if (pin.is_const()) {
-    const auto& c = gu::const_of(pin);
-    if (c.has_unknowns() || !c.is_integer() || c.is_negative()) {
-      return one;
-    }
-    for (int i = 0; i < width; ++i) {
-      one[static_cast<size_t>(i)] = c.bit_test(i);
-    }
-    return one;
-  }
-  // Only bits inside the declared width of an unsigned value: above it the value reads 0.
-  const int declared = gu::bits_of(pin);
-  if (declared <= 0 || !gu::is_unsign(pin)) {
-    return one;
-  }
-  const int w = std::min(width, declared);
-  if (gu::is_graph_input_pin(pin)) {
-    const auto drv = instance_driver(pin, ctx);
-    if (!drv.is_invalid()) {
-      const auto inst = ctx.back();
-      ctx.pop_back();
-      const auto op = ones(drv, w, depth + 1, budget, ctx);
-      ctx.push_back(inst);
-      for (int i = 0; i < w; ++i) {
-        one[static_cast<size_t>(i)] = op[static_cast<size_t>(i)];
-      }
-    }
-    return one;
-  }
-  const auto node = pin.get_master_node();
-  const auto op = gu::type_op_of(node);
-  const auto fill = [&](const std::vector<bool>& inner) {
-    for (int i = 0; i < w && static_cast<size_t>(i) < inner.size(); ++i) {
-      one[static_cast<size_t>(i)] = inner[static_cast<size_t>(i)];
-    }
-  };
-  const auto join = [&](bool any, const std::vector<hhds::Pin_class>& inputs) {
-    std::vector<bool> acc(static_cast<size_t>(w), !any);
-    for (const auto& in : inputs) {
-      const auto o = ones(in, w, depth + 1, budget, ctx);
-      for (size_t i = 0; i < acc.size(); ++i) {
-        acc[i] = any ? (acc[i] || o[i]) : (acc[i] && o[i]);
-      }
-    }
-    if (inputs.empty()) {
-      std::fill(acc.begin(), acc.end(), false);
-    }
-    fill(acc);
-  };
-  if (op == Ntype_op::And || op == Ntype_op::Or) {
-    std::vector<hhds::Pin_class> in;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      for (const auto& d : sink.get_driver_pins()) {
-        in.push_back(d);
-      }
-    }
-    join(op == Ntype_op::Or, in);
-    return one;
-  }
-  if (op == Ntype_op::Mux) {
-    std::vector<hhds::Pin_class> arms;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      if (sink.get_port_id() != 0) {
-        arms.push_back(sink.get_driver_pin());
-      }
-    }
-    join(false, arms);
-    return one;
-  }
-  if (op == Ntype_op::Concat) {
-    std::vector<std::pair<hhds::Pin_class, int>> lanes;  // MSB first
-    hhds::Pin_class pending;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      if (sink.get_port_id() % 2 == 0) {
-        pending = sink.get_driver_pin();
-      } else {
-        const auto lw = sink.get_driver_pin();
-        if (!lw.is_const() || !gu::const_of(lw).is_just_i64() || gu::const_of(lw).to_just_i64() < 0 || gu::const_of(lw).to_just_i64() > (int64_t{1} << 24)) {
-          return one;
-        }
-        lanes.emplace_back(pending, static_cast<int>(gu::const_of(lw).to_just_i64()));
-      }
-    }
-    int offset = 0;
-    for (auto it = lanes.rbegin(); it != lanes.rend() && offset < w; ++it) {
-      const auto o = ones(it->first, it->second, depth + 1, budget, ctx);
-      for (int i = 0; i < it->second && offset + i < w; ++i) {
-        one[static_cast<size_t>(offset + i)] = o[static_cast<size_t>(i)];
-      }
-      offset += it->second;
-    }
-    return one;
-  }
-  if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto b = gu::get_driver_of_sink_name(node, "b");
-    if (a.is_invalid() || (op == Ntype_op::SRA && !a.is_const() && !gu::is_unsign(a))) {
-      return one;
-    }
-    const auto amounts = amounts_of(b);
-    if (!amounts || amounts->empty() || static_cast<int64_t>(amounts->size()) * w > (int64_t{1} << 22)) {
-      return one;
-    }
-    const int most = *std::ranges::max_element(*amounts);
-    const int span = op == Ntype_op::SHL ? w : w + most;
-    const auto oa = ones(a, span, depth + 1, budget, ctx);
-    for (int i = 0; i < w; ++i) {
-      bool o = true;
-      for (const int sh : *amounts) {
-        const int from = op == Ntype_op::SHL ? i - sh : i + sh;
-        if (from < 0 || !oa[static_cast<size_t>(from)]) {
-          o = false;
-          break;
-        }
-      }
-      one[static_cast<size_t>(i)] = o;
-    }
-    return one;
-  }
-  if (op == Ntype_op::Sub) {
-    const auto [drv, bits] = callee_output(pin);
-    if (!drv.is_invalid() && ctx.size() < 8) {
-      ctx.push_back(node);
-      fill(ones(drv, std::min(w, bits), depth + 1, budget, ctx));
-      ctx.pop_back();
-    }
-    return one;
-  }
-  if (op == Ntype_op::Hotmux) {  // interleaved (control, value) pairs; only with a trailing default is some arm always read
-    std::vector<hhds::Pin_class> pins;
-    for (const auto& sink : node.inp_sorted_pins()) {
-      pins.push_back(sink.get_driver_pin());
-    }
-    if (pins.size() % 2 == 1) {
-      std::vector<hhds::Pin_class> vals;
-      for (size_t idx = 0; idx < pins.size(); ++idx) {
-        if ((idx % 2 == 1) || idx + 1 == pins.size()) {
-          vals.push_back(pins[idx]);
-        }
-      }
-      join(false, vals);
-    }
-    return one;
-  }
-  if (op == Ntype_op::Set_mask) {
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto value = gu::get_driver_of_sink_name(node, "value");
-    const auto range = gu::bit_range(node);
-    if (!a.is_invalid() && !value.is_invalid() && range && range->second <= (1 << 24)) {
-      const auto [l, h] = *range;
-      const auto oa = ones(a, w, depth + 1, budget, ctx);
-      const auto ov = ones(value, h - l, depth + 1, budget, ctx);
-      for (int i = 0; i < w; ++i) {
-        one[static_cast<size_t>(i)] = (i >= l && i < h) ? ov[static_cast<size_t>(i - l)] : oa[static_cast<size_t>(i)];
-      }
-    }
-    return one;
-  }
-  if (op == Ntype_op::Get_mask) {
-    const auto a = gu::get_driver_of_sink_name(node, "a");
-    const auto range = gu::bit_range(node);
-    if (!a.is_invalid() && range && range->second <= (1 << 24)) {
-      const auto [l, h] = *range;
-      const auto oa = ones(a, h, depth + 1, budget, ctx);
-      for (int i = 0; i < w && l + i < h; ++i) {
-        one[static_cast<size_t>(i)] = oa[static_cast<size_t>(l + i)];
-      }
-    }
-    return one;
-  }
-  return one;
-}
-}  // namespace
-
-hhds::Pin_class known_pin(hhds::Graph& g, const hhds::Pin_class& driver, const Known& known, int color) {
-  const auto width = known.zero.size();
-  bool all = true, any_one = false;
-  for (size_t i = 0; i < width; ++i) {
-    all = all && (known.zero[i] || known.one[i]);
-    any_one = any_one || known.one[i];
-  }
-  std::string one_bits(width, '0');  // MSB first
-  for (size_t i = 0; i < width; ++i) {
-    if (known.one[i]) {
-      one_bits[width - 1 - i] = '1';
-    }
-  }
-  if (all) {
-    return gu::create_const(g, *Dlop::from_binary(one_bits, true));
-  }
-  std::vector<bool> keep(width);
-  for (size_t i = 0; i < width; ++i) {
-    keep[i] = !known.zero[i] && !known.one[i];
-  }
-  auto value = mask_pin(g, driver, keep, color);
-  if (!any_one) {
-    return value;
-  }
-  auto node = gu::create_typed_node(g, Ntype_op::Or);
+hhds::Pin_class with_constant(hhds::Graph& g, Ntype_op op, const hhds::Pin_class& driver, const hhds::Pin_class& a, const std::vector<bool>& bits, int color) {
+  auto node = gu::create_typed_node(g, op);
   if (color >= 0) {
     gu::set_color(node, color);
   }
-  value.connect_sink(gu::setup_sink_by_name(node, "as"));
-  gu::create_const(g, *Dlop::from_binary(one_bits, true)).connect_sink(gu::setup_sink_by_name(node, "as"));
-  auto joined = node.create_driver_pin(0);
-  shape(driver, joined);
-  return joined;
+  a.connect_sink(gu::setup_sink_by_name(node, "as"));
+  constant_like(g, driver, bits).connect_sink(gu::setup_sink_by_name(node, "as"));
+  auto out = node.create_driver_pin(0);
+  shape(driver, out);
+  return out;
+}
+}  // namespace
+
+hhds::Pin_class known_pin(hhds::Graph& g, const hhds::Pin_class& driver, const Known& known) {
+  std::vector<bool> keep(known.zero.size());
+  for (size_t i = 0; i < keep.size(); ++i) {
+    keep[i] = !known.zero[i] && !known.one[i];
+  }
+  if (std::ranges::find(keep, true) == keep.end()) {
+    return constant_like(g, driver, known.one);
+  }
+  const auto value = mask_pin(g, driver, keep);
+  return std::ranges::find(known.one, true) == known.one.end() ? value : with_constant(g, Ntype_op::Or, driver, value, known.one, -1);
 }
 
 hhds::Pin_class mask_pin(hhds::Graph& g, const hhds::Pin_class& driver, const std::vector<bool>& keep, int color) {
-  std::string bits(keep.size(), '0');  // MSB first
-  for (size_t i = 0; i < keep.size(); ++i) {
-    if (keep[i]) {
-      bits[keep.size() - 1 - i] = '1';
-    }
-  }
-  auto node = gu::create_typed_node(g, Ntype_op::And);
-  if (color >= 0) {
-    gu::set_color(node, color);
-  }
-  driver.connect_sink(gu::setup_sink_by_name(node, "as"));
-  gu::create_const(g, *Dlop::from_binary(bits, true)).connect_sink(gu::setup_sink_by_name(node, "as"));
-  auto masked = node.create_driver_pin(0);
-  shape(driver, masked);
-  return masked;
+  return with_constant(g, Ntype_op::And, driver, driver, keep, color);
 }
 
 std::string mask_text(const std::vector<bool>& keep) {

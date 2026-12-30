@@ -73,41 +73,55 @@ double now_s() {
 double cpu_s() { return double(std::clock()) / CLOCKS_PER_SEC; }
 
 // Values keyed by search-state id. A chip has far more states than one search reaches, so the table holds only what
-// was touched since the last clear(), which is a generation bump.
+// was touched since the last clear(). The entries lie in blocks in the order they came, and a slot has only the number
+// of its entry: more than half of the slots are empty, and a wide search reaches tens of millions of states.
 template <typename V>
 struct Id_map {
   struct E {
     int64_t id = 0;
-    uint32_t gen = 0;
     V v{};
   };
-  std::vector<E> e = std::vector<E>(size_t(1) << 12);
-  int bits = 12;
-  uint32_t gen = 1;
+  static constexpr int first_bits = 12, block_bits = 12;
+  std::vector<std::vector<E>> blocks;
+  std::vector<uint64_t> slots = std::vector<uint64_t>(size_t(1) << first_bits);  // from the top: generation (16 bits), part of the id (16), entry (32)
+  int bits = first_bits;                                                         // the slots in use
+  uint64_t gen = 1;
   size_t live = 0;
+  const E& entry(size_t i) const { return blocks[i >> block_bits][i & ((size_t(1) << block_bits) - 1)]; }
+  E& entry(size_t i) { return const_cast<E&>(static_cast<const Id_map*>(this)->entry(i)); }
   void clear() {
-    if (++gen == 0) {
-      for (auto& x : e) {
-        x.gen = 0;
-      }
+    bits = first_bits;  // few slots stay in cache, however many the search before this one needed
+    live = 0;
+    empty_slots();
+  }
+  void empty_slots() {
+    if (++gen >> 16 != 0) {
+      std::ranges::fill(slots, 0);
       gen = 1;
     }
-    live = 0;
   }
-  // Neighbouring stops of a track share a run of slots: a search walks along tracks, so its probes stay in cache.
-  size_t slot(int64_t id) const { return ((size_t((uint64_t(id >> 3) * 0x9E3779B97F4A7C15ull) >> (64 - bits)) & ~size_t(7)) | size_t(id & 7)); }
+  static uint64_t hash(int64_t id) { return uint64_t(id >> 3) * 0x9E3779B97F4A7C15ull; }
+  uint64_t tag(int64_t id) const { return gen << 16 | ((hash(id) >> 16) & 0xFFF8) | uint64_t(id & 7); }
+  // The slot of `id` and its entry; when it is absent, the empty slot where it belongs.
+  std::pair<size_t, const E*> probe(int64_t id) const {
+    const uint64_t want = tag(id);
+    // Neighbouring stops of a track share a run of slots: a search walks along tracks, so its probes stay in cache.
+    for (size_t i = (size_t(hash(id) >> (64 - bits)) & ~size_t(7)) | size_t(id & 7);; i = (i + 1) & ((size_t(1) << bits) - 1)) {
+      if (slots[i] >> 32 == want) {
+        if (const E& x = entry(uint32_t(slots[i])); x.id == id) {
+          return {i, &x};
+        }
+      } else if (slots[i] >> 48 != gen) {
+        return {i, nullptr};
+      }
+    }
+  }
   const V* find(int64_t id) const {
     if (live == 0) {
       return nullptr;
     }
-    for (size_t i = slot(id);; i = (i + 1) & (e.size() - 1)) {
-      if (e[i].gen != gen) {
-        return nullptr;
-      }
-      if (e[i].id == id) {
-        return &e[i].v;
-      }
-    }
+    const E* x = probe(id).second;
+    return x ? &x->v : nullptr;
   }
   V* find(int64_t id) { return const_cast<V*>(static_cast<const Id_map*>(this)->find(id)); }
   bool has(int64_t id) const {
@@ -115,25 +129,31 @@ struct Id_map {
     return p && *p;
   }
   V& at(int64_t id) {  // the entry of `id`, added with a default value when absent
-    if ((live + 1) * 2 > e.size()) {
-      std::vector<E> old(size_t(1) << ++bits);
-      old.swap(e);
-      live = 0;
-      for (const auto& x : old) {
-        if (x.gen == gen) {
-          at(x.id) = x.v;
-        }
-      }
+    if ((live + 1) * 2 > size_t(1) << bits) {
+      grow();
     }
-    for (size_t i = slot(id);; i = (i + 1) & (e.size() - 1)) {
-      if (e[i].gen != gen) {
-        e[i] = {id, gen, V{}};
-        ++live;
-        return e[i].v;
-      }
-      if (e[i].id == id) {
-        return e[i].v;
-      }
+    const auto [i, x] = probe(id);
+    if (x) {
+      return const_cast<V&>(x->v);
+    }
+    if (live == blocks.size() << block_bits) {
+      blocks.emplace_back(size_t(1) << block_bits);
+    }
+    slots[i] = tag(id) << 32 | live;
+    E& added = entry(live++);
+    added = {id, V{}};
+    return added.v;
+  }
+  void grow() {
+    ++bits;
+    empty_slots();
+    if (slots.size() < size_t(1) << bits) {
+      slots = std::vector<uint64_t>();  // before the larger ones: the entries tell all there is to know
+      slots.resize(size_t(1) << bits);
+    }
+    for (size_t k = 0; k < live; ++k) {
+      const int64_t id = entry(k).id;
+      slots[probe(id).first] = tag(id) << 32 | k;
     }
   }
 };
@@ -166,6 +186,8 @@ struct Track {
 };
 struct Cut {
   int xl, yl, xh, yh, net;
+  int as_wide = INT32_MAX;  // the spacing rules read it as no wider than this (Router::obs_width)
+  int width() const { return std::min({xh - xl, yh - yl, as_wide}); }
 };
 // The cuts or pads of one spatial bin: most bins hold one or two, kept in the map's node (the router copies whole
 // maps of them for its undo points).
@@ -248,9 +270,15 @@ struct Pin {
 struct Via_rec {
   int cl, x, y;
 };
+// What a net is to the output that drives it.
+struct Drive {
+  double ohm = 0;      // the resistance that charges its wires; 0: not known
+  double load_ff = 0;  // about what it charges, pins and wires
+};
 struct Net {
   std::string name;
   std::vector<Pin> pins;
+  Drive drive;
   bool skip = false, routed = false, failed = false, clock = false, reset_last = false;
   bool selected = false;  // belongs to the current routing run, including its retries
   bool held = false;      // the clock stage: a pending net that is not routed (its pins are kept)
@@ -310,6 +338,10 @@ struct Router {
   // The answers of the first two, by the place of the via in the cell: cells repeat, and so do the tracks over them.
   using Landing_answers = std::array<std::unordered_map<uint64_t, bool>, 2>;
   std::map<std::tuple<livehd::Name, livehd::Name, size_t, ph::Orientation>, Landing_answers> landing_answers;
+  // Where a wire or a via meets a pin that has metal on a routed layer, relative to the cell: by the two layers and by the tracks and
+  // stops over the pin, which repeat as well.
+  using Pin_places = std::map<std::vector<int>, std::vector<std::pair<int, int>>>;
+  std::map<std::tuple<livehd::Name, livehd::Name, size_t, ph::Orientation>, Pin_places> pin_places;
   std::vector<Layer> L;       // routed layers, bottom up
   std::vector<Cut_layer> CL;  // CL[k] joins L[k-1] (the pin layer for k == 0) and L[k]
   // Technology, read from the LEF and the frame (route_tech.hpp). Nothing below names a layer, a via or a size.
@@ -419,6 +451,7 @@ struct Router {
   std::vector<Net> nets;
   Routed_by route_phase = rb_pass0_first;  // the wire ledger's phase a net routed now is counted in
   Settings opt;
+  double signal_pitch_um = 0;
   int64_t nstates = 0;
   struct Node {
     float g = std::numeric_limits<float>::infinity();
@@ -813,7 +846,7 @@ struct Router {
       for (const auto& [key, v] : pads[l]) {
         for (const auto& o : v) {
           const bool same = o.net == net || o.net == provisional;
-          if (!own_keep(o.net, net) && near(o, p, same ? L[l].spacing : wide_spacing(L[l], std::min(o.xh - o.xl, o.yh - o.yl)), same)) {
+          if (!own_keep(o.net, net) && near(o, p, same ? L[l].spacing : wide_spacing(L[l], o.width()), same)) {
             return L[l].name + " pad " + label(o);
           }
         }
@@ -977,7 +1010,7 @@ struct Router {
             }
             continue;
           }
-          const int64_t s = wide_spacing(ly, std::min(o.xh - o.xl, o.yh - o.yl));
+          const int64_t s = wide_spacing(ly, o.width());
           if (dx * dx + dy * dy < s * s) {
             return false;
           }
@@ -1029,7 +1062,7 @@ struct Router {
               }
               continue;
             }
-            const int64_t r = wide_spacing(L[l], std::min(o.xh - o.xl, o.yh - o.yl));  // fixed metal can be wide
+            const int64_t r = wide_spacing(L[l], o.width());  // fixed metal can be wide
             if (dx * dx + dy * dy < r * r) {
               return false;
             }
@@ -1115,7 +1148,15 @@ struct Router {
     it = T.erase(it, e);
     T.insert(it, {lo, hi, net});
   }
-  void obstacle(const std::string& layer, const ph::Rect& r, int net) {
+  // The width the spacing rules read in an obstruction of a macro. One block often covers many thin wires, so a library can name a
+  // width for it (LEF DESIGNRULEWIDTH), and unless it says otherwise (USEMINSPACING OBS OFF) the minimum spacing is enough.
+  // INT32_MAX: the width it has.
+  int obs_width(const ph::Shape& sh, int64_t dbu) const {
+    const auto rule = ph::effective_obs_rule(tech, sh);
+    return rule.kind == ph::Obstruction_rule::design_rule_width ? int(ph::rule_dbu(rule.microns, dbu)) : INT32_MAX;
+  }
+  // `as_wide`: the rules read the shape as no wider than this.
+  void obstacle(const std::string& layer, const ph::Rect& r, int net, int as_wide = INT32_MAX) {
     for (size_t k = 0; k < CL.size(); ++k) {
       if (CL[k].name == layer) {
         add_cut_rect(int(k), int(r.xl), int(r.yl), int(r.xh), int(r.yh), net);
@@ -1129,8 +1170,8 @@ struct Router {
       }
       const int plo = int(ly.horiz ? r.yl : r.xl), phi = int(ly.horiz ? r.yh : r.xh);
       const int alo = int(ly.horiz ? r.xl : r.yl), ahi = int(ly.horiz ? r.xh : r.yh);
-      const bool wide = phi - plo > ly.w;
-      const int clear = wide_spacing(ly, phi - plo);
+      const bool wide = std::min(phi - plo, as_wide) > ly.w;
+      const int clear = wide_spacing(ly, std::min(phi - plo, as_wide));
       // A standard wire centred on a track obeys the interval rules, so only that track is touched.
       const int on_track = phi - plo == ly.w ? find(ly.tc, (plo + phi) / 2) : -1;
       if (on_track >= 0 && plo == ly.tc[on_track] - ly.w / 2) {
@@ -1152,7 +1193,7 @@ struct Router {
       // is also kept with the pads, so that a pad on a nearby track keeps its distance (R5): the track itself stays
       // open to wires, which is what a pin with one track to land on needs.
       if (ly.bump > 0) {
-        pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net <= -10 ? net : -1}, true);
+        pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net <= -10 ? net : -1, as_wide}, true);
       }
       const int reach = std::max(clear, ly.cs);
       // With a run-length table the wide spacing applies over the parallel run. A wire running into the
@@ -1166,7 +1207,7 @@ struct Router {
         if (gap >= reach) {
           continue;
         }
-        if (prl && obstacle_prl(int(l), int(b - ly.tc.begin()), gap, std::min(phi - plo, ahi - alo), alo, ahi, net)) {
+        if (prl && obstacle_prl(int(l), int(b - ly.tc.begin()), gap, std::min({phi - plo, ahi - alo, as_wide}), alo, ahi, net)) {
           continue;
         }
         // Wide metal keeps the wide spacing past its ends as well; R1 adds the end-to-end spacing to this margin.
@@ -1227,8 +1268,8 @@ struct Router {
     const int tc = ly.tc[u];
     const int over = pad_overhang(l);
     int half = this->u(150);
-    bool near = false;
-    const auto limit = [&](const ph::Shape& sh) {
+    int span_lo = INT32_MAX, span_hi = INT32_MIN;  // of the shapes that limit the piece
+    const auto limit = [&](const ph::Shape& sh, int as_wide) {
       if (sh.layer != ly.name) {
         return;
       }
@@ -1239,22 +1280,23 @@ struct Router {
         return;  // beyond the stretch along the track
       }
       const int gap = std::max(plo - (tc + ly.w / 2), (tc - ly.w / 2) - phi);
-      const int run = gap <= 0 ? 0 : prl_run_max(ly, std::min(phi - plo, ahi - alo), gap);
+      const int run = gap <= 0 ? 0 : prl_run_max(ly, std::min({phi - plo, ahi - alo, as_wide}), gap);
       if (run == INT32_MAX) {
         return;
       }
-      near = true;
+      span_lo = std::min(span_lo, alo);
+      span_hi = std::max(span_hi, ahi);
       half = std::min(half, (run - 1) / 2 - over);  // the piece and its pads overlap the shape by less than the run
     };
     for (const auto& o : m.obstructions) {
-      limit(o);
+      limit(o, obs_width(o, fp.dbu));
     }
     for (const auto& [pn, p] : m.pins) {
       for (const auto& sh : p.shapes) {
-        limit(sh);
+        limit(sh, INT32_MAX);
       }
     }
-    if (!near || half < ly.ext || 2 * half < std::max(ly.minlen_dn, ly.minlen_up) - 2 * ly.ext) {
+    if (span_lo > span_hi || half < ly.ext || 2 * half < std::max(ly.minlen_dn, ly.minlen_up) - 2 * ly.ext) {
       return;
     }
     auto& T = L[l].tr[u].s;
@@ -1269,12 +1311,14 @@ struct Router {
     if (it == e) {
       return;
     }
+    // Where the macro goes on past the stretch, a closed end stays there: a wire that passed it would run beside the macro for
+    // longer than the piece.
     std::vector<Seg> rest;
-    if (it->lo < lo) {
-      rest.push_back({it->lo, lo, id});
+    if (it->lo < lo || (span_lo < pc - half && (it == T.begin() || std::prev(it)->hi < lo - grid))) {
+      rest.push_back({std::min(it->lo, lo - grid), lo, id});
     }
-    if ((e - 1)->hi > hi) {
-      rest.push_back({hi, (e - 1)->hi, id});
+    if ((e - 1)->hi > hi || (span_hi > pc + half && (e == T.end() || e->lo > hi + grid))) {
+      rest.push_back({hi, std::max((e - 1)->hi, hi + grid), id});
     }
     it = T.erase(it, e);
     T.insert(it, rest.begin(), rest.end());
@@ -1293,19 +1337,19 @@ struct Router {
     const auto& m = tech.macros.at(c.macro.str());
     const int id = -10 - ci;
     bool ok = true;
-    const auto each = [&](const ph::Shape& sh) {
+    const auto each = [&](const ph::Shape& sh, int as_wide) {
       if (!above_pins(sh.layer)) {
         return;
       }
       const auto r = ph::placed_rect(m, c.place, fp.dbu, sh.rect);
       if (insert) {
-        obstacle(sh.layer, r, id);
+        obstacle(sh.layer, r, id, as_wide);
       } else {
-        ok = ok && obstacle_fits(sh.layer, r, id);
+        ok = ok && obstacle_fits(sh.layer, r, id, -1, as_wide);
       }
     };
     for (const auto& o : m.obstructions) {
-      each(o);
+      each(o, obs_width(o, fp.dbu));
     }
     for (const auto& [pn, p] : m.pins) {
       const bool supply = supply_pin(p);
@@ -1316,13 +1360,19 @@ struct Router {
         }
         if (wired && routed_metal(sh.layer)) {
           if (insert) {
-            pinned.insert(ci);  // its pin metal is routed on directly; the cell stays
+            pinned.insert(ci);
+            // Standard cells install their connected straps in update_cell_pins.
+            // A block instead reserves an extension outside the footprint.
+            // Keep the pin itself occupied even on a layer without a block OBS.
+            if (m.klass.starts_with("BLOCK")) {
+              each(sh, INT32_MAX);
+            }
           } else {              // the strap must clear the wires already there, like any other shape of the cell
             ok = ok && obstacle_fits(sh.layer, ph::placed_rect(m, c.place, fp.dbu, sh.rect), id, pin_net.at(c.name.str() + "/" + pn));
           }
           continue;
         }
-        each(sh);
+        each(sh, INT32_MAX);
       }
     }
     return ok;
@@ -1374,9 +1424,12 @@ struct Router {
   // Would this obstacle keep its distance from the wires already there?
   bool stop_hit = false;                              // opt.stop_frac was reached
   std::vector<livehd::routing::Pin_slack> pin_slack;  // from the frame, in place of the opt.timing file
+  std::map<std::pair<std::string, std::string>, double> drives;  // Frame::drives: ohm by macro and pin
+  double pin_ff = 0;
   mutable std::string fit_why;                        // for the settle diagnostic: the first thing a cell shape ran into
-  // `net`: the net wired to the shape's pin (its own via pads may touch it), -1 for an obstruction or a free pin.
-  bool obstacle_fits(const std::string& layer, const ph::Rect& r, int id, int net = -1) const {
+  // `net`: the net wired to the shape's pin (its own via pads may touch it), -1 for an obstruction or a free pin. `as_wide`: as in
+  // obstacle().
+  bool obstacle_fits(const std::string& layer, const ph::Rect& r, int id, int net = -1, int as_wide = INT32_MAX) const {
     for (size_t k = 0; k < CL.size(); ++k) {
       if (CL[k].name == layer) {
         const auto& c = CL[k];
@@ -1419,7 +1472,6 @@ struct Router {
       // The same reading of the shape as obstacle() makes when it enters it: a bar of the standard width centred
       // on a track is a wire of that track and meets only what is on it; other narrow metal keeps the minimum
       // spacing, and wide metal follows the wide-spacing rule.
-      const bool wide = phi - plo > ly.w;
       const int on_track = phi - plo == ly.w ? find(ly.tc, (plo + phi) / 2) : -1;
       if (on_track >= 0 && plo == ly.tc[on_track] - ly.w / 2) {
         if (taken(size_t(on_track))) {
@@ -1445,8 +1497,7 @@ struct Router {
         }
         return true;
       }
-      (void)wide;
-      const int reach = std::max(wide_spacing(ly, phi - plo), ly.cs);
+      const int reach = std::max(wide_spacing(ly, std::min(phi - plo, as_wide)), ly.cs);
       auto b = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w);
       for (; b != ly.tc.end() && *b <= phi + reach + ly.w; ++b) {
         if (std::max(plo - (*b + ly.w / 2), (*b - ly.w / 2) - phi) >= reach) {
@@ -1472,7 +1523,7 @@ struct Router {
                 continue;  // cell, rail and fixed metal: the sites keep cells apart; its own net may touch it
               }
               const int64_t dx = std::max({0, o.xl - xh, xl - o.xh}), dy = std::max({0, o.yl - yh, yl - o.yh});
-              const int64_t s = wide_spacing(ly, std::min({phi - plo, o.xh - o.xl, o.yh - o.yl}));
+              const int64_t s = wide_spacing(ly, std::min({phi - plo, as_wide, o.width()}));
               if (dx * dx + dy * dy < s * s) {
                 fit_why = ly.name + " pad " + owner_label(o.net);
                 return false;
@@ -1489,9 +1540,24 @@ struct Router {
   std::map<int, std::vector<std::pair<int, int>>> row_parts;  // row y -> its ROW statements as [lo, hi), sorted
   std::map<int, int> gap_width;                               // pseudo cell -> width
   std::vector<ph::Rect> halo_rects;                           // opt.macro_halo: each macro body with its margin
-  std::vector<char> margin_guests;  // seat_all: the cells that placement put into a margin; the others keep out of them. Empty: no limit
+  std::vector<char> margin_guests;                            // legalize_only: the cells that may stand in a margin. Empty: every cell may
   bool over_margin(int64_t x, int64_t y, int64_t w) const {
     return std::ranges::any_of(halo_rects, [&](const ph::Rect& r) { return x < r.xh && x + w > r.xl && y < r.yh && y + row_h > r.yl; });
+  }
+  // The cells that were placed late, and those that placement put into a row of a margin.
+  std::vector<char> find_margin_guests() const {
+    if (halo_rects.empty() || opt.open_margins) {
+      return {};
+    }
+    std::vector<char> guests(cinfo.size());
+    for (size_t c = 0; c < cinfo.size(); ++c) {
+      const auto& cell = cinfo[c];
+      guests[c] = livehd::gcell::placed_late(fp.components[c].name.view());
+      for (auto row = std::ranges::lower_bound(row_ys, cell.gy - row_h + 1); !guests[c] && row != row_ys.end() && *row < cell.gy + row_h; ++row) {
+        guests[c] = over_margin(cell.gx, *row, cell.w);
+      }
+    }
+    return guests;
   }
   // A row can come as several ROW statements with space between them, and a placement blockage or a macro can cover
   // part of it. Each such stretch becomes a fixed pseudo cell of that row, so the row planner, the slides and the
@@ -1636,8 +1702,8 @@ struct Router {
         }
         const auto margin = livehd::gcell::margin_for(opt.macro_halos, c.name.view(), opt.macro_halo_x, opt.macro_halo_y);
         halo_rects.push_back(margin.expand(footprint(m->second, c.place, fp.dbu)));
-        // Repeaters may stand in the outer part of a margin (repeater_margin), and seat_all leaves them there.
-        const auto r = (opt.legalize_only ? livehd::gcell::repeater_margin(margin, site, row_h) : margin).expand(footprint(m->second, c.place, fp.dbu));
+        // Repeaters may stand in a margin. seat_all leaves them there, and keeps the others out.
+        const auto r = (opt.legalize_only ? livehd::gcell::Macro_halo{} : margin).expand(footprint(m->second, c.place, fp.dbu));
         for (const auto& [y, parts] : row_parts) {
           if (y >= r.yh || y + row_h <= r.yl) {
             continue;
@@ -1662,6 +1728,7 @@ struct Router {
     }
   }
 
+  double local_wire_ff = 0;  // of a micron of wire on the lowest signal layer of each direction, the mean
   void setup_trunk_costs() {
     std::array<std::optional<double>, 2> local_cost{};
     bool can_discount = false;
@@ -1689,6 +1756,15 @@ struct Router {
         cut.resistance = rc.via_resistance(tech, cut.name, cut.via).value_or(-1.);
       }
     }
+    double ff = 0;
+    int known = 0;
+    for (int l = first_signal; l < std::min(int(L.size()), signal_end); ++l) {
+      if (!L[l].upper && L[l].wire_rc.c > 0) {
+        ff += L[l].wire_rc.c;
+        ++known;
+      }
+    }
+    local_wire_ff = known ? ff / known : 0;
     // Without the layer's RC no delay can show an upper layer to be slower than the lower one of its direction: it costs
     // the plain upper-layer price (hi_cost), not the premium that keeps short wires off the pin-escape layers.
     for (int l = first_signal; l < std::min(int(L.size()), signal_end); ++l) {
@@ -1703,6 +1779,12 @@ struct Router {
   void setup(const std::vector<std::string>& lefs, const std::string& def, const ph::Floorplan* frame = nullptr,
              std::shared_ptr<ph::Floorplan>* input = nullptr) {
     tech = ph::read_lef(lefs);
+    if (opt.pin_guard_span_tracks > 0) {
+      signal_pitch_um = ph::signal_track_pitch(tech);
+      if (signal_pitch_um <= 0) {
+        throw std::invalid_argument("pin guard span requires a signal layer with positive pitch");
+      }
+    }
     if (input && !frame) {
       *input = std::make_shared<ph::Floorplan>(ph::read_def_snapshot(def, &tech));
       fp = **input;
@@ -1716,6 +1798,7 @@ struct Router {
     }
     row_pin_rules.reset();
     landing_answers.clear();
+    pin_places.clear();
     site_obstacles();
     // The stack and its limits come from the technology LEF (route_tech.hpp); the tracks from the frame.
     auto stack = livehd::routing::derive_tech_stack(
@@ -2402,6 +2485,12 @@ struct Router {
           break;
         }
       }
+      if (!drives.empty() && !net.clock && !net.pins.empty() && net.pins[0].comp >= 0) {
+        if (const auto d = drives.find({fp.components[net.pins[0].comp].macro.str(), net.pins[0].lef}); d != drives.end()) {
+          net.drive = {d->second, double(net.pins.size() - 1) * pin_ff + local_wire_ff * net.bbox_hp / fp.dbu};
+          ++stat["nets_with_drive"];
+        }
+      }
       // (component pin lists are built after the swap below)
       // A terminal owns metal from the start, so it has to be the root of the tree.
       for (size_t i = 1; i < net.pins.size(); ++i) {
@@ -2453,7 +2542,7 @@ struct Router {
     // Give floating cells room for their pins to avoid packing pin-dense cells side by side. Reserve extra room on the right.
     // If the rows cannot hold the design, retry using just the cell widths.
     std::vector<std::pair<int, int>> roomy;  // cell, its own width
-    if (opt.prelegal && opt.pin_footprint > 0) {
+    if (opt.prelegal && opt.pin_footprint_per_site > 0) {
       for (size_t c = 0; c < cinfo.size(); ++c) {
         const auto m = tech.macros.find(fp.components[c].macro.str());
         if (cinfo[c].settled || !cinfo[c].movable || m == tech.macros.end() || !m->second.klass.starts_with("CORE") || gap_width.contains(int(c))) {
@@ -2461,8 +2550,7 @@ struct Router {
         }
         const auto pins = std::count_if(m->second.pins.begin(), m->second.pins.end(),
                                         [](const auto& pin) { return pin.second.use != "POWER" && pin.second.use != "GROUND"; });
-        const double site_um = double(site) / fp.dbu, row_um = m->second.height;
-        const double requested = std::ceil(pins / (opt.pin_footprint * site_um * row_um)) * site;
+        const double requested = std::ceil(pins / opt.pin_footprint_per_site) * site;
         const int need = int(std::min(requested, double(cinfo[c].w) + 8 * site));
         if (need > cinfo[c].w) {
           roomy.emplace_back(int(c), cinfo[c].w);
@@ -2485,12 +2573,15 @@ struct Router {
     stat["pin_footprint_cells"] = int64_t(roomy.size());
     anim_header();  // before any cell takes its site, so the log shows the legalization
     // A cell with metal of its own above M1 cannot take a site under wires that are already there, so these take
-    // their sites now, before anything is routed.
+    // their sites now, before anything is routed. Without a route only the drivers of the clock come first (seat_all).
+    if (opt.legalize_only) {
+      margin_guests = find_margin_guests();
+    }
     for (size_t c = 0; c < cinfo.size(); ++c) {
       if (cinfo[c].settled) {
         continue;
       }
-      if ((opt.upfront_upper == 1 && upper_metal(int(c))) || !cinfo[c].movable || cinfo[c].clock_sink) {
+      if (!cinfo[c].movable || (!opt.legalize_only && (cinfo[c].clock_sink || (opt.upfront_upper == 1 && upper_metal(int(c)))))) {
         stat["cells_settled_up_front"] += settle(int(c));
       }
     }
@@ -2584,6 +2675,7 @@ struct Router {
   }
   void adopt_wires() {
     resize_touched();
+    int64_t keeps_dropped = 0, merged_foreign = 0;
     for (int ni : adopted) {
       auto& net = nets[ni];
       for (const auto& w : fp.nets[ni].wires) {
@@ -2603,13 +2695,12 @@ struct Router {
                 if (t >= 0) {
                   const int lo = std::min(a0, a1) - (a0 <= a1 ? ext : next), hi = std::max(a0, a1) + (a0 <= a1 ? next : ext);
                   auto& T = L[l].tr[t].s;  // a keep-out is advice for routes still to come: the wire takes its place
-                  const auto n0 = T.size();
-                  T.erase(std::remove_if(T.begin(), T.end(), [&](const Seg& sg) { return is_keep(sg.net) && sg.hi >= lo - ly.e2e && sg.lo <= hi + ly.e2e; }),
-                          T.end());
-                  stat["adopt_keeps_dropped"] += int64_t(n0 - T.size());
-                  for (const auto& sg : T) {
-                    stat["adopt_merged_foreign"] += sg.net != ni && sg.hi >= lo && sg.lo <= hi;
-                  }
+                  const auto near = std::lower_bound(T.begin(), T.end(), lo - ly.e2e, [](const Seg& sg, int v) { return sg.hi < v; });
+                  const auto past = std::find_if(near, T.end(), [&](const Seg& sg) { return sg.lo > hi + ly.e2e; });
+                  const auto left = std::remove_if(near, past, [](const Seg& sg) { return is_keep(sg.net); });
+                  keeps_dropped += past - left;
+                  merged_foreign += std::count_if(near, left, [&](const Seg& sg) { return sg.net != ni && sg.hi >= lo && sg.lo <= hi; });
+                  T.erase(left, past);
                   block(l, t, lo, hi, ni);
                   tracks_for(ni, l).insert(t);
                   ++stat["adopt_wires"];
@@ -2647,6 +2738,10 @@ struct Router {
       net.routed_by = rb_adopted;
       cell_grid_net(ni, -1);
       ++stat["adopt_nets"];
+    }
+    if (!adopted.empty()) {
+      stat["adopt_keeps_dropped"] += keeps_dropped;
+      stat["adopt_merged_foreign"] += merged_foreign;
     }
   }
 
@@ -2723,6 +2818,103 @@ struct Router {
     }
     return true;
   }
+  // A pin at an edge of the macro that runs along the tracks of the pin's layer: a wire of that layer can leave the macro there
+  // only across the tracks. The pin gets such a piece up to the first track beside the macro, and a landing on that track. Both
+  // are metal of the pin from then on, like the jog of a port.
+  bool side_pin_access(int c, int ni, int pi, size_t l, const ph::Rect& pin, const ph::Rect& box) {
+    auto& ly = L[l];
+    const int plo = int(ly.horiz ? pin.yl : pin.xl), phi = int(ly.horiz ? pin.yh : pin.xh);
+    const int alo = int(ly.horiz ? pin.xl : pin.yl), ahi = int(ly.horiz ? pin.xh : pin.yh);
+    const int edge_lo = int(std::lround(ly.horiz ? box.yl : box.xl)), edge_hi = int(std::lround(ly.horiz ? box.yh : box.xh));
+    const bool down = plo <= edge_lo;
+    if ((!down && phi < edge_hi) || std::min(phi - plo, ahi - alo) < ly.w) {
+      return false;
+    }
+    if (!wrong_way_allowed(ly)) {
+      ++stat["edge_pin_side_wrong_direction_rule"];
+      return false;
+    }
+    const int half = ly.w / 2, at = alo + half + (ahi - alo - ly.w) / 2 / grid * grid;  // the piece lies inside the pin's metal
+    const int from = down ? plo + half : phi - half;
+    const int first = down ? int(std::upper_bound(ly.tc.begin(), ly.tc.end(), plo - half) - ly.tc.begin()) - 1
+                           : int(std::lower_bound(ly.tc.begin(), ly.tc.end(), phi + half) - ly.tc.begin());
+    const auto crosses = [&](int t) {  // the piece passes the track with the ordinary spacing to what is there
+      return std::ranges::none_of(ly.tr[t].s, [&](const Seg& s) {
+        return s.net != ni && s.net != -10 - c && !own_keep(s.net, ni) && s.lo < at + half + ly.spacing && s.hi > at - half - ly.spacing;
+      });
+    };
+    // This close to the macro a wire can fit on a track that it cannot leave: a via needs metal on the next layer, which can have to
+    // keep a larger distance from the macro, and the pieces of the pins on both sides end the track. A track farther away is as good.
+    struct Landing_piece {
+      int t, lo, hi;
+    };
+    std::optional<Landing_piece> piece;
+    int tried = 0;
+    for (int t = first; t >= 0 && t < int(ly.tc.size()) && std::abs(t - first) < 8 && tried < 4; t += down ? -1 : 1) {
+      open_landing(c, int(l), t, at);
+      std::optional<Landing_piece> fits;
+      Undo undo;
+      if (place(int(l), t, at - half, at + half, ni, undo)) {
+        const auto& segments = ly.tr[t].s;
+        const auto sg = std::ranges::find_if(segments, [&](const Seg& s) { return s.net == ni && s.lo <= at && at <= s.hi; });
+        fits = {t, sg->lo, sg->hi};
+      }
+      restore(undo);
+      if (fits) {
+        ++tried;
+        const bool leads_on = changes_layer(ni, int(l), t, at, u(150));
+        if (leads_on || !piece) {
+          piece = fits;
+        }
+        if (leads_on) {
+          break;
+        }
+        ++stat["edge_pin_side_dead_ends"];
+      } else if (!crosses(t)) {
+        break;
+      }
+    }
+    if (piece) {
+      const auto [t, lo, hi] = *piece;
+      block(int(l), t, lo, hi, ni);
+      own[ni].push_back({ni, int(l), t, lo, hi, pi});
+      port_bridges[ni].push_back(jogs.size());
+      jogs.push_back({ni, pi, int(l), -1, t, at, from});
+      const Cut bridge = ly.horiz ? Cut{at - half, std::min(from, ly.tc[t]) - half, at + half, std::max(from, ly.tc[t]) + half, ni}
+                                  : Cut{std::min(from, ly.tc[t]) - half, at - half, std::max(from, ly.tc[t]) + half, at + half, ni};
+      if (ly.bump > 0) {
+        pad_metal(int(l), bridge, true);
+      }
+      if (ly.horiz) {  // no wire of another net on the tracks it crosses
+        guard_pin_metal(ly, bridge.yl, bridge.yh, bridge.xl, bridge.xh, ni, true);
+      } else {
+        guard_pin_metal(ly, bridge.xl, bridge.xh, bridge.yl, bridge.yh, ni, true);
+      }
+      const auto above = std::lower_bound(ly.stops.begin(), ly.stops.end(), at);
+      for (auto st : {above, above == ly.stops.begin() ? above : above - 1}) {
+        if (st == ly.stops.end()) {
+          continue;
+        }
+        Cand cd;
+        cd.L = int(l);
+        cd.t = t;
+        cd.s = int(st - ly.stops.begin());
+        cd.x = ly.horiz ? at : ly.tc[t];
+        cd.y = ly.horiz ? ly.tc[t] : at;
+        nets[ni].pins[pi].cands.push_back(cd);
+        if (*st == at) {
+          break;
+        }
+      }
+      ++stat["edge_pin_side_landings"];
+      return true;
+    }
+    ++stat["edge_pin_side_blocked"];
+    if (opt.verbose) {
+      std::cerr << "side pin blocked " << nets[ni].pins[pi].name << ' ' << ly.name << ' ' << plo << ' ' << phi << ' ' << at << '\n';
+    }
+    return false;
+  }
   void edge_pin_access(int c, int ni, int pi, size_t l, const ph::Rect& r0) {
     const ph::Rect r{std::round(r0.xl), std::round(r0.yl), std::round(r0.xh), std::round(r0.yh)};
     const auto& comp = fp.components[c];
@@ -2735,10 +2927,13 @@ struct Router {
     const int box_lo = int(std::lround(ly.horiz ? box.xl : box.yl)), box_hi = int(std::lround(ly.horiz ? box.xh : box.yh));
     p.cx = int((r.xl + r.xh) / 2);
     p.cy = int((r.yl + r.yh) / 2);
+    const bool side = alo > box_lo && ahi < box_hi && side_pin_access(c, ni, pi, l, r, box);
     if (phi - plo != ly.w) {
-      ++stat["edge_pin_width_unsupported"];
-      if (opt.verbose) {
-        std::cerr << "edge pin width " << p.name << ' ' << ly.name << ' ' << int(r.xl) << ' ' << int(r.yl) << ' ' << int(r.xh) << ' ' << int(r.yh) << '\n';
+      if (!side) {
+        ++stat["edge_pin_width_unsupported"];
+        if (opt.verbose) {
+          std::cerr << "edge pin width " << p.name << ' ' << ly.name << ' ' << int(r.xl) << ' ' << int(r.yl) << ' ' << int(r.xh) << ' ' << int(r.yh) << '\n';
+        }
       }
       return;
     }
@@ -3324,6 +3519,71 @@ struct Router {
       }
     }
     stat["pin_dense_tiles"] = dense;
+  }
+  // Nets take the cheapest layer one after another. Once its tracks in a gcell are full, no pin below gets up through it any more, while
+  // the next layer of the same direction may be half empty. So a wire pays more on a layer where more than half of its tracks in the
+  // gcell will be taken. The nets that still wait count with their coarse routes, spread over the layers of a direction as the wires
+  // are so far. No factor is below one: the search's estimate stays a lower bound.
+  std::vector<float> fill_price;  // layer * gcells + gcell
+  static float fill_factor(double fill, double price) { return float(1.0 + price * std::clamp(2.0 * fill - 1.0, 0.0, 1.0)); }
+  void fill_prices() {
+    fill_price.clear();
+    if (opt.fill_cost <= 0 || !route_ledger) {
+      return;
+    }
+    const size_t gcells = size_t(hints->cols) * size_t(hints->rows);
+    std::array<std::vector<int64_t>, 2> waiting{std::vector<int64_t>(gcells), std::vector<int64_t>(gcells)};  // length along x, along y
+    for (size_t ni = 0; ni < nets.size(); ++ni) {
+      if (nets[ni].routed || !nets[ni].selected) {
+        continue;
+      }
+      for (const int edge : route_ledger->path(int(ni))) {
+        const bool north = edge % 2 != 0;
+        const size_t from = size_t(edge / 2), to = from + size_t(north ? hints->cols : 1);
+        const int64_t half = (north ? hints->tile_h : hints->tile_w) / 2;
+        waiting[north][from] += half;
+        waiting[north][to] += half;
+      }
+    }
+    std::vector<int64_t> taken(L.size() * gcells), length(L.size() * gcells), wires(L.size());
+    std::array<int64_t, 2> all_wires{};
+    for (size_t l = 0; l < L.size(); ++l) {
+      const auto& ly = L[l];
+      const int cells = ly.horiz ? hints->cols : hints->rows, stride = ly.horiz ? 1 : hints->cols;
+      const int64_t size = ly.horiz ? hints->tile_w : hints->tile_h, origin = ly.horiz ? hints->x0 : hints->y0;
+      const auto add = [&](std::vector<int64_t>& sum, int first, int64_t lo, int64_t hi) {
+        lo = std::max<int64_t>(lo, ly.die_lo) - origin;
+        hi = std::min<int64_t>(hi, ly.die_hi) - origin;
+        for (int c = int(std::clamp<int64_t>(lo / size, 0, cells - 1)); lo < hi && c < cells; ++c) {
+          const int64_t end = c + 1 == cells ? hi : std::min(hi, (c + 1) * size);  // the last gcell reaches to the edge of the die
+          sum[l * gcells + size_t(first + c * stride)] += end - lo;
+          lo = end;
+        }
+      };
+      for (size_t t = 0; t < ly.tc.size(); ++t) {
+        add(length, ly.track_gcell[t], ly.die_lo, ly.die_hi);
+        for (const auto& sg : ly.tr[t].s) {
+          if (!is_keep(sg.net)) {
+            add(taken, ly.track_gcell[t], sg.lo, sg.hi);
+          }
+          if (sg.net >= 0) {
+            wires[l] += sg.hi - sg.lo;
+          }
+        }
+      }
+      all_wires[!ly.horiz] += wires[l];
+    }
+    fill_price.assign(L.size() * gcells, 1.0F);
+    for (size_t l = 0; l < L.size(); ++l) {
+      const bool north = !L[l].horiz;
+      const double share = all_wires[north] > 0 ? double(wires[l]) / double(all_wires[north]) : 0;
+      for (size_t g = 0; g < gcells; ++g) {
+        if (const size_t i = l * gcells + g; length[i] > 0) {
+          fill_price[i] = fill_factor((double(taken[i]) + share * double(waiting[north][g])) / double(length[i]), opt.fill_cost);
+        }
+      }
+    }
+    ++stat["fill_price_updates"];
   }
   void tiles_report(const std::string& tag) {
     int over = 0;
@@ -4406,8 +4666,8 @@ struct Router {
       for (size_t i : it->second) {
         const auto& j = jogs[i];
         const auto& ly = L[j.l];
-        const int lo = std::min(ly.tc[j.t], ly.tc[j.ta]) - ly.w / 2;
-        const int hi = std::max(ly.tc[j.t], ly.tc[j.ta]) + ly.w / 2;
+        const int lo = std::min(j.from, ly.tc[j.ta]) - ly.w / 2;
+        const int hi = std::max(j.from, ly.tc[j.ta]) + ly.w / 2;
         if (ly.horiz) {
           crossing(j.at, lo, j.at, hi);
         } else {
@@ -5260,13 +5520,12 @@ struct Router {
   }
   // Every floating cell takes a site before there is a wire (row_seats.hpp). A cell that finds none there takes one as it would for a net.
   void seat_all() {
-    std::map<int, std::vector<std::pair<int, int>>> margins;  // row y -> where the margins of macros cover it, in order
     std::vector<livehd::routing::Row_stretch> stretches;
     for (const int y : row_ys) {
       const auto [first, last] = row_span.at(y);
-      auto& covered = margins[y];
+      std::vector<std::pair<int, int>> covered;  // by the margins of macros, in order
       for (const auto& r : halo_rects) {
-        if (r.yl < y + row_h && r.yh > y) {
+        if (!opt.open_margins && r.yl < y + row_h && r.yh > y) {
           covered.emplace_back(first + int(std::floor((r.xl - first) / site)) * site, first + int(std::ceil((r.xh - first) / site)) * site);
         }
       }
@@ -5297,24 +5556,12 @@ struct Router {
       }
       open(at, last);
     }
-    const auto in_margin = [&](const Comp_info& cell) {
-      for (auto row = std::ranges::lower_bound(row_ys, cell.gy - row_h + 1); row != row_ys.end() && *row < cell.gy + row_h; ++row) {
-        for (const auto& [lo, hi] : margins.at(*row)) {
-          if (cell.gx < hi && cell.gx + cell.w > lo) {
-            return true;
-          }
-        }
-      }
-      return false;
-    };
-    std::vector<char> guests(cinfo.size(), 1);
     std::vector<int> floating;
     std::vector<livehd::routing::Floating_cell> cells;
     for (size_t c = 0; c < cinfo.size(); ++c) {
-      if (const auto& ci = cinfo[c]; !ci.settled && ci.movable) {
+      if (const auto& ci = cinfo[c]; !ci.settled) {
         floating.push_back(int(c));
-        cells.push_back({ci.gx, ci.gy, (ci.w + site - 1) / site * site, in_margin(ci)});
-        guests[c] = cells.back().in_margin;
+        cells.push_back({ci.gx, ci.gy, (ci.w + site - 1) / site * site, margin_guests.empty() || margin_guests[c]});
       }
     }
     const auto seats = livehd::routing::seat_cells(std::move(stretches), cells, site, [&](size_t i, int64_t y) { return row_takes(floating[i], int(y)); });
@@ -5337,7 +5584,6 @@ struct Router {
         count_settled(c, x, y);
       }
     }
-    margin_guests = halo_rects.empty() ? std::vector<char>{} : std::move(guests);
     plan_rows();  // around the cells that have a site now
     for (size_t c = 0; c < cinfo.size(); ++c) {
       if (!cinfo[c].settled) {
@@ -6082,17 +6328,50 @@ struct Router {
     if (macro.klass.starts_with("BLOCK") || !std::ranges::any_of(shapes, [&](const auto& sh) { return routed_metal(sh.layer); })) {
       return;
     }
-    if (!row_pin_rules) {
-      row_pin_rules.emplace(tech, fp);
-    }
-    const livehd::routing::Row_pin_port geometry(tech, *row_pin_rules, macro, pin, p.port, cell.place, fp.dbu);
+    auto& known = pin_places[{cell.macro, pin_name, p.port, cell.place.orientation}];
+    const int x0 = int(cell.place.x), y0 = int(cell.place.y);
+    std::optional<livehd::routing::Row_pin_port> geometry;
     std::vector<Cand> extra;
-    const auto collect = [&](const std::string& source, int dest, int cut) {
+    const auto collect = [&](int source, int dest, int cut) {
       const auto& wire = L[dest];
       if (wire.tc.empty() || wire.stops.empty()) {
         return;
       }
-      geometry.visit(source, wire.name, cut < 0 ? nullptr : &CL[cut], wire.tc, wire.stops, [&](int x, int y) {
+      ph::Rect over{1e18, 1e18, -1e18, -1e18};
+      for (const auto& sh : shapes) {
+        if (sh.layer == L[source].name) {
+          over = over.hull(ph::placed_rect(macro, cell.place, fp.dbu, sh.rect));
+        }
+      }
+      if (cut >= 0) {  // the centre of a via can lie outside the pin where its pad is not around it
+        for (const auto& pad : {CL[cut].lower_pad, CL[cut].upper_pad}) {
+          over = over.expanded(std::max({0., -pad.xl, -pad.yl, pad.xh, pad.yh}));
+        }
+      }
+      std::vector<int> view{source, dest, x0 % grid, y0 % grid};
+      const auto lines = [&](const std::vector<int>& at, double lo, double hi, int origin) {
+        const auto first = std::lower_bound(at.begin(), at.end(), lo), last = std::upper_bound(first, at.end(), hi);
+        view.push_back(int(last - first));
+        std::transform(first, last, std::back_inserter(view), [&](int line) { return line - origin; });
+      };
+      lines(wire.horiz ? wire.stops : wire.tc, over.xl, over.xh, x0);
+      lines(wire.horiz ? wire.tc : wire.stops, over.yl, over.yh, y0);
+      const auto entry = known.try_emplace(std::move(view));
+      auto& places = entry.first->second;
+      if (entry.second) {
+        if (!row_pin_rules) {
+          row_pin_rules.emplace(tech, fp);
+        }
+        if (!geometry) {
+          geometry.emplace(tech, *row_pin_rules, macro, pin, p.port, cell.place, fp.dbu);
+        }
+        geometry->visit(L[source].name, wire.name, cut < 0 ? nullptr : &CL[cut], wire.tc, wire.stops, [&](int x, int y) {
+          places.emplace_back(x - x0, y - y0);
+          return false;
+        });
+      }
+      for (const auto& [dx, dy] : places) {
+        const int x = x0 + dx, y = y0 + dy;
         const int t = find(wire.tc, wire.horiz ? y : x);
         const int along = wire.horiz ? x : y;
         const auto next = std::lower_bound(wire.stops.begin(), wire.stops.end(), along);
@@ -6105,17 +6384,16 @@ struct Router {
         if (next != wire.stops.begin() && (next == wire.stops.end() || *next != along)) {
           add(std::prev(next));
         }
-        return false;
-      });
+      }
     };
     for (int l = 0; l < int(L.size()); ++l) {
       if (std::ranges::any_of(shapes, [&](const auto& sh) { return sh.layer == L[l].name; })) {
-        collect(L[l].name, l, -1);
+        collect(l, l, -1);
         if (l > 0) {
-          collect(L[l].name, l - 1, l);
+          collect(l, l - 1, l);
         }
         if (l + 1 < int(L.size())) {
-          collect(L[l].name, l + 1, l + 1);
+          collect(l, l + 1, l + 1);
         }
       }
     }
@@ -6621,8 +6899,12 @@ struct Router {
   }
   // A branch may join the tree on any marked layer. Price the via stacks to
   // its two ends as well as the wire. R_total * C_total / 2 is the mean
-  // unloaded Elmore delay of this path driven from either end.
-  std::array<double, max_routed_layers> branch_layer_costs(bool clock, std::array<int64_t, 2> span, unsigned sources, unsigned targets) const {
+  // unloaded Elmore delay of this path driven from either end. The driver of
+  // the net adds its own: it charges the wire, and the wire is in the way of
+  // what it charges, half of it on the mean.
+  std::array<double, max_routed_layers> branch_layer_costs(bool clock, std::array<int64_t, 2> span, unsigned sources, unsigned targets,
+                                                           const Drive& drive = {}) const {
+    std::array<double, 2> local_delay{};  // of a short piece on the lowest layer of each direction
     std::array<double, max_routed_layers> costs{};
     std::array<double, max_routed_layers> clock_delay{};
     std::array<double, 2> best_lower{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
@@ -6630,6 +6912,14 @@ struct Router {
       const auto& layer = L[l];
       costs[l] = layer.cost;
       const int axis = layer.horiz ? 0 : 1;
+      if (drive.ohm > 0 && l >= first_signal && l < signal_end && layer.wire_rc.r >= 0 && layer.wire_rc.c >= 0) {
+        const double um_delay = drive.ohm * layer.wire_rc.c + layer.wire_rc.r * drive.load_ff / 2;
+        if (!layer.upper) {
+          local_delay[axis] = um_delay;
+        } else if (local_delay[axis] > 0) {
+          costs[l] *= std::max(1., um_delay / local_delay[axis]);  // a slower way than the lower layer costs as much more
+        }
+      }
       if (l < first_signal || l >= signal_end || span[axis] == 0 || (!clock && span[axis] < int64_t(opt.trunk_min_rows) * row_h)) {
         continue;
       }
@@ -6655,7 +6945,7 @@ struct Router {
           if (std::isfinite(via_r[i]) && std::isfinite(via_r[j])) {
             const double r = length * layer.wire_rc.r + via_r[i] + via_r[j];
             const double c = length * layer.wire_rc.c + (std::abs(i - l) + std::abs(j - l)) * opt.via_cap_ff;
-            delay = std::min(delay, r * c);
+            delay = std::min(delay, r * (c + drive.load_ff) + 2 * drive.ohm * c);
           }
         }
       }
@@ -6728,11 +7018,20 @@ struct Router {
       src_yl = std::min(src_yl, c.y);
       src_yh = std::max(src_yh, c.y);
     }
-    const auto wire_cost = branch_layer_costs(nets[ni].clock, span, source_layers, mark_layers);
+    const auto wire_cost = branch_layer_costs(nets[ni].clock, span, source_layers, mark_layers, nets[ni].drive);
     const double min_cost = *std::min_element(wire_cost.begin(), wire_cost.begin() + L.size());
+    // opt.short_search: the cheapest wire along x and along y. The wires of a layer run in one direction, so what is left to go in
+    // each direction at its own price is a lower bound of the cost as well, and a closer one than all of it at the cheapest price.
+    std::array<double, 2> least{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    for (int l = first_signal; l < std::min(int(L.size()), signal_end); ++l) {
+      least[!L[l].horiz] = std::min(least[!L[l].horiz], wire_cost[l]);
+    }
+    for (auto& cost : least) {
+      cost = std::isfinite(cost) ? cost : 0;  // no layer that way
+    }
     const bool use_cell_cost = opt.cell_cost > 0 && !cell_unrouted.empty();
     // A long net pays no guard: its detours around pins cost more than the pins it would fence in.
-    const bool guard_on = opt.pin_guard > 0 && (opt.pin_guard_span <= 0 || double(nets[ni].bbox_hp) <= opt.pin_guard_span * fp.dbu);
+    const bool guard_on = opt.pin_guard > 0 && (opt.pin_guard_span_tracks <= 0 || double(nets[ni].bbox_hp) <= opt.pin_guard_span_tracks * signal_pitch_um * fp.dbu);
     std::vector<int> layer_distance(L.size(), mark_layers ? int(L.size()) : 0);
     for (int l = 0; l < int(L.size()); ++l) {
       for (int m = 0; m < int(L.size()); ++m) {
@@ -6753,11 +7052,10 @@ struct Router {
           }
         }
       }
-      double dist = double(dx) + double(dy);
-      if (guide_on) {  // opt.guide_heur: the way along the bound net's gcells
-        dist = std::max(dist, double(guide_dist[size_t(hint_tile(x, y))]));
-      }
-      return float((dist * min_cost + min_vias * opt.via_cost) * opt.hweight);
+      const double guided = guide_on ? double(guide_dist[size_t(hint_tile(x, y))]) : 0;  // opt.guide_heur: along the bound net's gcells
+      const double wires = opt.short_search ? std::max(double(dx) * least[0] + double(dy) * least[1], guided * std::min(least[0], least[1]))
+                                            : std::max(double(dx) + double(dy), guided) * min_cost;
+      return float((wires + min_vias * opt.via_cost) * opt.hweight);
     };
     // A state is queued twice: first for its moves along the track, then, one via cost later, for its vias. A via
     // from it could not be taken from the queue before that, so the order is the same, and a long straight run
@@ -6911,6 +7209,9 @@ struct Router {
             continue;
           }
           float step = float(std::abs(a2 - a) * wire_cost[l]);
+          if (!fill_price.empty() && !nets[ni].clock) {
+            step *= fill_price[size_t(l) * size_t(hints->cols) * size_t(hints->rows) + size_t(ly.track_gcell[t] + ly.stop_gcell[s2])];
+          }
           if (route_ledger && !nets[ni].clock && ly.stop_gcell[s] != ly.stop_gcell[s2]) {
             const int a_tile = ly.track_gcell[t] + ly.stop_gcell[s], b_tile = ly.track_gcell[t] + ly.stop_gcell[s2];
             for (int tile = std::min(a_tile, b_tile); tile < std::max(a_tile, b_tile); tile += ly.horiz ? 1 : hints->cols) {
@@ -7271,6 +7572,33 @@ struct Router {
     pocket_last = q.size();
     return int(q.size()) < limit;
   }
+  // Whether a wire of the net on this track can change to a layer above or below it within `reach` of `at`.
+  bool changes_layer(int ni, int l, int t, int at, int reach) const {
+    const auto& ly = L[l];
+    int lo, hi;
+    if (!free_range(l, t, ni, at, lo, hi)) {
+      return false;
+    }
+    for (auto st = std::lower_bound(ly.stops.begin(), ly.stops.end(), std::max(lo, at - reach)); st != ly.stops.end() && *st <= std::min(hi, at + reach);
+         ++st) {
+      const int s = int(st - ly.stops.begin());
+      int x, y;
+      xy(l, t, s, x, y);
+      for (int d : {-1, 1}) {
+        const int l2 = l + d;
+        if (l2 < 0 || l2 >= int(L.size())) {
+          continue;
+        }
+        const int t2 = d > 0 ? ly.stop_up[s] : ly.stop_dn[s], s2 = d > 0 ? ly.tk_up[t] : ly.tk_dn[t];
+        int from, to;
+        if (t2 >= 0 && s2 >= 0 && cut_ok(std::max(l, l2), x, y, ni) && free_range(l2, t2, ni, L[l2].stops[s2], from, to)
+            && to - from + 2 * L[l2].ext >= (d > 0 ? L[l2].minlen_dn : L[l2].minlen_up)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   // Flat storage avoids reserving a full mask's worth of track sets for every net.
   std::vector<std::set<int>> touched;
   void resize_touched() { touched.resize(nets.size() * L.size()); }
@@ -7558,14 +7886,29 @@ struct Router {
     restore_esc_keeps(ni);
   }
 
+  // Whether a wire of the layer's width may run across its direction with the spacing the router keeps.
+  bool wrong_way_allowed(const Layer& ly) const {
+    const auto& rules = tech.layers.at(ly.name).rules;
+    const auto narrowest = rules.narrowest_wrong_way();
+    return !(narrowest && ly.w < ph::rule_dbu(*narrowest, fp.dbu)) && !(rules.wrong_way_max_width && ly.w > ph::rule_dbu(*rules.wrong_way_max_width, fp.dbu))
+           && std::ranges::none_of(rules.spacing, [&](const auto& s) { return s.wrong_direction && ly.spacing < ph::rule_dbu(s.distance, fp.dbu); });
+  }
   // A port walled in on its own track (fixed metal beside the bar leaves no room for a via pad or for the wire to
   // leave) gets a jog: a piece across the layer's direction from the bar to the next track, with a landing there.
-  // The jog is metal of the port from then on and is written with the net. At most two per port.
+  // The jog is metal of the port from then on and is written with the net. At most two per port. A macro pin that can be
+  // left only across the tracks has one from the start (side_pin_access).
   struct Jog {
-    int net, pin, l, t, ta, at;
+    int net, pin, l, t, ta, at;  // from track t (-1: a macro pin) to the landing on track ta, at `at` along them
+    int from;                    // the centre line of its end at the port or pin, across the tracks
   };
   std::vector<Jog> jogs;
   std::unordered_map<int, std::vector<size_t>> port_bridges;
+  bool on_jog(int ni, int pi, const Cand& c) const {  // the landing is on the metal beside the pin or port, not in it
+    const auto own_jogs = port_bridges.find(ni);
+    return own_jogs != port_bridges.end() && std::ranges::any_of(own_jogs->second, [&](size_t i) {
+             return jogs[i].pin == pi && jogs[i].l == c.L && jogs[i].ta == c.t;
+           });
+  }
   bool port_jog(int ni, int pi) {
     const auto made = std::count_if(jogs.begin(), jogs.end(), [&](const Jog& j) { return j.net == ni && j.pin == pi; });
     if (made >= 2) {
@@ -7578,9 +7921,7 @@ struct Router {
       }
       auto& ly = L[o.l];
       const auto& rules = tech.layers.at(ly.name).rules;
-      const auto narrowest = rules.narrowest_wrong_way();
-      if ((narrowest && ly.w < ph::rule_dbu(*narrowest, fp.dbu)) || (rules.wrong_way_max_width && ly.w > ph::rule_dbu(*rules.wrong_way_max_width, fp.dbu))
-          || std::ranges::any_of(rules.spacing, [&](const auto& s) { return s.wrong_direction && ly.spacing < ph::rule_dbu(s.distance, fp.dbu); })) {
+      if (!wrong_way_allowed(ly)) {
         ++stat["port_jogs_wrong_direction_rule"];
         continue;
       }
@@ -7668,7 +8009,7 @@ struct Router {
           xy(cd.L, cd.t, cd.s, cd.x, cd.y);
           nets[ni].pins[pi].cands.push_back(cd);
           port_bridges[ni].push_back(jogs.size());
-          jogs.push_back({ni, pi, o.l, o.t, ta, at});
+          jogs.push_back({ni, pi, o.l, o.t, ta, at, ly.tc[o.t]});
           ++stat["port_jogs"];
           return true;
         }
@@ -8450,8 +8791,14 @@ struct Router {
         const int m = grow == 0 ? m0 : grow == 1 ? m0 * 6 : INT32_MAX / 4;
         const auto span_u = int64_t(span / unit);  // the search counts stops, and a stop is a pitch
         search_budget = opt.max_expand + span_u * 3 / 2;
-        if (attempt == 0 && hw_steps == 0 && !exact_runs && base_hweight <= 1.15) {
-          search_budget = std::min<int64_t>(search_budget, 12000 + span_u / 2);
+        const int64_t first_budget = base_hweight <= 1.15 ? std::min<int64_t>(search_budget, 12000 + span_u / 2) : search_budget;
+        if (opt.short_search && attempt > 0 && opt.budget_retry_mult > 1) {
+          // Nearly every connection that can be made is found by the first search, and all but a few within ten times its budget. The
+          // others have their way closed by other nets: a repair that goes through those costs less than a search of the whole region.
+          search_budget = int64_t(double(first_budget) * opt.budget_retry_mult);
+        }
+        if (attempt == 0 && hw_steps == 0 && !exact_runs) {
+          search_budget = first_budget;
         } else if (exact_runs && grow >= 2) {
           search_budget = std::min<int64_t>(search_budget, 60000);
         }
@@ -8468,7 +8815,7 @@ struct Router {
             search_budget += (way - span) / unit * 3 / 2;
           }
         }
-        if (budget_fails > 0 && opt.budget_retry_mult > 1) {  // the connection ran out of search before: more of it
+        if (!opt.short_search && budget_fails > 0 && opt.budget_retry_mult > 1) {  // the connection ran out of search before: more of it
           search_budget = int64_t(double(search_budget) * opt.budget_retry_mult);
           ++stat["budget_retry_searches"];
         }
@@ -8533,17 +8880,15 @@ struct Router {
         if (!found && !opt.trace.empty() && net.name == opt.trace) {  // where a failed search went
           std::vector<int64_t> cnt(L.size());
           int bx0 = INT32_MAX, bx1 = INT32_MIN, by0 = INT32_MAX, by1 = INT32_MIN;
-          for (const auto& entry : node.e) {
-            if (entry.gen == node.gen) {
-              int l2, t2, s2, x, y;
-              unsid(entry.id & id_mask, l2, t2, s2);
-              xy(l2, t2, s2, x, y);
-              ++cnt[l2];
-              bx0 = std::min(bx0, x);
-              bx1 = std::max(bx1, x);
-              by0 = std::min(by0, y);
-              by1 = std::max(by1, y);
-            }
+          for (size_t i = 0; i < node.live; ++i) {
+            int l2, t2, s2, x, y;
+            unsid(node.entry(i).id & id_mask, l2, t2, s2);
+            xy(l2, t2, s2, x, y);
+            ++cnt[l2];
+            bx0 = std::min(bx0, x);
+            bx1 = std::max(bx1, x);
+            by0 = std::min(by0, y);
+            by1 = std::max(by1, y);
           }
           std::cerr << "search-failed k " << k << " pin " << p.name << " (" << p.cx << ' ' << p.cy << ") to " << other.name << " (" << other.cx << ' '
                     << other.cy << ") why " << search_failure << " attempt " << attempt << " grow " << grow << " hweight " << opt.hweight << " budget "
@@ -8574,10 +8919,8 @@ struct Router {
             for (size_t l = 0; l < L.size(); ++l) {
               int64_t best = -1, bd = INT64_MAX, marked = 0;
               float bg = 0;
-              for (const auto& entry : node.e) {
-                if (entry.gen != node.gen) {
-                  continue;
-                }
+              for (size_t i = 0; i < node.live; ++i) {
+                const auto& entry = node.entry(i);
                 int l2, t2, s2, x, y;
                 unsid(entry.id & id_mask, l2, t2, s2);
                 if (l2 != int(l)) {
@@ -10084,6 +10427,9 @@ struct Router {
         }
         if (opt.pin_guard > 0 && (popped & 1023) == 0) {  // pins get landings taken and cells move: refresh
           build_landings();
+        }
+        if ((popped & 1023) == 0) {
+          fill_prices();
         }
         if ((++popped & 2047) == 0 && opt.verbose) {
           std::cerr << "progress " << popped << " pops, queue " << queue.size() << ", cpu " << int(cpu_s() - run_start) << " s\n";
@@ -12477,17 +12823,15 @@ struct Router {
       if (expansions - before < 5000) {  // stamp marks what the search touched
         std::vector<int> cnt(L.size());
         int bx0 = INT32_MAX, bx1 = INT32_MIN, by0 = INT32_MAX, by1 = INT32_MIN;
-        for (const auto& entry : node.e) {
-          if (entry.gen == node.gen) {
-            int l2, t2, s2, x, y;
-            unsid(entry.id & id_mask, l2, t2, s2);
-            xy(l2, t2, s2, x, y);
-            ++cnt[l2];
-            bx0 = std::min(bx0, x);
-            bx1 = std::max(bx1, x);
-            by0 = std::min(by0, y);
-            by1 = std::max(by1, y);
-          }
+        for (size_t i = 0; i < node.live; ++i) {
+          int l2, t2, s2, x, y;
+          unsid(node.entry(i).id & id_mask, l2, t2, s2);
+          xy(l2, t2, s2, x, y);
+          ++cnt[l2];
+          bx0 = std::min(bx0, x);
+          bx1 = std::max(bx1, x);
+          by0 = std::min(by0, y);
+          by1 = std::max(by1, y);
         }
         std::cerr << " per layer";
         for (int count : cnt) {
@@ -12649,7 +12993,8 @@ struct Router {
       int l;
       ph::Rect r;
       int net;
-      bool routed = false;  // written by the route (a pad or a jog), not a port, pin, obstruction or power shape
+      bool routed = false;   // written by the route (a pad or a jog), not a port, pin, obstruction or power shape
+      int as_wide = INT32_MAX;  // the rules read it as no wider than this (obs_width)
     };
     std::vector<Loose> loose;  // wide or off-track metal
     std::map<std::string, int64_t> cut_bounds;
@@ -12702,7 +13047,7 @@ struct Router {
       ph::Rect rect;
     };
     std::vector<Terminal_metal> terminal_metal;
-    const auto add = [&](const ph::Shape& sh, int net, bool from_route = false) {
+    const auto add = [&](const ph::Shape& sh, int net, bool from_route = false, int as_wide = INT32_MAX) {
       for (size_t l = 0; l < L.size(); ++l) {
         const auto& ly = L[l];
         if (ly.name != sh.layer) {
@@ -12714,7 +13059,7 @@ struct Router {
         if (t >= 0 && plo == ly.tc[t] - ly.w / 2) {
           on[l][t].push_back({alo, ahi, net});
         } else {
-          loose.push_back({int(l), sh.rect, net, from_route});
+          loose.push_back({int(l), sh.rect, net, from_route, as_wide});
         }
       }
     };
@@ -12882,7 +13227,7 @@ struct Router {
         if (above_pins(o.layer) || tech.cut_layers.contains(o.layer)) {
           const ph::Shape shape{o.layer, ph::placed_rect(mc, c.place, out.dbu, o.rect), o.obstruction_rule};
           via_checks.add(shape, {});
-          add(shape, -1);
+          add(shape, -1, false, obs_width(o, out.dbu));
         }
       }
     }
@@ -13102,7 +13447,7 @@ struct Router {
       const int plo = int(ly.horiz ? w.r.yl : w.r.xl), phi = int(ly.horiz ? w.r.yh : w.r.xh);
       const int alo = int(ly.horiz ? w.r.xl : w.r.yl), ahi = int(ly.horiz ? w.r.xh : w.r.yh);
       const int reach = int(std::max<int64_t>(rule_spacing_max(ly), ly.e2e));
-      const int thick = std::max(ly.w, std::min(phi - plo, ahi - alo));
+      const int thick = std::max(ly.w, std::min({phi - plo, ahi - alo, w.as_wide}));
       const int first = int(std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w / 2) - ly.tc.begin());
       for (auto it = on[w.l].lower_bound(first); it != on[w.l].end(); ++it) {
         const int t = it->first;
@@ -13160,6 +13505,7 @@ struct Router {
     // pin out of the macro's obstruction. Touching shapes of one net on a RECTONLY layer must form a rectangle.
     // On a layer with a minimum step, or an area rule for metal that is no rectangle, the same shapes make one outline.
     int64_t metal_space = 0, metal_short = 0, rect_only = 0, min_step = 0, polygon_area = 0;
+    auto& bends_at_pins = stat["macro_pin_bends_on_rect_only_layers"] = 0;
     for (size_t l = 0; l < L.size(); ++l) {
       const auto& ly = L[l];
       const auto& layer_rules = tech.layers.at(ly.name).rules;
@@ -13168,21 +13514,22 @@ struct Router {
         int64_t xl, yl, xh, yh;
         int net;
         uint8_t kind;  // 0 written by the route off the tracks, 1 other off-track metal, 2 cell pin, 3 on a track
+        int as_wide = INT32_MAX;
       };
       std::vector<Metal> m;
-      const auto push = [&](const ph::Rect& r, int net, uint8_t kind) {
-        m.push_back({std::llround(r.xl), std::llround(r.yl), std::llround(r.xh), std::llround(r.yh), net, kind});
+      const auto push = [&](const Loose& w, uint8_t kind) {
+        m.push_back({std::llround(w.r.xl), std::llround(w.r.yl), std::llround(w.r.xh), std::llround(w.r.yh), w.net, kind, w.as_wide});
       };
       bool seeds = false;
       for (const auto& w : loose) {
         if (w.l == int(l)) {
-          push(w.r, w.net, w.routed ? 0 : 1);
+          push(w, w.routed ? 0 : 1);
           seeds = seeds || w.routed || ((ly.rect_only || outlines) && w.net > 0);
         }
       }
       for (const auto& p : pin_metal) {
         if (p.l == int(l)) {
-          push(p.r, p.net, 2);
+          push(p, 2);
           seeds = true;
         }
       }
@@ -13239,7 +13586,7 @@ struct Router {
         }
         return false;
       };
-      const auto width = [](const Metal& a) { return std::min(a.xh - a.xl, a.yh - a.yl); };
+      const auto width = [](const Metal& a) { return std::min({a.xh - a.xl, a.yh - a.yl, int64_t(a.as_wide)}); };
       for (size_t i = 0; i < m.size(); ++i) {
         const auto& a = m[i];
         if (a.kind != 0 && a.kind != 2) {
@@ -13353,7 +13700,14 @@ struct Router {
                                [&](uint32_t j) { return m[j].xl <= xs[xi] && m[j].xh >= xs[xi + 1] && m[j].yl <= ys[yi] && m[j].yh >= ys[yi + 1]; });
           }
         }
-        if (!full) {
+        // A macro pin that is left across the tracks has a bend after it: the place of the pin decided that, not the route.
+        const bool side_pin = !full && std::ranges::any_of(part, [&](uint32_t j) {
+          const int64_t w = m[j].xh - m[j].xl, h = m[j].yh - m[j].yl;
+          return m[j].kind == 0 && (ly.horiz ? h > w : w > h) && continues_pin(m[j]);
+        });
+        if (side_pin) {
+          ++bends_at_pins;
+        } else if (!full) {
           ++rect_only;
           note("rect-only", ly.name, net_name(m[i].net), int(box.xl), int(box.yl), int(box.xh), int(box.yh));
         }
@@ -13546,7 +13900,7 @@ struct Router {
   // delivered the text there.
   ph::Floorplan read_delivered(const std::string& def, bool full) const {
     if (written && written_path == def) {
-      return full ? ph::read_def_text(*written, def) : ph::read_def_snapshot_text(*written, def, &tech);
+      return full ? ph::read_def_text(*written, def) : ph::read_def_snapshot_text(*written, def, &tech, &fp);
     }
     return full ? ph::read_def(def) : ph::read_def_snapshot(def, &tech);
   }
@@ -13692,7 +14046,7 @@ struct Router {
         continue;
       }
       const auto& ly = L[j.l];
-      const int a = std::min(ly.tc[j.t], ly.tc[j.ta]), b = std::max(ly.tc[j.t], ly.tc[j.ta]);
+      const int a = std::min(j.from, ly.tc[j.ta]), b = std::max(j.from, ly.tc[j.ta]);
       auto& o = wires[j.net];
       o += o.empty() ? "\n      + ROUTED " : "\n      NEW ";
       const std::string e = " " + std::to_string(ly.w / 2) + " )";  // across the full width of the bar and of the landing
@@ -13942,6 +14296,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {            "--reserve",             &Settings::reserve},
       {"--retry-failed-branch", &Settings::retry_failed_branch},
       {      "--search-closed",       &Settings::search_closed},
+      {       "--short-search",        &Settings::short_search},
       {          "--tile-move",           &Settings::tile_move},
       {    "--upper-wide-pads",     &Settings::upper_wide_pads},
       {             "--verify",              &Settings::verify},
@@ -14041,6 +14396,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {              "--crit-frac",               &Settings::crit_frac},
       {             "--detour-max",              &Settings::detour_max},
       {        "--detour-slack-ps",         &Settings::detour_slack_ps},
+      {              "--fill-cost",               &Settings::fill_cost},
       {             "--first-frac",              &Settings::first_frac},
       {                "--hi-cost",                 &Settings::hi_cost},
       {              "--hist-cost",               &Settings::hist_cost},
@@ -14055,10 +14411,10 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {              "--neg-cross",               &Settings::neg_cross},
       {               "--pd-alpha",                &Settings::pd_alpha},
       {               "--pin-cost",                &Settings::pin_cost},
-      {          "--pin-footprint",           &Settings::pin_footprint},
+      {          "--pin-footprint-per-site",           &Settings::pin_footprint_per_site},
       {              "--pin-guard",               &Settings::pin_guard},
       {        "--pin-guard-power",         &Settings::pin_guard_power},
-      {         "--pin-guard-span",          &Settings::pin_guard_span},
+      {         "--pin-guard-span-tracks",          &Settings::pin_guard_span_tracks},
       {         "--recover-expand",          &Settings::recover_expand},
       {"--recover-expansion-ratio", &Settings::recover_expansion_ratio},
       {          "--recover-total",           &Settings::recover_total},
@@ -14329,8 +14685,9 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   if (r.opt.pin_tile < 1) {
     throw std::runtime_error("pin-tile must be at least one pin");
   }
-  for (double cost : {r.opt.m2_cost, r.opt.m3_cost, r.opt.hi_cost, r.opt.via_cost, r.opt.hweight, r.opt.pin_cost, r.opt.cell_cost, r.opt.pin_footprint,
-                      r.opt.spread, r.opt.via_reduce_cost, r.opt.via_reduce_wire, r.opt.via_reduce_min_vias, r.opt.via_reduce_work}) {
+  for (double cost : {r.opt.m2_cost, r.opt.m3_cost, r.opt.hi_cost, r.opt.via_cost, r.opt.hweight, r.opt.pin_cost, r.opt.cell_cost, r.opt.pin_footprint_per_site,
+                      r.opt.spread, r.opt.via_reduce_cost, r.opt.via_reduce_wire, r.opt.via_reduce_min_vias, r.opt.via_reduce_work,
+                      r.opt.fill_cost}) {
     if (!std::isfinite(cost) || cost < 0) {
       throw std::runtime_error("routing costs and heuristic weight must be finite and nonnegative");
     }
@@ -14341,6 +14698,10 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   r.keep_written = r.keep_written || r.opt.verify || routed_frame || !r.opt.chunk_region.empty();
   r.keep_parse = r.keep_parse || routed_frame || !r.opt.chunk_region.empty();
   r.pin_slack = frame.pin_slack;
+  for (const auto& drive : frame.drives) {
+    r.drives[{drive.macro, drive.pin}] = drive.ohm;
+  }
+  r.pin_ff = frame.pin_ff;
   for (const auto& stub : frame.edge_stubs) {
     r.kept_stubs[{stub.pin, stub.layer, int(stub.across), int(stub.pin_lo)}] = {int(stub.lo), int(stub.hi)};
   }
@@ -14707,7 +15068,21 @@ int64_t probe_route_pins(const Frame& frame, const Settings& settings, std::vect
 }
 
 static Outcome outcome(const Router& router, std::string stats) {
-  Outcome result{std::move(stats), {}, {}, router.verify_found, {}, {}};
+  Outcome result{std::move(stats), {}, {}, router.verify_found, {}, {}, {}};
+  std::map<int, std::vector<std::string_view>> failures;  // the nets of the searches that gave up, by gcell
+  for (const auto& f : router.gcell_fails) {
+    if (f.gcell >= 0) {
+      failures[f.gcell].push_back(f.net);
+    }
+  }
+  if (router.hints && !failures.empty()) {
+    const auto& [gcell, nets] = *std::ranges::max_element(failures, {}, [](const auto& e) { return e.second.size(); });
+    const auto& h = *router.hints;
+    const int64_t x = h.x0 + gcell % h.cols * h.tile_w, y = h.y0 + gcell / h.cols * h.tile_h;
+    result.hard_gcell = {
+        x, y, x + h.tile_w, y + h.tile_h, {nets.begin(), nets.end()}
+    };
+  }
   for (const auto& stub : router.stubs) {
     if (stub.lo < stub.pin_lo || stub.hi > stub.pin_hi) {
       result.edge_stubs.push_back({router.nets[stub.net].pins[stub.pin].name, router.L[stub.l].name, stub.plo, stub.pin_lo, stub.lo, stub.hi});
@@ -14732,7 +15107,7 @@ static Outcome outcome(const Router& router, std::string stats) {
         break;
       }
       const auto& c = p.cands[size_t(p.used)];
-      if (c.jog != 0 || c.stub >= 0) {  // the landing is not where the via is
+      if (c.jog != 0 || c.stub >= 0 || router.on_jog(int(ni), int(&p - net.pins.data()), c)) {  // the landing is not where the via is
         plain = false;
         break;
       }

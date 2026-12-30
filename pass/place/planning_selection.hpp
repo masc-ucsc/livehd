@@ -20,7 +20,8 @@ public:
     bool ranking_only = false, accepted = false, capacity_fit = false;
     std::string reason;
   };
-  explicit Planning_selection(double max_degradation_ps = -1);
+  explicit Planning_selection(double max_degradation_ps = -1) : Planning_selection(timing::Relative_delay{max_degradation_ps}) {}
+  explicit Planning_selection(timing::Relative_delay max_degradation);  // -1: off
   bool consider(unsigned round, size_t routing_score, const timing::Feedback&, bool capacity_fit = false);
   const Sample& last() const { return samples.back(); }
   std::optional<unsigned> selected_round() const { return selected; }
@@ -30,7 +31,8 @@ public:
   void write(std::ostream&) const;
 
 private:
-  double limit;
+  timing::Relative_delay guard;
+  double limit;  // ps. A share is one of the critical path delay of the first candidate
   uint64_t reference_scope = 0;
   size_t incumbent_score = 0;
   bool incumbent_fits = false;

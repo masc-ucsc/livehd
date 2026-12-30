@@ -164,6 +164,24 @@ TEST(PlanningSelection, DisabledGuardRetainsRoutingSelectionAndRejectsInvalidLim
   EXPECT_THROW(guard.consider(0, 1, invalid), std::runtime_error);
 }
 
+TEST(PlanningSelection, AShareGivesUpTheSamePartOfEveryPath) {
+  for (const double period : {200., 20000.}) {
+    for (const bool ranking : {false, true}) {
+      const auto at = [&](double share) {  // the worst slack
+        auto out = feedback(share * period, ranking);
+        out.clock_period = period;
+        return out;
+      };
+      Planning_selection selection(timing::Relative_delay::share(1));
+      EXPECT_TRUE(selection.consider(0, 90, at(-.25)));  // the path takes 1.25 periods and may take .0125 more
+      EXPECT_TRUE(selection.consider(1, 80, at(-.262)));
+      EXPECT_FALSE(selection.consider(2, 70, at(-.263)));
+      EXPECT_EQ(selection.last().reason, "timing_degraded");
+    }
+  }
+  EXPECT_THROW(Planning_selection{timing::Relative_delay::share(-1)}, std::invalid_argument);
+}
+
 TEST(PlanningSelection, RejectedCandidateStopsTheRoundsAndTheBestMeasuredSnapshotIsRetained) {
   namespace dp = DreamPlace::native;
   dp::Design d;

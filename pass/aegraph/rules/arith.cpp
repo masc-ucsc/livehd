@@ -214,6 +214,67 @@ AEG_NATIVE_RULE(sum_cancel, simplify, 60, Ntype_op::Sum) {
   out.subsume(ctx.make_bank(root.op, std::move(rest)));
 }
 
+// (x + c) - (x + d) = c - d, and x + c - (x + d) likewise, also when an inner Sum has other readers: flattening it here
+// copies no adder, because its variable goes away. The width of a part select that starts at a variable arrives as such a
+// difference, (x + d + n) - (x + d), and what follows builds a mask of that many ones.
+AEG_NATIVE_RULE(sum_cancel_offset, simplify, 55, Ntype_op::Sum) {
+  if (root.ops.size() < 2 || root.ops.size() > 64) {
+    return;
+  }
+  // An operand as a value: itself, or for a Sum of one variable and constants that variable.
+  struct Term {
+    Class_id value;
+    uint32_t bank;
+    size_t at;
+    const Enode* inner;
+  };
+  std::vector<Term> terms;
+  for (size_t at = 0; at < root.ops.size(); ++at) {
+    const auto o = root.ops[at];
+    if (ctx.known(o.cls) != nullptr) {
+      continue;
+    }
+    std::vector<Term> found{
+        {o.cls, o.bank, at, nullptr}
+    };
+    ctx.each_member(o.cls, [&](Class_id member) {
+      const Enode* n = ctx.node_of(member);
+      if (n == nullptr || n->op != Ntype_op::Sum || o.cls == root.cls || ctx.eg().attrs_of(*n) != root.attrs) {
+        return false;
+      }
+      const auto inner = ctx.operands_of(*n);
+      const auto variable = [&](const Operand& io) { return ctx.known(io.cls) == nullptr; };
+      if (inner.size() >= 2 && inner.size() <= 3 && std::ranges::count_if(inner, variable) == 1) {
+        const auto x = std::ranges::find_if(inner, variable);
+        found.push_back({x->cls, o.bank ^ x->bank, at, n});
+      }
+      return false;
+    });
+    for (const auto& t : found) {
+      const auto other = std::ranges::find_if(terms, [&](const Term& u) { return u.at != at && u.value == t.value && u.bank != t.bank; });
+      if (other == terms.end()) {
+        continue;
+      }
+      std::vector<Operand> rest;
+      for (size_t i = 0; i < root.ops.size(); ++i) {
+        if (i != at && i != other->at) {
+          rest.push_back(root.ops[i]);
+        }
+      }
+      for (const auto& gone : {t, *other}) {
+        for (const auto& io : gone.inner != nullptr ? ctx.operands_of(*gone.inner) : std::span<const Operand>{}) {
+          if (ctx.known(io.cls) != nullptr) {
+            rest.push_back({root.ops[gone.at].bank ^ io.bank, io.cls});
+          }
+        }
+      }
+      out.subsume(ctx.make_bank(Ntype_op::Sum, std::move(rest)));
+      return;
+    }
+    terms.insert(terms.end(), found.begin(), found.end());
+  }
+}
+
 // And(And(a, b), c) = And(a, b, c) when the inner cell has no other reader
 // (absorbing a shared cell would only copy its operands). A SUBTRACTED inner
 // Sum flips the banks of what it brings in. An aegraph never frees an e-node, so

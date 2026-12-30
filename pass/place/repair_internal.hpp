@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -55,9 +56,10 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
 void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string& path);
 // The technology with the masters that the frame has for native memories. Empty when it knows every master of the frame without them.
 std::optional<physical::Technology> technology_of_memories(const Result& placed, const Options& options);
-// The cell with another master of the same height. On its sites it keeps its corner, so that a narrower one stays legal. Before that it
-// keeps its center.
-physical::Component with_master(physical::Component cell, const std::string& master, const physical::Technology& tech, bool legal);
+// A cell of `frame` with another master of the same height. On its sites it keeps its corner, so that a narrower one stays legal. Before
+// that it keeps its center. `legal`: every cell is on its sites. Cells of several rows are there before the others.
+physical::Component with_master(physical::Component cell, const std::string& master, const physical::Technology& tech, const physical::Floorplan& frame,
+                                bool legal);
 std::string physical_label(Pin p);
 struct Fanout_networks {
   std::vector<bool> clock, reset;
@@ -66,6 +68,11 @@ Fanout_networks fanout_networks(const physical::Floorplan& frame, const Result& 
 gcell::Buffer_assignments deferred_forks(const Result& state, const Options& options);
 std::shared_ptr<hhds::GraphIO> buffer_io(hhds::Graph& graph, const Buffer& b);
 void change_master(Node n, const Buffer& from, const Buffer& to);
+// The same for any cell with one output, when both masters have these pins. Pins of it that were taken before are gone.
+void change_master(Node n, std::span<const std::string> inputs, const std::string& output, const std::shared_ptr<hhds::GraphIO>& to);
+// The cells that sizing may put in the place of a combinational one, itself among them, the smallest first. They live as long as the
+// options keep their library.
+std::span<const Buffer* const> drive_ladder(const std::string& master, const Options& options);
 Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const Node_index& nodes, bool driver);
 Physical_rewire connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver);
 void undo_bit_connections(std::vector<Physical_rewire>& edits);

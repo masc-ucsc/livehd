@@ -16,6 +16,7 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
 #include "bench.hpp"
+#include "bit_facts.hpp"
 #include "diag.hpp"  // //core — combinational-loop diagnostic
 #include "file_name.hpp"
 #include "hhds/attrs/name.hpp"
@@ -1026,7 +1027,7 @@ void Cgen_verilog::process_latch(std::shared_ptr<File_output> fout, const hhds::
 // flops the output once, ==0 async). Uses $clog2 instead of the `log2 macro to
 // avoid depending on a macro that may not be in scope when emitted inline.
 std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd, const std::vector<int>& wr_clock_of, bool single_clock,
-                                          bool no_collision_bypass) {
+                                          bool no_collision_bypass, bool lane_bounds) {
   const int n_wr = static_cast<int>(wr_clock_of.size());
   std::string s;
   const auto guard = absl::StrCat("LIVEHD_", absl::AsciiStrToUpper(mod_name), "_DEFINED");
@@ -1043,9 +1044,16 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
   // so keep them at the shipped-template floor there (every caller passes 0).
   const int fwd_w = no_collision_bypass ? 256 : std::max(256, n_rd * n_wr);
   s += absl::StrCat("  #(parameter BITS = 4, SIZE=128, parameter [", fwd_w - 1, ":0] FWD=1, parameter LATENCY_0=1, WENSIZE=1,\n");
-  // UNDEF is the same shape as FWD and goes LAST so no existing positional
-  // parameter moves; defaulting to 0 keeps every caller that omits it identical.
-  s += absl::StrCat("    parameter INIT_EN=0, parameter [BITS*SIZE-1:0] INIT=0, parameter [", fwd_w - 1, ":0] UNDEF=0)\n  (\n");
+  // Keep all existing positional parameters in order.
+  s += absl::StrCat("    parameter INIT_EN=0, parameter [BITS*SIZE-1:0] INIT=0, parameter [", fwd_w - 1, ":0] UNDEF=0");
+  if (lane_bounds) {
+    // The same generated module can serve instances with different write
+    // masks. Default to the full loop of independently enabled lanes.
+    for (int j = 0; j < n_wr; ++j) {
+      absl::StrAppend(&s, ",\n    parameter integer FIRST_", j, "=0, LIMIT_", j, "=WENSIZE, SPAN_", j, "=1");
+    }
+  }
+  s += ")\n  (\n";
   bool first = true;
   auto port = [&](const std::string& decl) {
     s += (first ? "    " : "   ,") + decl + "\n";
@@ -1080,8 +1088,11 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
   // multiclock = one always per write clock.
   s += "integer i;\n";
   auto wr_body = [&](int j) {
-    s += absl::StrCat("  for(i=0;i<WENSIZE;i=i+1) if(wr_enable_", j, "[i]) data[wr_addr_", j, "][i*MASKSIZE +: MASKSIZE] <= wr_din_", j,
-                      "[i*MASKSIZE +: MASKSIZE];\n");
+    const auto first_lane = lane_bounds ? absl::StrCat("FIRST_", j) : "0";
+    const auto limit = lane_bounds ? absl::StrCat("LIMIT_", j) : "WENSIZE";
+    const auto width = lane_bounds ? absl::StrCat("SPAN_", j, "*MASKSIZE") : "MASKSIZE";
+    absl::StrAppend(&s, "  for(i=", first_lane, ";i<", limit, ";i=i+1) if(wr_enable_", j, "[i]) data[wr_addr_", j, "][i*MASKSIZE +: ", width, "] <= wr_din_", j,
+                    "[i*MASKSIZE +: ", width, "];\n");
   };
   if (single_clock && n_wr > 0) {
     s += "always @(posedge clk) begin\n";
@@ -1864,6 +1875,42 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     if (inline_body && no_collision_bypass) {
       name += "_nofwd";
     }
+    std::string lane_parameters;
+    // Avoid elaborating one write per port per lane for mixed masks. A repeated
+    // one-bit enable writes the whole word at once. For a sparse mask,
+    // leave only the interval that can be active. The original enable
+    // still gates each write and port order still decides collisions.
+    if (inline_body && !image && no_collision_bypass && mem_wensize > 1 && mem_bits > 0 && mem_bits % mem_wensize == 0) {
+      for (int w = 0; w < n_wr_ports; ++w) {
+        const auto& en = port_vector[accesses.writes[static_cast<size_t>(w)]].enable;
+        if (en.is_invalid() || en.is_const() || is_graph_input_pin(en)) {
+          continue;
+        }
+        const auto source = en.get_master_node();
+        if (type_op_of(source) == Ntype_op::Concat && bits_of(en) == mem_wensize) {
+          const auto lanes = livehd::graph_util::concat_lanes(source);
+          if (std::ssize(lanes) == mem_wensize
+              && std::ranges::all_of(lanes, [&](const auto& lane) { return lane.width == 1 && lane.value == lanes.front().value; })) {
+            absl::StrAppend(&lane_parameters, " ,.LIMIT_", w, "(1) ,.SPAN_", w, "(", mem_wensize, ")");
+          }
+        } else if (type_op_of(source) == Ntype_op::And && (bits_of(en) >= mem_wensize || is_unsign(en))) {
+          const auto zeros = livehd::synth::bit_facts::known_zero_bits(en, mem_wensize);
+          int first = 0, limit = mem_wensize;
+          while (first < limit && zeros[static_cast<size_t>(first)]) {
+            ++first;
+          }
+          while (limit > first && zeros[static_cast<size_t>(limit - 1)]) {
+            --limit;
+          }
+          if (first > 0 || limit < mem_wensize) {
+            absl::StrAppend(&lane_parameters, " ,.FIRST_", w, "(", first, ") ,.LIMIT_", w, "(", limit, ")");
+          }
+        }
+      }
+    }
+    if (!lane_parameters.empty()) {
+      name += "_lanes";
+    }
     std::vector<int> wr_clock_of;
     bool shared_clock = false;
     {
@@ -1918,7 +1965,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       } else if (have_wrapper) {
         fout->prepend(absl::StrCat("`include \"", name, ".v\" \n"));
       } else {
-        fout->prepend(gen_mem_wrapper(name, eff_rd, wr_clock_of, single_clock, no_collision_bypass));
+        fout->prepend(gen_mem_wrapper(name, eff_rd, wr_clock_of, single_clock, no_collision_bypass, !lane_parameters.empty()));
       }
     }
     fout->append(absl::StrCat(name));
@@ -1931,6 +1978,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".BITS(", mem_bits, ")");
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".SIZE(", mem_size, ")");
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".WENSIZE", "(", mem_wensize, ")");
+    parameters += lane_parameters;
     // An unsized decimal is a signed 32-bit number, so a larger matrix goes out
     // as a sized literal, exactly like INIT.
     const auto matrix_text = [&](const auto& matrix) {

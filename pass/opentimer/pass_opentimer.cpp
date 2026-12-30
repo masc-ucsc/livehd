@@ -243,6 +243,14 @@ void Pass_opentimer::ensure_libs() {
   // names against the loaded library at queue time. The design is still empty,
   // so no timing propagation is needed.
   timer.update_netlist();
+  // OpenTimer computes wire delays as R * C in timer units. The Liberty pulling resistance unit can be independent
+  // of the time and capacitance units. Rebase before attaching any SPEF or placement RC, including later what-if edits.
+  if (timer.time_unit() && timer.capacitance_unit()) {
+    const auto ohms = timer.time_unit()->value() / timer.capacitance_unit()->value();
+    if (!timer.resistance_unit() || timer.resistance_unit()->value() != ohms) {
+      timer.set_resistance_unit(ot::ohm_t(ohms)).update_netlist();
+    }
+  }
   // A transparent LATCH cell carries a combinational data->Q arc beside its enable->Q edge arc. OpenTimer times that arc like
   // a gate's, chaining every latch pipeline end to end through the transparent windows (minion: a 50 ns path through ~600
   // latch cells, Q->D hold loops included). The native Latch these cells replace is a hard path boundary here (transparency

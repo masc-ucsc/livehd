@@ -236,7 +236,7 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
     index->labels.reserve(bindings.size());
     for (const auto& [physical, pin] : bindings) {
       (void)pin;
-      index->labels.emplace_back(physical);
+      index->labels.push_back(physical);
     }
     physical_feedback_index_ = std::move(index);
   }

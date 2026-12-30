@@ -784,9 +784,9 @@ private:
   }
 
   std::string set_clock_latency(Words& w) {
-    const auto o = parse(w, {"-min", "-max", "-rise", "-fall"}, {});
+    const auto o = parse(w, {"-min", "-max", "-rise", "-fall", "-source"}, {});
     if (o.rest.size() != 2) {
-      throw Error("set_clock_latency expects a delay and clock sink pins");
+      throw Error("set_clock_latency expects a delay and clocks or clock sink pins");
     }
     const auto value = static_cast<float>(time(o.rest[0], w[0]));
     std::array<bool, 4> selected{};
@@ -794,8 +794,24 @@ private:
       selected[i]
           = (o.flag(i < 2 ? "-min" : "-max") || !o.flag(i < 2 ? "-max" : "-min")) && (o.flag(i % 2 ? "-fall" : "-rise") || !o.flag(i % 2 ? "-rise" : "-fall"));
     }
-    for (const auto& pin : objects(o.rest[1], {Kind::pin}, w[0])) {
-      sdc_.sink_latencies.push_back({pin, value, selected});
+    const auto targets = objects(o.rest[1], {Kind::clock, Kind::pin}, w[0]);
+    if (o.flag("-source") && std::ranges::any_of(targets, [](const auto& p) { return p.kind == Kind::pin; })) {
+      throw Error("set_clock_latency -source requires clocks");
+    }
+    for (const auto& target : targets) {
+      if (target.kind == Kind::pin) {
+        sdc_.sink_latencies.push_back({target, value, selected});
+      } else if (auto* c = clock(target.name)) {
+        const bool source = o.flag("-source");
+        c->propagated = c->propagated && source;  // a network latency makes the clock ideal
+        auto& latency = source ? c->source_latency : c->network_latency;
+        for (size_t i = 0; i < selected.size(); ++i) {
+          if (selected[i]) {
+            latency[i] = value;
+            c->source_given[i] = c->source_given[i] || source;
+          }
+        }
+      }
     }
     return {};
   }
@@ -845,6 +861,8 @@ private:
     Sdc::Delay d;
     d.input = input;
     d.falling_clock = o.flag("-clock_fall");
+    d.network_included = o.flag("-network_latency_included");
+    d.source_included = o.flag("-source_latency_included");
     d.transitions = {o.flag("-rise") || !o.flag("-fall"), o.flag("-fall") || !o.flag("-rise")};
     d.delay_ps = time(o.rest[0], w[0]);
     d.max = o.flag("-max") || !o.flag("-min");
@@ -1069,6 +1087,7 @@ private:
     }
     Sdc::Path_delay d;
     d.delay_ps = static_cast<float>(time(o.rest[0], "set_max_delay"));
+    d.ignore_latency = o.flag("-ignore_clock_latency");
     bool from = false, to = false;
     for (const auto& [key, value] : o.values) {
       if (key == "-from") {
@@ -1489,8 +1508,8 @@ size_t Sdc_reading::reads() const {
   return reads_;
 }
 
-Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
-  return resolve(read_sdc(text, units, Netlist_design(netlist, names)), netlist, names);
+Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names, bool clock_tree) {
+  return resolve(read_sdc(text, units, Netlist_design(netlist, names)), netlist, names, clock_tree);
 }
 
 }  // namespace livehd::timing::fast

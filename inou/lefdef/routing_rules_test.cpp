@@ -162,7 +162,7 @@ TEST(RoutingRules, FinalRouteChecksPinSpacingWidthAndOwnership) {
   fp.components.push_back({"u", "inv", location});
   fp.nets.push_back({"pin_net", {{"u", "A"}}});
   fp.nets.push_back({"other"});
-  auto& wire = fp.nets.back().wires.emplace_back();
+  auto& wire = fp.nets.back().wires.edit().emplace_back();
   auto& path = wire.paths.emplace_back();
   path.layer = "M2";
   const auto violations = [&](int y) {

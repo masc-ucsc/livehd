@@ -353,7 +353,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     // Some routers leave patches that touch no other metal of their net. A net that is whole without any patch is not open,
     // and the patches of the others hardly count.
     bare.emplace(net);
-    for (auto& wire : bare->wires) {
+    for (auto& wire : bare->wires.edit()) {
       for (auto& path : wire.paths) {
         std::erase_if(path.steps, [](const auto& step) { return std::holds_alternative<ph::Route_rect>(step); });
       }

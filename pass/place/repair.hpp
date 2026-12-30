@@ -92,23 +92,43 @@ struct Repair_result {
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
 // Pack appended multi-row cells near their post-GR seeds. Existing anchors keep their sites.
 Multirow_report anchor_late_multirow_cells(const physical::Technology&, Result&, const Options&, size_t first_new);
+// The other masters that these cells can have there. The technology and the options have to outlive the result.
+Multirow_exchange late_multirow_exchange(const physical::Technology&, const physical::Floorplan&, const Options&);
 void sync_signal_terminal_nets(physical::Floorplan& frame);
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame = nullptr);
 void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& drive);
 struct Physical_size;
 // Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.
 gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate, Legroute_plan_report& report);
-// Recheck local pin and site capacity after the planned buffers have become real cells.
+// Recheck local pin and site capacity after the planned buffers have become real cells. A frame that only fits with the macro margins
+// open opens them for the steps that follow (gcell::Hints::open_margins of its plan).
 Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves);
 Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech);
+// What the realizations of one frame with several plans have in common.
+struct Tree_choices {
+  std::shared_ptr<const Timing_feedback> frame;  // before any tree has its cells
+  std::shared_ptr<const gcell::Hints> plan;      // the one that these trees were sized for
+  struct Tree {
+    std::vector<double> margins;            // setup slacks of its driver and its loads
+    std::map<size_t, std::string> masters;  // by repeater; one past the last: its driver
+    std::set<size_t> retired;               // the repeaters whose loads went to the stage before them
+  };
+  std::map<std::string, Tree> trees;  // by driver
+};
 struct Virtual_expansion {
   unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0,
            unrecorded = 0;                       // fixed: the timer-independent tree
   unsigned resized = 0, bypassed = 0;            // local sizing at global-route realization
+  unsigned stage_trials = 0, stage_kept = 0, deferred_setup = 0, leaf_candidates = 0;
+  unsigned trees_kept = 0;  // that needed no trial: `choices` had them
+  std::string size_verdict;
+  std::shared_ptr<const Tree_choices> choices;  // in: of an earlier plan for the same frame; out: of this one
   unsigned paired_buffers = 0;  // two output nets sharing one physical master
   unsigned placed_buffers = 0, moved_cells = 0;  // legalized new buffers; existing cells legalization moved
   double buffer_mean_um = 0, buffer_max_um = 0;  // new buffer: planned position to legal site
   double moved_mean_um = 0, moved_max_um = 0;    // existing cells that moved, by how much
+  int64_t added_cells = 0;                       // what the trees built after GP add to the netlist (Growth_budget::baseline)
+  double added_um2 = 0;
 };
 // A deferred batch must pack every requested branch. Its single-output placeholders
 // cannot be committed, so pass back the reason for restoring the ordinary plan.
@@ -149,19 +169,27 @@ struct Floorplan_resize {
   unsigned larger_footprints = 0, smaller_footprints = 0;
   double accepted_footprint_delta_um2 = 0;
   unsigned batches = 0;  // Nonempty near-GR proposals, including a smaller retry.
-  unsigned trials = 0;   // size_worst_paths: cells resized in the timer
-  unsigned crowded = 0;  // size_worst_paths: strengths left out because there are no free sites for them
+  unsigned trials = 0;   // individual drive changes and moves tried on the incremental timer
+  unsigned crowded = 0;  // strengths and places left out because there are no free sites for them
+  unsigned moved = 0;    // gates of the worst paths that end in another place
 };
 // Physical pins of the freely repipelineable reset distribution, before or after PCRS realization.
 std::set<std::string> reset_timing_cuts(const Result&);
 // Maximum physical width at each existing one-row cell site inside its GR tile.
 std::map<std::string, double> gcell_resize_widths(const physical::Floorplan&, const Options&, const gcell::Hints&);
-// Try real gates on the converged placement. Commit the frame only after timing and the updated GR both pass.
+// Try real gates on the converged placement. Commit the frame only after timing and the updated GR both pass, if need be with fewer changes.
 Floorplan_resize resize_at_global_route(Result&, const Options&, const Timing_feedback&, const Evaluate&);
+// The last check of the global route of a frame, which can take cells out of gcells that are too full.
+struct Route_verdict {
+  bool passes = false, moved = false;  // moved: it did take some out
+};
+using Check_route = std::function<Route_verdict(Result&)>;
 // The gates and registers of the worst setup paths, one strength up or down at a time, on the clock and the wires of the delivered
 // frame. Each change is tried on Options::whatif, so evaluate(placed) has to be the last evaluation and `before` its result.
-// Options::path_size_trials bounds the work, and the full timing confirms the whole.
-Floorplan_resize size_worst_paths(Result& placed, const Options&, const Timing_feedback& before, const Evaluate&);
+// It makes at most Options::path_size_trials trials, or without a number as many as pay. The full timing confirms the whole.
+// With Options::path_size_moves the gates of these paths also get better places, as long as the cells have no sites yet. Then `check`
+// judges the frame with the moved gates, if there is one.
+Floorplan_resize size_worst_paths(Result& placed, const Options&, const Timing_feedback& before, const Evaluate&, const Check_route& check = {});
 // Load-ranked size-only sweep at overlapping GP coordinates. refresh rebuilds physical
 // geometry/RC; no legalization, topology edits or macro movement are permitted.
 Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
@@ -202,7 +230,7 @@ struct Window_edit {
   std::string macro;
   double x_um = 0, y_um = 0;  // requested lower-left corner of the macro
   bool apply = true;
-  double margin_um = 5;
+  double margin_um = 0;
   unsigned iterations = 1;  // local global-placement cap, followed by legalization
   bool unbuffer = false;
   unsigned rounds = 2;  // sizing + tree repair rounds; a round that does not improve timing ends them
@@ -214,6 +242,12 @@ enum class Repair_scope { all, sizing, design, design_after_sizing, forest, reco
 // prior must describe exactly initial under the same timing constraints/model.
 Repair_result repair_buffers(Result initial, const Options& options, const Evaluate& evaluate, Repair_scope scope = Repair_scope::all,
                              std::optional<Timing_feedback> prior = std::nullopt, const Trial_admission& admit_trial = {});
+// The worst and the total setup slack, ps.
+struct Setup_slack {
+  double wns = 0, tns = 0;
+};
+// Whether new logic for a cone stays. `start` is the slack before the first cone of the plan, `now` before this one and `then` with it.
+bool cone_pays(const Setup_slack& start, const Setup_slack& now, const Setup_slack& then, double critical_path_ps);
 // Up to four 32-cell/12-input combinational cuts. Exact exhaustive equivalence
 // precedes splicing, and each proved candidate gets local placement + fresh STA.
 // With Options::resynth_mffc and Options::whatif the fanout-free cones of the shared targets are planned on the

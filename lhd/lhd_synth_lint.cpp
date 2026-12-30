@@ -57,11 +57,7 @@ struct Settings {
   uint64_t memreset_max_ports;
 };
 
-std::string lint_value(const Options& opts, std::string_view flag) {
-  const auto name = std::format("lint.{}", flag);
-  const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == name; });
-  return synth_set(opts, name, it == std::end(kSynthSetOptions) ? std::string_view{} : it->default_value);
-}
+std::string lint_value(const Options& opts, std::string_view flag) { return synth_set(opts, std::format("lint.{}", flag)); }
 
 Settings settings_of(const Options& opts) {
   const auto boolean = [&](std::string_view flag) { return str_tools::parse_bool(lint_value(opts, flag)).value_or(true); };

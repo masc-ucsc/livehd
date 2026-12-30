@@ -40,6 +40,25 @@ TEST(Elmore, ChainAndBranch) {
   EXPECT_EQ(solver.load_ff(1), 10);
 }
 
+TEST(Elmore, ReloadGivesTheDelaysWithOtherCapacitances) {
+  const std::vector<Wire_edge> edges{
+      {1, 0, 1000},
+      {1, 2, 2000},
+      {3, 1, 4000}
+  };
+  const std::vector<float> large{1, 2, 3, 5}, small{1, 2, 1, 4};
+  Elmore solver, fresh;
+  ASSERT_TRUE(solver.solve(large, edges, 1));
+  ASSERT_TRUE(fresh.solve(small, edges, 1));
+  solver.reload(small);
+  for (uint32_t node = 0; node < 4; ++node) {
+    EXPECT_EQ(solver.delay_ps(node), fresh.delay_ps(node)) << node;
+    EXPECT_EQ(solver.load_ff(node), fresh.load_ff(node)) << node;
+  }
+  EXPECT_EQ(solver.total_cap_ff(), 8);
+  EXPECT_FLOAT_EQ(solver.delay_ps(3), 4 * 4);
+}
+
 TEST(Elmore, RootNotZeroAndRejects) {
   Elmore solver;
   const std::vector<float> cap{4, 0, 6};

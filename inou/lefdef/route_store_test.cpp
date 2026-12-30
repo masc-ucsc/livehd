@@ -73,7 +73,7 @@ TEST(RouteStore, InvalidInputsDoNotReplaceCommittedRouteAndCorruptionFailsClosed
   net.wires.push_back({"FIXED", {{"M2", {}, "", {Route_point{0, 0, {}}, Route_point{100, 0, {}}}}}});
   store_route(driver, 1000, net, {}, "frame1");
   auto invalid = net;
-  invalid.wires[0].type = "ROUTED";
+  invalid.wires.edit()[0].type = "ROUTED";
   EXPECT_THROW(store_route(driver, 1000, invalid, {}, "frame1"), std::invalid_argument);
   ASSERT_TRUE(load_route(driver, 1000, net, "frame1"));
   auto records = driver.attr(attrs::route_records_v1).get();
@@ -139,7 +139,7 @@ TEST(RouteStore, FramePublicationAndReplayRejectStaleRoutesWithoutPartialChanges
   EXPECT_EQ(replay.nets, frame.nets);
   EXPECT_EQ(replay.nondefault_rules, frame.nondefault_rules);
   EXPECT_EQ(replay_routes(*graph, replay, "technology1"), 2);
-  replay.nets[1].wires[0].paths[0].steps[0] = Route_point{500, 20, {}};
+  replay.nets[1].wires.edit()[0].paths[0].steps[0] = Route_point{500, 20, {}};
   EXPECT_THROW(replay_routes(*graph, replay, "technology1"), std::invalid_argument);
   for (auto& net : frame.nets) {
     net.wires.clear();

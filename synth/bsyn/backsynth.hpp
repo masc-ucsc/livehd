@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <string_view>
+
 #include "backseed.hpp"
 #include "design_fanout.hpp"
 #include "finished.hpp"
@@ -12,12 +14,20 @@ namespace livehd::bsyn {
 
 enum class Replay { off, only, recover, resume, adaptive };
 enum class Mode { upstream, cells };
+// Positive slack promised to the clock schedule by a setup or hold check.
+// A change of aim can reduce what is still available at a check.
+struct Lent_slack {
+  double setup_ps = 0, hold_ps = 0;
+};
+using Credit_floors = std::map<std::string, Lent_slack>;
 struct Cover_selection;
+struct Score;
 struct Options {
   Mode mode = Mode::upstream;
   unsigned calls = 110, rounds = 4, max_fanout = 0;
   uint64_t work = 4000000;
   uint64_t cell_work = 4000000;
+  unsigned cell_batches = 32;  // fraction of the netlist to visit between rebinds in each area sweep
   unsigned cell_inputs = 9, cell_gates = 9;  // of a window of the cell rounds
   // Let a cell round exchange area and delay where area x delay^exponent falls. optimize() turns it off with a ranking on
   // timing or area alone, and counts the endpoints that fail at the start.
@@ -49,6 +59,9 @@ struct Options {
   bool clock_report = false;    // capture seed and selected clock-control checks
   bool clock_balance = false;   // balance mapped two-input chains on a failing clock control
   bool clock_priority = false;  // give the worst failing, fully checked control the first path slot
+  bool arrival_credit = false;
+  Credit_floors lent;
+  bool local_sizing = false;  // focus structural work on paths that remain critical after sizing
   std::string cache_directory;
   std::shared_ptr<const Placement> placement;
   Replay replay = Replay::off;
@@ -73,12 +86,17 @@ struct Options {
   std::function<void(hhds::GraphLibrary&)> prepare_timing;
   // The first sized cover sets the unplaced spacing reference for this invocation.
   const Cover_selection* covers = nullptr;
+  // The covers were compared, and then the winner changed: a proved move, or the sizes of the whole design. Its record does not fit any more.
+  unsigned prior_cover_calls = 0;
+  const Score* first_cover = nullptr;  // for the report
   bool measure_clocks = false;  // report how fast each clock can be when the published design misses one or works towards an aim
   // The periods to go on with when every path meets the present ones and the clocks can be this fast by now, or none to stay
   // with them. Asked ahead of each round of the search.
   std::function<std::optional<timing::fast::Clock_periods>(const timing::fast::Clock_reaches&)> next_aim;
 };
 struct Stats {
+  std::map<std::string, double> clock_credits;
+  Credit_floors lent;
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
   unsigned balance_trials = 0, balance_commits = 0;
   unsigned call_limit = 0;  // effective cap including covers, replay and publication
@@ -89,6 +107,7 @@ struct Stats {
   // The cell round: traced paths selected as a whole, the plans they offered, the selections the work cut short,
   // the stages that merged near ties, and the sized forms compared.
   unsigned paths = 0, path_plans = 0, path_interrupted = 0, path_thinned = 0, cell_rounds = 0;
+  std::string_view cell_stop;
   uint64_t path_candidates = 0;
   struct Boundary_stats {
     unsigned edges = 0, ineligible = 0, limited = 0, repeated = 0, nested = 0, packed = 0, ports = 0, wiring = 0;
@@ -99,6 +118,7 @@ struct Stats {
   std::set<std::string, std::less<>> edited;    // the modules with an edit of the search
   Finished::Crossings crossing;                 // the modules that edits across two colors changed
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
+  unsigned reordered = 0;  // how often the search went on with other buffer trees (Timer::order_trees)
   size_t anchors = 0;
   unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;
   // Incremental scope: colors the search may edit, of the seeded colors. Both 0 when unscoped.

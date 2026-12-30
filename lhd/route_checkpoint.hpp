@@ -14,8 +14,8 @@ std::string steps_write_clock_drivers(const std::filesystem::path& file, const l
                                       const livehd::physical::Floorplan& fp);
 livehd::placement::Clock_driver_pins steps_read_clock_drivers(const std::filesystem::path&       file,
                                                               const livehd::physical::Floorplan& fp);
-std::string steps_write_pin_locations(const std::filesystem::path& file, const livehd::physical::Pin_locations& pins,
-                                      const livehd::physical::Floorplan& fp);
+void steps_write_pin_locations(const std::filesystem::path& file, const livehd::physical::Pin_locations& pins,
+                               const livehd::physical::Floorplan& fp);
 livehd::physical::Pin_locations steps_read_pin_locations(const std::filesystem::path& file, const livehd::physical::Floorplan& fp);
 void steps_write_verify(const std::filesystem::path& file, const std::vector<livehd::routing::Verify_finding>& findings);
 std::vector<livehd::routing::Verify_finding> steps_read_verify(const std::filesystem::path& file);

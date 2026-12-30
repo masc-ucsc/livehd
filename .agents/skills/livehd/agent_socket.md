@@ -393,6 +393,7 @@ Decisions are staged, then applied by a restart. Nothing patches a built tree: t
 gui clock_edit op=drive leaf=__pcrs_clk_1cd2... step=2      # absolute drive step of one leaf (leaf_schedule)
 gui clock_edit op=arrival 'pins=["capture_reg:CLK"]' wanted_ps=-10   # arrival_targets; needs balance
 gui clock_edit op=option key=balance value=true             # also leaf_fanout, leaf_radius_um, max_slew_ps, source_fork, skew_rounds, ...
+gui clock_edit op=option key=fast_trunk value=false         # turns a choice of the flow off; likewise windows, window_split, bypass_buffers, window_hold_loss=0, cells=marked
 gui clock_edit op=show                                      # what is staged (state.clock.staged counts it)
 gui clock_edit op=apply                                     # writes the decision files and restarts with --set
 ```

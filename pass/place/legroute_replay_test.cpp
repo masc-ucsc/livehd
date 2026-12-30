@@ -26,7 +26,7 @@ TEST(LegrouteReplay, CountsEachNetOncePerEdgeOnThePlanGrid) {
   physical::Floorplan fp;
   auto& net = fp.nets.emplace_back();
   net.name = "sig";
-  auto& paths = net.wires.emplace_back().paths;
+  auto& paths = net.wires.edit().emplace_back().paths;
   using P = physical::Route_point;
   // Cross three horizontal edges, then retrace them on another layer. A new
   // path starts at tile zero and crosses two vertical edges, independently.
@@ -42,7 +42,7 @@ TEST(LegrouteReplay, CountsEachNetOncePerEdgeOnThePlanGrid) {
   };
   auto& waiting = fp.nets.emplace_back();
   waiting.name = "waiting";
-  waiting.wires.emplace_back().paths.emplace_back().steps = {
+  waiting.wires.edit().emplace_back().paths.emplace_back().steps = {
       P{100, -199, {}},
       P{110, -199, {}}
   };
@@ -81,7 +81,7 @@ TEST(LegrouteReplay, IndependentPointsAndOneColumnGrid) {
   physical::Floorplan fp;
   auto& net = fp.nets.emplace_back();
   net.name = "sig";
-  auto& paths = net.wires.emplace_back().paths;
+  auto& paths = net.wires.edit().emplace_back().paths;
   using P = physical::Route_point;
   paths.emplace_back().steps = {
       P{5, 10, {}},

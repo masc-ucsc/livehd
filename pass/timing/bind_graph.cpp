@@ -9,6 +9,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 
 namespace livehd::timing::fast {
@@ -201,6 +202,7 @@ public:
     }
     // Memory endpoints: every runtime bit a memory samples (address, write data, enable, whole-array update,
     // its enable and the reset), checked like an output with no delay. A constant bit has nothing to check.
+    absl::flat_hash_map<Handle_key, uint32_t> launch_clocks;  // by the pin of the read data
     for (const auto& [ctx, node] : memories_) {
       const bool reg = gu::type_op_of(node) == Ntype_op::Flop;
       const auto port_of = [&](hhds::Port_id pid) { return reg ? 0 : pid / Ntype::Memory_port_stride; };
@@ -232,6 +234,23 @@ public:
           fanout_->memory_clocks[source.pin].push_back({std::format("{}:clock_{}", name_of(ctx, node), pid), gu::node_color_of(node), ctx});
         }
       }
+      // A port without a clock (an asynchronous read) is in the domain of another port.
+      const auto clock_of = [&](uint32_t port) {
+        const auto own = clocks.find(port);
+        return own != clocks.end() ? own->second : clocks.empty() ? no_index : clocks.begin()->second;
+      };
+      if (!clocks.empty()) {
+        const auto id = static_cast<uint64_t>(node.get_debug_nid());
+        for (const auto& pin : node.out_sorted_pins()) {
+          launch_clocks[{ctx, id, static_cast<int32_t>(pin.get_port_id())}] = clocks.begin()->second;
+        }
+        if (!reg) {
+          const auto view = gu::memory_view(node);
+          for (const auto& read : view.reads) {
+            launch_clocks[{ctx, id, static_cast<int32_t>(view.writes.size()) + read.ordinal}] = clock_of(static_cast<uint32_t>(read.block));
+          }
+        }
+      }
       for (const auto sink : node.inp_sorted_pins()) {
         const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
         if (fanout_ && is_clock(sink.get_port_id())) {
@@ -244,9 +263,7 @@ public:
         if (drivers.size() != 1 || drivers.front().is_const()) {
           continue;
         }
-        // A port without a clock (an asynchronous read) is in the domain of another port.
-        const auto own = clocks.find(port_of(sink.get_port_id()));
-        const auto clock = own != clocks.end() ? own->second : clocks.empty() ? no_index : clocks.begin()->second;
+        const auto clock = clock_of(port_of(sink.get_port_id()));
         const int bits = std::max(1, gu::bits_of(drivers.front()));
         for (int b = 0; b < bits; ++b) {
           Terminal terminal;
@@ -267,6 +284,12 @@ public:
           }
           netlist.connect(terminal.pin, netlist.pin(cell, 0u));
         }
+      }
+    }
+    // An input of a later memory can make a start of an earlier one.
+    for (const auto& [cell, pin] : memory_starts_) {
+      if (const auto clock = launch_clocks.find(pin); clock != launch_clocks.end()) {
+        netlist.set_port_clock(cell, clock->second);
       }
     }
     // Resolution is finished. Release the per-bit and per-cell tables
@@ -837,6 +860,7 @@ private:
     }
     const auto cell = out_.netlist->add_input_port(name, true);
     add_port_row(name, ctx, gu::node_color_of(node));
+    memory_starts_.emplace_back(cell, Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), static_cast<int32_t>(pin.get_port_id())});
     if (gu::type_op_of(node) == Ntype_op::Memory) {
       out_.memory_pins.push_back({cell, node, static_cast<uint32_t>(pin.get_port_id()), b, false});
     }
@@ -859,6 +883,7 @@ private:
   Region_binding* regions_;
   std::vector<Context> contexts_;
   std::vector<std::pair<uint32_t, hhds::Node_class>> memories_;
+  std::vector<std::pair<uint32_t, Handle_key>> memory_starts_;  // cell -> the pin it is a bit of
   absl::flat_hash_map<hhds::Graph*, Ports> ports_;
   absl::flat_hash_map<std::string, uint32_t> prefix_index_;
   absl::flat_hash_map<hhds::Gid, std::unique_ptr<const Callee>> callees_;
@@ -947,16 +972,19 @@ bool Bound_graph::target_editable(uint32_t cell, bool size_explicit_cells) const
   return !placed.has() || (placed.get().status != Ann_place::Status::FIXED && placed.get().status != Ann_place::Status::LOCKED);
 }
 
-Bound_names::Bound_names(const Bound_graph& bound) : bound_(bound) {
-  cells_.reserve(bound.cell_node.size());
-  for (uint32_t cell = 0; cell < bound.cell_node.size(); ++cell) {
-    if (bound.cell_node[cell].is_valid()) {
-      cells_.emplace(bound.name(cell), cell);
-    }
+Bound_names::Bound_names(const Bound_graph& bound) : bound_(bound) {}
+
+void Bound_names::gather_cells() const {
+  if (cells_ready_) {
+    return;
   }
+  cells_.reserve(bound_.cell_node.size());
+  cells([&](std::string_view name, uint32_t id) { cells_.emplace(name, id); });
+  cells_ready_ = true;
 }
 
 uint32_t Bound_names::cell(std::string_view instance) const {
+  gather_cells();
   if (const auto it = cells_.find(instance); it != cells_.end()) {
     return it->second;
   }
@@ -1018,6 +1046,7 @@ void Bound_names::gather_nets() const {
 }
 
 uint32_t Bound_names::net_driver(std::string_view net) const {
+  gather_cells();
   // The net of a register carries the register's name in an RTL netlist; here that name is the flip-flop
   // instance, and its net is the one its output drives.
   if (const auto it = cells_.find(net); it != cells_.end()) {

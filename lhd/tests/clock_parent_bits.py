@@ -36,7 +36,8 @@ sdc.write_text(
 options = [
     f"synth.liberty={lib}",
     "synth.rcx_rules=",
-    "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees
+    "synth.backsynth.virtual_buffers=true",  # the layouts do not follow how the mapper builds trees,
+    "synth.fanout.deadline=false",  # nor which loads of a tree stay on its driver
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

@@ -5,12 +5,12 @@
 Graphs containing only module instances, ordinary RAM wrappers, and fixed
 wiring operations export as structural Verilog: plain input/output and wire
 declarations, continuous assignments, sized bit literals and explicit bit
-connections for extension, truncation, slices and concatenations. This path
-avoids procedural alias blocks, signed declarations and expression casts so
-limited structural readers such as OpenSTA can read mapped netlists. Module
-input connections use the callee port width explicitly. Native memories still
-retain their RTL wrappers; a timing-only black-box view requires the matching
-Liberty memory interface.
+connections for extension, truncation, slices, concatenations and new drivers
+for some bits of a bus. This path avoids procedural alias blocks, signed
+declarations and expression casts so limited structural readers such as OpenSTA
+can read mapped netlists. Module input connections use the callee port width
+explicitly. Native memories still retain their RTL wrappers; a timing-only
+black-box view requires the matching Liberty memory interface.
 
 General behavioral graphs keep the existing emitter for arithmetic, arrays,
 compact loops and runtime properties that require richer HDL constructs.

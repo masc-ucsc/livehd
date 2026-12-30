@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "absl/container/flat_hash_map.h"
 #include "attrs.hpp"
@@ -21,6 +22,7 @@
 #include "physical_rank.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "tree_plan.hpp"
 
 namespace livehd::timing::fast {
 namespace {
@@ -80,8 +82,9 @@ std::vector<physical::Place> cell_places(const Bound_graph& bound, const physica
 }  // namespace
 
 Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& wire, std::span<const uint32_t> context,
-                             std::span<const physical::Place> places)
-    : estimate_(wire), places_(places.begin(), places.end()) {
+                             std::span<const physical::Place> places, std::span<const uint8_t> retired)
+    : places_(places.begin(), places.end()) {
+  auto estimate = std::make_shared<physical::Unplaced_wire>(wire);
   const auto& types = netlist.types();
   // A partial cell LEF can calibrate Liberty's relative area units from masters common to both views.
   std::vector<double> scales;
@@ -126,6 +129,9 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
       areas.colors.assign(colors, 0);
       size_t cells = 0;
       for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
+        if (cell < retired.size() && retired[cell]) {
+          continue;
+        }
         const auto type = netlist.type_of(cell);
         if (type != Cell_types::input_port_type && type != Cell_types::output_port_type) {
           areas.design += area_[type];
@@ -137,11 +143,12 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
         }
       }
       areas.cell = cells ? areas.cells / cells : wire.reference_area_um2;
-      estimate_.regions = std::make_shared<const physical::Region_areas>(std::move(areas));
+      estimate->regions = std::make_shared<const physical::Region_areas>(std::move(areas));
     }
   } else {
-    estimate_.regions.reset();
+    estimate->regions.reset();
   }
+  estimate_ = std::move(estimate);
 }
 
 void Star_estimate::inherit_color(uint32_t cell, uint32_t original) {
@@ -151,7 +158,7 @@ void Star_estimate::inherit_color(uint32_t cell, uint32_t original) {
     }
     places_[cell] = places_.at(original);
   }
-  if (!estimate_.color) {
+  if (!estimate_->color) {
     return;
   }
   if (cell >= context_.size()) {
@@ -163,6 +170,7 @@ void Star_estimate::inherit_color(uint32_t cell, uint32_t original) {
 
 Star_estimate::Metal Star_estimate::metal(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
   Metal result;
+  region_ = {};
   if (netlist.has_wire_spans() && places_.empty()) {
     const auto from = netlist.wire_span(netlist.cell_of(driver));
     result.behind_um = from.behind_um;
@@ -179,6 +187,9 @@ Star_estimate::Metal Star_estimate::metal(const Netlist& netlist, uint32_t drive
   }
   result.readers = sinks.size();
   result.tree_um = sinks.empty() ? 0 : tree_length(netlist, driver, sinks);
+  if (result.repeated || result.total() > result.tree_um) {
+    region_ = {};
+  }
   return result;
 }
 
@@ -186,7 +197,7 @@ double Star_estimate::way(const Netlist& netlist, const Metal& metal, uint32_t s
   if (const double front = netlist.wire_span(netlist.cell_of(sink)).front_um; front > 0) {
     return metal.behind_um + front;
   }
-  return metal.behind_um + (metal.repeated && far(netlist, sink) ? 0 : metal.tree_um / estimate_.sharing.ways(metal.readers));
+  return metal.behind_um + (metal.repeated && far(netlist, sink) ? 0 : metal.tree_um / estimate_->sharing.ways(metal.readers));
 }
 
 double Star_estimate::tree_length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
@@ -208,7 +219,7 @@ double Star_estimate::tree_length(const Netlist& netlist, uint32_t driver, std::
     reach(driver);
     std::ranges::for_each(sinks, reach);
     if (pins > 1) {
-      return estimate_.metal_um(physical::box_wire_length(pins, double(xh) - xl + yh - yl), sinks.size());
+      return estimate_->metal_um(physical::box_wire_length(pins, double(xh) - xl + yh - yl), sinks.size());
     }
   }
   size_t cells = 0, ports = 0, colors = 0;
@@ -237,7 +248,7 @@ double Star_estimate::tree_length(const Netlist& netlist, uint32_t driver, std::
       if (cell < context_.size() && color_stamp_[context_[cell]] != mark_) {
         color_stamp_[context_[cell]] = mark_;
         ++colors;
-        area += estimate_.regions->colors[context_[cell]];
+        area += estimate_->regions->colors[context_[cell]];
       }
     }
   };
@@ -245,17 +256,21 @@ double Star_estimate::tree_length(const Netlist& netlist, uint32_t driver, std::
   for (const auto sink : sinks) {
     count(netlist.cell_of(sink));
   }
-  const auto region = physical::endpoint_footprint(footprint, cells, ports, estimate_.reference_area_um2);
-  const double length = estimate_.length(sinks.size(), region);
-  if (!estimate_.color) {
-    return estimate_.metal_um(length, sinks.size());
+  const auto region = physical::endpoint_footprint(footprint, cells, ports, estimate_->reference_area_um2);
+  const double length = estimate_->length(sinks.size(), region);
+  region_.endpoint_um2 = static_cast<float>(region / static_cast<double>(sinks.size() + 1));
+  if (!estimate_->color) {
+    return estimate_->metal_um(length, sinks.size());
   }
   // The colors a net connects are neighbors, and a macro does not come between their cells. A pin of the design can be
   // anywhere around all of it.
-  const auto& regions = *estimate_.regions;
+  const auto& regions = *estimate_->regions;
   const auto reach = ports ? physical::Net_reach::port : colors > 1 ? physical::Net_reach::colors : physical::Net_reach::color;
-  const double spread = physical::color_wire_length(sinks.size(), ports ? regions.design : area, regions.cell, estimate_.utilization, reach);
-  return estimate_.metal_um(std::max(length, spread), sinks.size());
+  const double spread_um2 = ports ? regions.design : area;
+  region_.spread_um2 = static_cast<float>(spread_um2);
+  region_.reach = reach;
+  const double spread = physical::color_wire_length(sinks.size(), spread_um2, regions.cell, estimate_->utilization, reach);
+  return estimate_->metal_um(std::max(length, spread), sinks.size());
 }
 
 void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double, std::span<const double>)>& visit,
@@ -279,7 +294,7 @@ void visit_wires(const Netlist& netlist, const physical::Unplaced_wire& estimate
 void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> res_kohm) {
   const auto metal = this->metal(netlist, driver, sinks);
   // One C per net: the driver sees all of its metal. Without places every reader of a tree is at the mean distance.
-  std::ranges::fill(cap_ff, static_cast<float>(metal.total() * estimate_.cap_ff_um));
+  std::ranges::fill(cap_ff, static_cast<float>(metal.total() * estimate_->cap_ff_um));
   const auto place = [&](uint32_t pin) {
     const auto cell = netlist.cell_of(pin);
     return cell < places_.size() ? places_[cell] : physical::Place{kNowhere, kNowhere};
@@ -287,12 +302,14 @@ void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const
   const auto from = place(driver);
   for (size_t i = 0; i < sinks.size(); ++i) {
     const auto to = place(sinks[i]);
-    const double way = std::abs(from.x - to.x) + std::abs(from.y - to.y) + estimate_.access_um;
-    res_kohm[i] = static_cast<float>(estimate_.way_resistance(std::isnan(way) ? this->way(netlist, metal, sinks[i]) : way, sinks.size()) / 1000);
+    const double way = std::abs(from.x - to.x) + std::abs(from.y - to.y) + estimate_->access_um;
+    res_kohm[i] = static_cast<float>(estimate_->way_resistance(std::isnan(way) ? this->way(netlist, metal, sinks[i]) : way, sinks.size()) / 1000);
   }
 }
 
-static Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, Star_estimate& star) {
+// `regions`: Virtual_tree::region of every net.
+static Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, Star_estimate& star,
+                            std::vector<Wire_model::Virtual_tree::Region>* regions = nullptr) {
   const size_t C = netlist.types().corners();
   Wire_model wire;
   wire.sharing = estimate.sharing;
@@ -300,6 +317,10 @@ static Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wir
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_res_kohm.assign(netlist.pins(), 0.f);
+  if (regions) {
+    regions->assign(netlist.nets(), {});
+    wire.estimate = star.estimate();
+  }
   std::vector<float> resistance;
   for (uint32_t net = 0; net < netlist.nets(); ++net) {
     const auto sinks = netlist.sinks_of(net);
@@ -309,6 +330,9 @@ static Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wir
     }
     resistance.resize(sinks.size());
     star.net(netlist, driver, sinks, std::span(wire.net_cap_ff).subspan(net * C, C), resistance);
+    if (regions) {
+      (*regions)[net] = star.region();
+    }
     for (size_t i = 0; i < sinks.size(); ++i) {
       wire.sink_res_kohm[sinks[i]] = resistance[i];
     }
@@ -1444,9 +1468,12 @@ struct Synth_timing::State {
   std::unique_ptr<Placed_wires> placed;
   uint32_t virtual_input_type = no_index;  // Report_inputs::virtual_input_buffer; no_index: inputs drive directly
   uint32_t virtual_input_fanout = 16;
-  bool virtual_deadline = false;
+  Tree_order virtual_order = Tree_order::balanced;
   std::vector<uint32_t> virtual_input_strengths;
   Report_inputs::Data_limits virtual_data_limits;
+  std::optional<Tree_plan> trees;
+  absl::flat_hash_map<uint32_t, Output_stage> outputs;  // by port: Report_inputs::virtual_outputs
+  bool plans = false, reorder = false;
   std::vector<std::string> unsupported;
   std::unique_ptr<Engine> engine;
   Sdc_reading sdc;  // without a Synth_library_cache
@@ -1459,7 +1486,7 @@ std::shared_ptr<const Cell_types> cell_types(const Report_inputs& inputs, Sdc_un
     lock = std::unique_lock(cache->mutex);
   }
   if (cache && cache->types && cache->setup_name == inputs.corner_name && cache->hold_name == inputs.hold_corner_name && cache->setup == inputs.liberty_text
-      && cache->hold == inputs.hold_liberty_text) {
+      && cache->hold == inputs.hold_liberty_text && cache->model == inputs.model) {
     if (units) {
       *units = cache->units;
     }
@@ -1473,7 +1500,7 @@ std::shared_ptr<const Cell_types> cell_types(const Report_inputs& inputs, Sdc_un
   const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
   const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
   const size_t corners = hold ? 2 : 1;
-  auto types = std::make_shared<const Cell_types>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
+  auto types = std::make_shared<const Cell_types>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners), inputs.model));
   const Sdc_units read{liberty.time_unit_ps, liberty.capacitance_unit_ff};
   if (units) {
     *units = read;
@@ -1484,11 +1511,103 @@ std::shared_ptr<const Cell_types> cell_types(const Report_inputs& inputs, Sdc_un
     cache->hold = inputs.hold_liberty_text;
     cache->setup_name = inputs.corner_name;
     cache->hold_name = inputs.hold_corner_name;
+    cache->model = inputs.model;
     cache->units = read;
     cache->types = types;
   }
   return types;
 }
+
+std::optional<Output_stage> output_stage(const Cell_types& types, uint32_t driver, uint32_t pin, std::span<const uint32_t> strengths, float load_ff) {
+  const auto drive_of = [&](uint32_t type, uint32_t output) -> const Arc* {
+    for (const auto& arc : types.arcs_into(type, output)) {
+      if ((arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch) && types.table(arc, 0, 0, 0) != no_index) {
+        return &arc;
+      }
+    }
+    return nullptr;
+  };
+  const auto through = [&](uint32_t type) {
+    const Arc* arc = nullptr;
+    for (uint32_t local = 0; local < types.type(type).pin_count && !arc; ++local) {
+      arc = drive_of(type, local);
+    }
+    return arc;
+  };
+  const auto* front = drive_of(driver, pin);
+  struct Choice {
+    Output_stage stage;
+    float delay, area;
+  };
+  std::vector<Choice> choices;
+  bool within = false;  // the limits of one
+  for (const auto type : strengths) {
+    const auto* arc = through(type);
+    if (!arc) {
+      continue;
+    }
+    if (!front) {
+      front = arc;  // an input port
+    }
+    const auto input = std::max(types.pin_cap(type, arc->from, 0, 0), types.pin_cap(type, arc->from, 0, 1));
+    const auto [before, slew] = types.drive(*front, 10.f, input);
+    const auto [delay, out] = types.drive(*arc, slew, load_ff);
+    const auto cap = types.max_capacitance(type, arc->to, 0), transition = types.max_transition(type, arc->to, 0);
+    const bool legal = (cap <= 0 || load_ff <= cap) && (transition <= 0 || out <= transition);
+    if (legal && !within) {
+      choices.clear();
+      within = true;
+    }
+    if (legal || !within) {
+      choices.push_back({
+          {type, input, load_ff, delay},
+          before + delay, types.type(type).area
+      });
+    }
+  }
+  if (choices.empty()) {
+    return {};
+  }
+  const auto fastest = *std::ranges::min_element(choices, {}, &Choice::delay);
+  std::ranges::stable_sort(choices, {}, &Choice::area);
+  return std::ranges::find_if(choices,
+                              [&](const Choice& at) {
+                                return at.delay <= fastest.delay
+                                       || (at.area < fastest.area && at.delay - fastest.delay <= .2F * fastest.delay * (1 - at.area / fastest.area));
+                              })
+      ->stage;
+}
+
+namespace {
+
+// The ports that get a buffer when the trees are built, on nets that other cells read too. Clocks wait for their tree, and a reset has its own.
+absl::flat_hash_map<uint32_t, Output_stage> output_stages(const Netlist& netlist, const Constraints& constraints, const Report_inputs::Data_limits& data,
+                                                          std::span<const uint32_t> strengths) {
+  absl::flat_hash_map<std::string_view, float> loads;
+  for (const auto& output : constraints.outputs) {
+    loads.emplace(output.port, output.load_ff);
+  }
+  const auto port = [&](uint32_t pin) { return netlist.type_of(netlist.cell_of(pin)) <= Cell_types::output_port_type; };
+  absl::flat_hash_map<uint32_t, Output_stage> result;
+  for (const auto& at : netlist.ports()) {
+    const auto load = loads.find(at.name);
+    if (at.input || at.internal || load == loads.end()) {
+      continue;
+    }
+    const auto net = netlist.net_of(netlist.first_pin(at.cell));
+    const auto driver = net == no_index ? no_index : netlist.driver_of(net);
+    if (driver == no_index || port(driver) || net >= data.caps.size() || !data.caps[net] || (net < data.reset.size() && data.reset[net])
+        || std::ranges::all_of(netlist.sinks_of(net), port)) {
+      continue;
+    }
+    if (const auto stage = output_stage(netlist.types(), netlist.type_of(netlist.cell_of(driver)), netlist.local_of(driver), strengths, load->second)) {
+      result.emplace(at.cell, *stage);
+    }
+  }
+  return result;
+}
+
+}  // namespace
 
 Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout_binding* fanout) {
   state_ = std::make_unique<State>();
@@ -1506,6 +1625,10 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   // before building its replacement and the transient indices before STA.
   s.bound = {};
   s.virtual_data_limits = {};
+  s.trees.reset();
+  s.outputs.clear();
+  s.plans = inputs.virtual_data_limits && !inputs.virtual_input_buffer.empty() && inputs.virtual_order == Tree_order::shield && !inputs.placed
+            && !inputs.wire.places;
   if (reload) {
     s.types = cell_types(inputs, &s.units);
   }
@@ -1516,17 +1639,22 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
     if (inputs.virtual_data_limits) {
       s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *binding);
     }
+    if (s.plans) {
+      s.trees = Tree_plan::read(top, s.bound, *binding);
+    }
     if (inputs.wire.places) {
       s.bound.cell_place = cell_places(s.bound, *inputs.wire.places);
     }
     s.placed = inputs.placed ? std::make_unique<Placed_wires>(s.bound, inputs.placed) : nullptr;
   }
+  const bool clock_tree = inputs.physical_clock_tree || inputs.clock_plan;
   {
     const Bound_names names(s.bound);
     auto& reading = inputs.library_cache ? inputs.library_cache->sdc : s.sdc;
-    s.constraints = resolve(*reading.read(inputs.sdc_text, s.units, *s.bound.netlist, &names), *s.bound.netlist, &names);
+    s.constraints = resolve(*reading.read(inputs.sdc_text, s.units, *s.bound.netlist, &names), *s.bound.netlist, &names, clock_tree);
   }
-  complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
+  complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff,
+                       clock_tree);
   if (inputs.physical_clock_tree) {
     for (auto& clock : s.constraints.clocks) {
       clock.propagated = true;
@@ -1553,40 +1681,56 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   } else if (!s.setup_periods.empty()) {
     complete_clock_phases(s.constraints, *s.bound.netlist);
   }
-  s.requested = s.constraints;
-  set_setup_periods(s.constraints, s.setup_periods);
-  s.options.predict_gate_insertion = inputs.predict_gate_insertion && !s.clock_plan;
-  s.options.clock_fanout = inputs.clock_fanout;
-  s.options.critical_targets = inputs.critical_targets;
-  s.wire = inputs.wire;
   if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {
     s.virtual_input_type = s.types->find(inputs.virtual_input_buffer);
     if (inputs.virtual_data_limits && s.virtual_input_type == no_index) {
       throw std::runtime_error("virtual buffer absent from timing library");
     }
     s.virtual_input_fanout = inputs.virtual_input_fanout;
-    s.virtual_deadline = inputs.virtual_deadline;
+    s.virtual_order = inputs.virtual_order;
     for (const auto& name : inputs.virtual_input_strengths) {
       if (const auto type = s.types->find(name); type != no_index) {
         s.virtual_input_strengths.push_back(type);
       }
     }
   }
+  if (s.plans && inputs.virtual_outputs) {
+    s.outputs = output_stages(*s.bound.netlist, s.constraints, s.virtual_data_limits, s.virtual_input_strengths);
+    absl::flat_hash_map<std::string_view, const Output_stage*> stages;
+    for (const auto& port : s.bound.netlist->ports()) {
+      if (const auto* stage = port.input ? nullptr : output_stage(port.cell)) {
+        stages.emplace(port.name, stage);
+      }
+    }
+    for (auto& output : s.constraints.outputs) {
+      if (const auto at = stages.find(output.port); at != stages.end()) {
+        output.load_ff = at->second->input_ff;
+        output.delay_ps += at->second->delay_ps;
+      }
+    }
+  }
+  s.requested = s.constraints;
+  set_setup_periods(s.constraints, s.setup_periods);
+  s.options.predict_gate_insertion = inputs.predict_gate_insertion && !s.clock_plan;
+  s.options.clock_fanout = inputs.clock_fanout;
+  s.options.critical_targets = inputs.critical_targets;
+  s.wire = inputs.wire;
   evaluate(adjust);
 }
 
 Synth_timing::~Synth_timing() = default;
 
-void Synth_timing::evaluate(const Wire_adjust& adjust) {
+void Synth_timing::evaluate(const Wire_adjust& adjust, std::span<const uint8_t> retired) {
   auto& s = *state_;
   s.engine.reset();  // the engine of the netlist before the edits
   s.bound.netlist->commit_edits();
   s.engine = std::make_unique<Engine>(*s.bound.netlist, s.constraints, s.options);
   Wire_model wire;
   s.wire_regions.reset();
+  std::vector<Wire_model::Virtual_tree::Region> regions;
   if (s.wire.active()) {
-    Star_estimate star(*s.bound.netlist, s.wire, s.bound.cell_context, s.bound.cell_place);
-    wire = star_wire(*s.bound.netlist, s.wire, star);
+    Star_estimate star(*s.bound.netlist, s.wire, s.bound.cell_context, s.bound.cell_place, retired);
+    wire = star_wire(*s.bound.netlist, s.wire, star, s.virtual_input_type != no_index ? &regions : nullptr);
     s.wire_regions = star.regions();
     if (s.placed) {
       s.placed->apply(wire);
@@ -1613,15 +1757,21 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
         wire.virtual_fanout = data.fanout_by_type;
         wire.virtual_strengths = s.virtual_input_strengths;
         wire.virtual_inverters = data.inverters;
-        wire.virtual_deadline = s.virtual_deadline;
+        wire.virtual_order = s.virtual_order;
       }
       wire.net_virtual[net] = {s.virtual_input_type,
                                limit,
                                true,
                                net < data.boundary.size() ? data.boundary[net] : 0u,
                                net < data.pair_entry.size() ? data.pair_entry[net] : Wire_model::Virtual_tree::Entry::plain,
-                               net < data.reset.size() && data.reset[net]};
+                               net < data.reset.size() && data.reset[net],
+                               net < regions.size() ? regions[net] : Wire_model::Virtual_tree::Region{}};
     }
+  }
+  if (s.trees && !wire.net_virtual.empty()) {
+    wire.virtual_choice = s.trees->choice;
+    wire.virtual_direct = s.trees->direct;
+    wire.virtual_reorder = s.reorder;
   }
   if (adjust) {
     adjust(s.bound, wire);
@@ -1633,6 +1783,60 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
     s.engine->set_wire(std::move(wire));
   }
   s.engine->evaluate();
+}
+
+const Output_stage* Synth_timing::output_stage(uint32_t port_cell) const {
+  const auto at = state_->outputs.find(port_cell);
+  return at == state_->outputs.end() ? nullptr : &at->second;
+}
+
+bool Synth_timing::plans_trees() const { return state_->plans; }
+
+const Tree_plan* Synth_timing::tree_plan() const { return state_->trees ? &*state_->trees : nullptr; }
+
+void Synth_timing::use_trees(std::optional<Tree_plan> plan) { state_->trees = std::move(plan); }
+
+void Synth_timing::keep_trees() {
+  if (auto& s = *state_; s.plans) {
+    s.trees = Tree_plan::of(*s.engine, *s.bound.netlist);
+  }
+}
+
+void Synth_timing::order_trees(const Wire_adjust& adjust, std::span<const uint8_t> retired) {
+  auto& s = *state_;
+  if (!s.plans) {
+    return;
+  }
+  if (!s.trees) {
+    keep_trees();
+  }
+  s.reorder = true;
+  evaluate(adjust, retired);
+  s.reorder = false;
+  keep_trees();
+}
+
+bool Synth_timing::improve_trees(const Wire_adjust& adjust, std::span<const uint8_t> retired) {
+  auto& s = *state_;
+  if (!s.trees) {
+    return false;
+  }
+  const auto slack = [&] { return std::pair{s.engine->wns(), s.engine->tns()}; };
+  const auto before = *s.trees;
+  const auto had = slack();
+  order_trees(adjust, retired);
+  if (slack() > had) {
+    return true;
+  }
+  s.trees = before;
+  evaluate(adjust, retired);
+  return false;
+}
+
+void Synth_timing::store_trees(hhds::Graph& top, const Fanout_binding& binding) {
+  if (auto& s = *state_; s.trees) {
+    s.trees->store(top, s.bound, binding, *s.engine);
+  }
 }
 
 namespace {
@@ -1877,6 +2081,7 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.default_constraints = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
+  options.model = inputs.model;
   const auto engine_options = options.engine;
   Physical_ranker ranker(std::move(options));
   if (inputs.clock_audit) {
@@ -2242,7 +2447,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Uint64(inputs.virtual_input_fanout);
     w.Key("timed_as_trees");
     w.Uint64(timed.engine->virtual_tree_nets());
-    if (inputs.virtual_deadline) {
+    if (inputs.virtual_order != Tree_order::balanced) {
       // The most urgent loads of those trees, timed on the driver as the realization leaves them.
       w.Key("loads_on_root");
       w.Uint64(timed.engine->virtual_kept_sinks());
@@ -2292,7 +2497,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("time_unit_ps");
     w.Double(unit_div);
     const double scale = feedback.time_unit_ps / unit_div;
-    const auto pin_json = [&](std::string_view name, const livehd::timing::Feedback::Pin& pin) {
+    const auto pin_json = [&](const std::string& name, const livehd::timing::Feedback::Pin& pin) {
       w.StartObject();
       w.Key("pin");
       w.String(name.data(), static_cast<rapidjson::SizeType>(name.size()));
@@ -2341,6 +2546,12 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   }
   for (const auto& u : engine.report().unsupported) {
     w.String(u.c_str());
+  }
+  w.EndArray();
+  w.Key("approximated");
+  w.StartArray();
+  for (const auto& a : constraints.approximated) {
+    w.String(a.c_str());
   }
   w.EndArray();
   w.EndObject();

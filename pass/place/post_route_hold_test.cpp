@@ -166,14 +166,36 @@ TEST(PostRouteHold, IncompleteExtractionRetriesOnlyActiveFixesOnRestoredNets) {
     fixes[i].chain = {i};
   }
   const std::vector<size_t> frame_net{9, 21, 13, 12, 38};
-  const auto batch = smaller_hold_batch(fixes, trial, frame_net);
+  const auto batch = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction);
   ASSERT_EQ(batch.size(), 2u);
   EXPECT_EQ(batch[0].net, 38u);
   EXPECT_EQ(batch[0].chain, fixes[0].chain);
   EXPECT_EQ(batch[1].net, 13u);
   EXPECT_EQ(batch[1].chain, fixes[2].chain);
+  // A single critical sink may follow many less urgent shared launches.
+  fixes[1].need_ps = 40;  // removed to resolve a route conflict
+  fixes[4].need_ps = 35;
+  fixes[3].need_ps = 20;
+  const auto worst = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction);
+  ASSERT_EQ(worst.size(), 2u);
+  EXPECT_EQ(worst[0].net, 9u);
+  EXPECT_EQ(worst[1].net, 21u);
+  trial.fixes[4].nets = {"new_chain", "displaced"};
+  trial.fixes[3].over = {"coupled"};
+  const auto clean = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, {"displaced", "coupled"});
+  ASSERT_EQ(clean.size(), 2u);
+  EXPECT_EQ(clean[0].net, 38u);
+  EXPECT_EQ(clean[1].net, 13u);
+  trial.fixes[0].nets = {"displaced"};
+  const auto last = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction, {"displaced", "coupled"});
+  ASSERT_EQ(last.size(), 1u);
+  EXPECT_EQ(last.front().net, 13u);
+  const auto shared = smaller_hold_batch(fixes, trial, frame_net, Hold_retry::setup);
+  ASSERT_EQ(shared.size(), 2u);
+  EXPECT_EQ(shared[0].net, batch[0].net);
+  EXPECT_EQ(shared[1].net, batch[1].net);
   trial.fixes[2].active = trial.fixes[3].active = trial.fixes[4].active = false;
-  EXPECT_TRUE(smaller_hold_batch(fixes, trial, frame_net).empty());
+  EXPECT_TRUE(smaller_hold_batch(fixes, trial, frame_net, Hold_retry::extraction).empty());
 }
 
 TEST(PostRouteHold, AFailedNetTakesEveryFixThatMovedIt) {
@@ -277,7 +299,7 @@ TEST(PostRouteHold, LocalChainLeavesSetupLimitedSiblingOnItsOriginalDriver) {
       { "slow:D", 0, -20,  45, {0}},
       {"tight:D", 0, -80, 100, {0}}
   };
-  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {10, 10});
   ASSERT_EQ(fixes.size(), 1u);
   EXPECT_FALSE(fixes[0].shared);
   EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"slow:D"}));
@@ -294,7 +316,7 @@ TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
       {"d:D", 1, -2,  60, {1}},
       {"e:D", 2, -2,   5, {2}},
   };
-  Hold_plan_options opt;  // target 10 ps, setup margin 10 ps, min_share 2
+  Hold_plan_options opt{10, 10};  // target 10 ps, setup margin 10 ps, min_share 2
   const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
   // One shared chain on `in` (all four sinks, room 40 - 10 = 30 ps, need 18 ps: two small cells), one chain at d:D,
   // and none at e:D (5 ps of setup slack is below the margin).
@@ -323,7 +345,7 @@ TEST(PostRouteHold, ProtectedWiresAllowRepairsOnOtherNetsAlongThePath) {
       {"c", 0, -8, 100, {0}},
       {"d", 2, -8, 100, {0}}
   };
-  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {10, 10});
   ASSERT_EQ(fixes.size(), 2u);
   EXPECT_TRUE(fixes[0].shared);
   EXPECT_EQ(fixes[0].net, 1u);
@@ -333,6 +355,35 @@ TEST(PostRouteHold, ProtectedWiresAllowRepairsOnOtherNetsAlongThePath) {
   EXPECT_EQ(fixes[1].sinks, (std::vector<std::string>{"d"}));
 }
 
+TEST(PostRouteHold, AChainAtTheEndSpendsWhatTheSharedOneLeaves) {
+  // Two endpoints get a shared chain of 60 ps at `start`. The worst hold path of the third one starts elsewhere, but it lies behind
+  // `start` too: of its 120 ps of setup slack 60 are left, less the margin of 10.
+  const std::vector<Hold_net> nets{
+      {"start", {"u:A"}, {100}},
+      {"n0", {"a:D"}, {100}},
+      {"n1", {"b:D"}, {100}},
+      {"n2", {"c:D"}, {120}},
+      {"n3", {"d:D"}, {120}}
+  };
+  const std::vector<Hold_end> ends{
+      {"a:D", 1, -50, 100, {0}},
+      {"b:D", 2, -50, 100, {0}},
+      {"c:D", 3, -50, 120, {}},
+      {"d:D", 4, -50, 120, {}}
+  };
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {10, 10}, [](size_t start) {
+    return start == 0 ? std::vector<size_t>{0, 1, 2, 3} : std::vector<size_t>{};
+  });
+  ASSERT_EQ(fixes.size(), 3u);
+  EXPECT_TRUE(fixes[0].shared);
+  EXPECT_EQ(fixes[0].delay_ps, 60);
+  EXPECT_EQ(fixes[1].sinks, (std::vector<std::string>{"c:D"}));
+  EXPECT_EQ(fixes[1].room_ps, 50);
+  EXPECT_EQ(fixes[1].delay_ps, 50);
+  EXPECT_EQ(fixes[2].sinks, (std::vector<std::string>{"d:D"}));  // no path from `start` ends there
+  EXPECT_EQ(fixes[2].delay_ps, 60);
+}
+
 TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
   // No start information: the three failing sinks of net 0 share one chain at the endpoint side, g:A is not delayed.
   const std::vector<Hold_end> ends{
@@ -340,7 +391,7 @@ TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
       {"b:D", 0, -8,  90, {}},
       {"c:D", 0, -8,  80, {}},
   };
-  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {});
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {10, 10});
   ASSERT_EQ(fixes.size(), 1u);
   EXPECT_FALSE(fixes[0].shared);
   EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"a:D", "b:D", "c:D"}));
@@ -360,7 +411,7 @@ TEST(PostRouteHold, SharedStartsCompeteOnlyForStillUncoveredEndpoints) {
       {"c", 0, -5, 100, {0, 2, 3}},
       {"d", 0, -5, 100,       {3}}
   };
-  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {10, 10});
   ASSERT_EQ(fixes.size(), 2u);
   EXPECT_EQ(fixes[0].net, 1u);
   EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"a", "b"}));
@@ -373,9 +424,35 @@ TEST(PostRouteHold, ASingleEndpointPerStartIsNotShared) {
   const std::vector<Hold_end> ends{
       {"d:D", 1, -2, 60, {1}},
   };
-  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {});
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {10, 10});
   ASSERT_EQ(fixes.size(), 1u);
   EXPECT_FALSE(fixes[0].shared);
+}
+
+TEST(PostRouteHold, ANewSharedViolationTakesPriorityOverExtraMarginAfterStartRepair) {
+  const std::vector<Hold_net> nets{
+      {"launch",        {"g:A"},    {100}},
+      { "other",        {"g:B"},    {100}},
+      { "tight",        {"t:D"},      {5}},
+      {  "data", {"a:D", "b:D"}, {90, 90}}
+  };
+  std::vector<Hold_end> ends{
+      {"t:D", 2,   9,  5, {1}},
+      {"a:D", 3, -35, 90, {0}},
+      {"b:D", 3, -30, 90, {0}}
+  };
+  Hold_plan_options options{10, 10};
+  options.last_resort = true;
+  options.after_last_resort = true;
+  auto fixes = plan_post_route_hold(nets, ends, kCells, options);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_EQ(fixes[0].net, 0u);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"a:D", "b:D"}));
+  ends[0].hold_ps = -1;
+  fixes = plan_post_route_hold(nets, ends, kCells, options);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_TRUE(fixes[0].last_resort);
+  EXPECT_EQ(fixes[0].net, 1u);
 }
 
 TEST(PostRouteHold, AStartNetServesOneEndpointAsTheLastResort) {
@@ -387,8 +464,8 @@ TEST(PostRouteHold, AStartNetServesOneEndpointAsTheLastResort) {
       { "lone",        {"k:A"},     {60}}
   };
   const Hold_end no_room{"e:D", 1, -8, 5, {0}};
-  EXPECT_TRUE(plan_post_route_hold(nets, {no_room}, kCells, {}).empty());
-  Hold_plan_options last;
+  EXPECT_TRUE(plan_post_route_hold(nets, {no_room}, kCells, {10, 10}).empty());
+  Hold_plan_options last{10, 10};
   last.last_resort = true;
   auto fixes = plan_post_route_hold(nets, {no_room}, kCells, last);
   ASSERT_EQ(fixes.size(), 1u);
@@ -440,7 +517,7 @@ TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
       {"d:D", 1,  -2, 60, {}},
       {"a:D", 0, -40, 99, {}},
   };
-  Hold_plan_options opt;
+  Hold_plan_options opt{10, 10};
   opt.max_cells = 3;
   const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
   // a:D needs 50 ps: the cheapest chain is five small cells (5 um2 against 6 for two slow ones), over the cap of 3, so
@@ -459,6 +536,14 @@ TEST(PostRouteHold, DeficitBeyondTheLongestChainIsUnfixable) {
   EXPECT_FALSE(hold_deficit_unfixable(-170.7, 10, 16, 14.83));
   EXPECT_TRUE(hold_deficit_unfixable(-708.2, 10, 16, 14.83));
   EXPECT_FALSE(hold_deficit_unfixable(-5000, 10, 16, 0));  // no estimate: never skipped
+}
+
+TEST(PostRouteHold, SetupFloorScalesWithTheCriticalPath) {
+  EXPECT_DOUBLE_EQ(hold_setup_floor(-282.26, 10, 0.0025, 1032.26), -282.26 - 0.0025 * 1032.26);
+  EXPECT_DOUBLE_EQ(hold_setup_floor(35, 10, 0.0025, 715), 10 - 0.0025 * 715);
+  EXPECT_DOUBLE_EQ(hold_setup_floor(-14.51, 10, 0.0025, 214.51), -14.51 - 0.0025 * 214.51);
+  EXPECT_DOUBLE_EQ(hold_setup_floor(-5, 10, 0.0025, 0), -5);
+  EXPECT_DOUBLE_EQ(hold_setup_floor(-5, 10, 0, 500), -5);
 }
 
 TEST(PostRouteHold, RoundStallsOnlyWhenBothGainsAreSmall) {

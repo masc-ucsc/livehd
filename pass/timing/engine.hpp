@@ -19,6 +19,8 @@
 
 #include "core/wire_estimate.hpp"
 #include "netlist.hpp"
+#include "pi_response.hpp"
+#include "window.hpp"
 
 // The propagation of the fast timing engine: arrival and slew forward, required
 // time backward, for every Liberty corner in one walk of the levelized pins, in
@@ -29,10 +31,11 @@
 // primary inputs with an input delay and a transition; primary outputs with an
 // output delay and a load. Cell delay and output slew come from the NLDM tables
 // at the input slew and the total load of the net (pin capacitances plus wire
-// capacitance, no effective capacitance); rise and fall are kept apart. A wire
-// contributes an optional delay and slew term per sink, a load per net
-// (Wire_model; no_index means zero wire). Everything it does not time is listed
-// in Report::unsupported.
+// capacitance); with Timing_model::effective_load the driver of a solved wire
+// sees the effective part of it (pi_response.hpp). Rise and fall are kept
+// apart. A wire contributes an optional delay and slew term per sink, a load
+// per net (Wire_model; no_index means zero wire). Everything it does not time
+// is listed in Report::unsupported.
 //
 // What it computes: per pin, per corner and transition, the late arrival, slew
 // and required time; the early arrival and slew on the hold corner; the
@@ -59,6 +62,13 @@ struct Clock {
   uint32_t master = no_index; // Generated clock whose physical insertion starts
                               // on this master.
   std::optional<float> high_ps{};  // SDC waveform, default half-period
+  // Early rise/fall, late rise/fall. Propagated insertion replaces only the ideal network component.
+  std::array<float, 4> source_latency{}, network_latency{};
+  // The edges with a source latency of their own, also one of 0: a propagated generated clock starts there. On its other edges
+  // the source latency is that of the master, which its pins get through the clock path.
+  std::array<bool, 4> source_given{};
+  // The explicit latency at a register or a memory. A tree has its delay in place of the network latency.
+  [[nodiscard]] float latency(unsigned edge, bool tree) const { return source_latency[edge] + (tree || propagated ? 0.f : network_latency[edge]); }
 };
 struct Input_delay {
   std::string port, clock; // an empty clock is the first one
@@ -171,6 +181,9 @@ struct Constraints {
   // Items the constraint reader could not honor; copied into the report so that
   // nothing is dropped silently.
   std::vector<std::string> unsupported;
+  // Items it honors in a simpler form. The report lists them as well, but no
+  // step stops for them.
+  std::vector<std::string> approximated;
   Clock_derates clock_derates;
   std::map<uint32_t, std::array<float, 4>>
       sink_latencies; // NaN for an unspecified edge/analysis.
@@ -178,10 +191,35 @@ struct Constraints {
   bool has_absolute_setup =
       false; // A set_max_delay stays fixed when a clock period changes.
   [[nodiscard]] std::optional<float> single_full_cycle_period() const;
+  // The one period that every setup check has, also with several clocks.
+  [[nodiscard]] std::optional<float> common_full_cycle_period() const;
   // The period of the only clock, whichever of its edges the registers use. Empty
   // with several clocks.
   [[nodiscard]] std::optional<float> single_period() const;
 };
+// Which loads of a virtual buffer tree stay on its driver, where they see no level of it: what the realization of the trees does.
+enum class Tree_order : uint8_t {
+  balanced,  // none
+  slots,     // the most urgent ones, as far as the first branches leave slots: a tree that is built into the netlist
+  shield,    // the most urgent ones, next to the first branches or to one stage that carries all the others: a tree that a
+             // placement builds. A net on the critical paths may get such a stage without needing a tree
+};
+
+// Tree_order::shield: what is on the driver next to the loads that stay there. Stored with a netlist, so the numbers stay.
+enum class Tree_root : uint8_t {
+  open = 0,      // the faster one
+  branches = 1,  // the first branches
+  stage = 2,     // one stage, which carries all the others
+  added = 3,     // the same in a net that needs no tree
+};
+// What was decided about the tree of a net. The rest of its plan follows from this, the loads on the driver and the netlist.
+struct Tree_choice {
+  Tree_root root = Tree_root::open;
+  uint8_t width = 0;   // the loads of a stage, when fewer than the cap allows are faster. 0: as many levels as the cap asks for, evenly filled
+  float spare_ps = 0;  // slack that the tree gave to its area
+  bool operator==(const Tree_choice &) const = default;
+};
+
 // Interconnect, from the wire trees of step D. Empty vectors are zero.
 struct Wire_model {
   std::vector<float> net_cap_ff; // [net * corners + corner]
@@ -195,6 +233,12 @@ struct Wire_model {
   // into a resistance, so an edit of a load moves it as it moves an estimated one.
   static constexpr float from_delay = -1;
   std::vector<float> sink_res_kohm;
+  // Solved nets with Timing_model::effective_load: how much of the load is at the driver, and the resistance in front of the
+  // rest, whatever the rest is by then (pi_response.hpp). Empty, or no resistance: the driver sees the whole load.
+  std::vector<float> near_cap_ff, far_res_kohm;  // [net * corners + corner]
+  // Solved nets: how much earlier the edge is at a sink when every pin of the net has the smallest capacitance of its range,
+  // [pin * corners + corner]. Empty when no pin of the library has a range.
+  std::vector<float> sink_spread_ps;
   physical::Wire_sharing sharing;
   // Virtual buffer trees (placement, synth.place.virtual_buffers): a net whose
   // driver stands for a synthesis fanout tree that placement has not rebuilt
@@ -213,13 +257,25 @@ struct Wire_model {
     enum class Entry : uint8_t { plain, paired, mux_bank };
     Entry entry = Entry::plain;
     bool reset = false;
+    // Of an unplaced net: what `estimate` needs for the wire of another number of readers among the same cells. A realized tree consists
+    // of such nets. No area: the metal of a stage goes by its share of the loads.
+    struct Region {
+      float endpoint_um2 = 0, spread_um2 = 0;
+      physical::Net_reach reach = physical::Net_reach::color;
+    };
+    Region region = {};
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
+  std::shared_ptr<const physical::Unplaced_wire> estimate;
   std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
-  // Time each tree with its most urgent sinks on the root, as the realization
-  // builds it: evaluate() times the balanced trees, orders the sinks of each by
-  // their required times, and times the design again.
-  bool virtual_deadline = false;
+  // Other than balanced: evaluate() times the balanced trees, orders the sinks
+  // of each by their required times, and times the design again.
+  Tree_order virtual_order = Tree_order::balanced;
+  // The trees to go on with: the choice of each net, and the loads that stay on their drivers [pin]. evaluate() keeps them, whatever the
+  // slacks are, or starts from them with `virtual_reorder`. Without choices it starts from the balanced trees.
+  std::vector<Tree_choice> virtual_choice;
+  std::vector<uint8_t> virtual_direct;
+  bool virtual_reorder = false;
   // Crosstalk (si.hpp, synth.route.timing_si): per net, the capacitance added
   // to its late (setup) load and to its early (hold) load on top of net_cap_ff,
   // in every corner: the coupling to its routed neighbours rescaled by their
@@ -239,8 +295,8 @@ struct Wire_model {
 };
 
 struct Critical_target_policy {
-  double window_percent = 10;
-  double max_cell_percent = 10;
+  double window_percent = kDefaultWindowPercent;
+  double max_cell_percent = kDefaultMaxCellPercent;
   bool include_violations = false;
   bool record_arcs = false;
   bool size_explicit_cells = false;  // rank named Liberty instances for sizing, without granting structural edits
@@ -357,8 +413,8 @@ public:
   // timing is stale until the next rank() or evaluate(). Ends an edit session.
   void set_si_caps(std::vector<float> late_ff, std::vector<float> early_ff);
   [[nodiscard]] const Wire_model &wire() const { return wire_; }
-  // From the driver of its net to a sink, without a virtual tree.
-  [[nodiscard]] float wire_delay(uint32_t pin, size_t corner) const;
+  // From the driver of its net to a sink, without a virtual tree. Early: with the smallest capacitances of the pins.
+  [[nodiscard]] float wire_delay(uint32_t pin, size_t corner, bool early = false) const;
   [[nodiscard]] const Constraints &constraints() const { return constraints_; }
   // Setup only: late walk, endpoint slacks and optional setup targets. Legacy
   // pin slacks can read rebased requirements. Setup targets always use true
@@ -504,18 +560,33 @@ public:
     uint32_t branch = 0;        // loads of each stage
     bool isolated = false; // one buffer between the driver and the first stage
     bool packed = false;  // use spare slots at each depth for direct loads
+    uint32_t levels = 0;  // without the isolating one
   };
   [[nodiscard]] Planned_tree planned_tree(uint32_t net) const {
-    return virtual_net(net) ? Planned_tree{virt_buffer_[net],
-                                           virt_branch_[net],
-                                           virt_isolated_[net] != 0, virt_packed_[net] != 0}
+    return virtual_net(net) ? Planned_tree{virt_buffer_[net], virt_branch_[net], virt_isolated_[net] != 0, virt_packed_[net] != 0,
+                                           static_cast<uint32_t>(virt_levels_[net] - virt_isolated_[net])}
                             : Planned_tree{};
   }
   // Bound a wider branch by its heaviest pin and the planned buffer's
   // Liberty limits. The caller supplies the effective fanout limit.
   [[nodiscard]] uint32_t packed_branch_limit(uint32_t net, uint32_t limit) const;
+  // What was decided about that tree. A plain choice for a net without one.
+  [[nodiscard]] Tree_choice tree_choice(uint32_t net) const { return virtual_net(net) ? virt_choice_[net] : Tree_choice{}; }
   // Sinks the deadline order left on the roots of their trees.
   [[nodiscard]] size_t virtual_kept_sinks() const { return virt_kept_count_; }
+  [[nodiscard]] bool virtual_root_sink(uint32_t sink) const { return sink < virt_kept_.size() && virt_kept_[sink]; }
+  // The same without the local loads of a crossing, which have no choice.
+  [[nodiscard]] bool chosen_root_sink(uint32_t sink) const {
+    return virtual_root_sink(sink) && !(sink < wire_.virtual_local.size() && wire_.virtual_local[sink]);
+  }
+  // The load of the predicted last stage for a receiver behind the tree.
+  [[nodiscard]] float virtual_leaf_load_ff(uint32_t net, size_t corner) const {
+    if (!virtual_net(net)) {
+      return net_load_ff(net, corner);
+    }
+    const auto level = virt_levels_[net];
+    return virt_stage_[(static_cast<size_t>(net) * corners_ + corner) * virtual_slots + virtual_slot(level, level)].load;
+  }
   [[nodiscard]] size_t virtual_tree_nets() const {
     return static_cast<size_t>(std::ranges::count_if(
         virt_levels_, [](uint8_t levels) { return levels != 0; }));
@@ -616,6 +687,18 @@ public:
   // Serial incremental timing only. Charge rolled-back trials too. Full
   // evaluate() sweeps have their own fixed schedule outside this counter.
   [[nodiscard]] uint64_t edit_work() const { return edit_work_; }
+  // Serial edit work, including rejected trials. Full and parallel walks do not touch these counters.
+  struct Tree_work {
+    uint64_t reused = 0, hits = 0, misses = 0, lookups = 0, stage_hits = 0;
+    void add(const Tree_work &other) {
+      reused += other.reused;
+      hits += other.hits;
+      misses += other.misses;
+      lookups += other.lookups;
+      stage_hits += other.stage_hits;
+    }
+  };
+  [[nodiscard]] Tree_work tree_work() const { return tree_work_; }
   [[nodiscard]] size_t mark();
   // Check the changed setup endpoints of a speculative edit. A failing
   // endpoint keeps its achieved slack. Positive margins stop at the guard.
@@ -654,8 +737,13 @@ public:
   // Replace the wire of a net: its capacitance per corner, and for each listed
   // sink pin its delay and slew per corner ([pin][corner]) and its resistance
   // (Wire_model::sink_res_kohm, none when empty). Sinks not listed keep theirs.
+  // `solved` is what only the solution of its tree tells. The net has none of it without one.
+  struct Solved_wire {
+    std::span<const float> near_cap_ff, far_res_kohm;  // [corner]
+    std::span<const float> spread_ps;                  // [pin][corner], or empty: no ranges
+  };
   void set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins, std::span<const float> delay_ps,
-                    std::span<const float> slew_ps, std::span<const float> res_kohm = {});
+                    std::span<const float> slew_ps, std::span<const float> res_kohm = {}, const Solved_wire &solved = {});
   // A new combinational cell of `type` (not a flip-flop), without connections:
   // connect its inputs with set_net, in any order, before its output. Returns
   // its index.
@@ -673,7 +761,7 @@ public:
   // and the netlist is unchanged except for the keys of new pins (the caller
   // rolls back, or evaluates from scratch). Returns the net.
   uint32_t set_net(uint32_t driver, std::span<const uint32_t> sinks, std::span<const float> cap_ff, std::span<const float> delay_ps,
-                   std::span<const float> slew_ps, std::span<const float> res_kohm = {});
+                   std::span<const float> slew_ps, std::span<const float> res_kohm = {}, const Solved_wire &solved = {});
   // Group the edits until the next query: without it each edit call propagates
   // the one before it. The caller may set it only while the edits of a group
   // leave every pin with a place in the order (add_cell and set_net do).
@@ -693,8 +781,10 @@ public:
   // urgent sinks evaluate() kept on a root stay there, new ones join the tree).
   // Off, such a net keeps the plan of its old sinks.
   void replan_edited_trees(bool on) { replan_edits_ = on; }
-  // Give `net` the tree options of another net, whose driver it replaces.
-  void inherit_tree(uint32_t net, uint32_t from);
+  // Give a new net the tree options of another one, and with `choice`, for a driver that takes its loads, what was decided about its tree.
+  void inherit_tree(uint32_t net, uint32_t from, bool choice);
+  // A load of an edit takes the place of one that stays on the driver of its tree. Call it before set_net.
+  void keep_on_driver(uint32_t sink);
   // Number of clock pins reevaluated by the most recent clock-subtree edit.
   [[nodiscard]] size_t last_clock_edit_pins() const { return clock_edit_pins_; }
   // Propagate the pending edits; every query below does it first.
@@ -714,6 +804,13 @@ public:
   [[nodiscard]] float
   wns(); // worst endpoint slack over the setup corners, +inf without endpoints
   [[nodiscard]] float tns(); // sum of the negative endpoint slacks
+  // The longest clock period, plus what the worst path of the last evaluate() misses its requirement by. Limits on a change of a
+  // delay are shares of it: they mean the same on every design and technology.
+  [[nodiscard]] float longest_path_ps() const;
+  // The critical path delay (core/critical_path.hpp): what the worst setup check
+  // allows, whether a clock or set_max_delay gives it, less its slack. 0 without
+  // a check.
+  [[nodiscard]] float critical_path_ps();
   // The same sum against a limit: how far the endpoints at or below `limit_ps`
   // of slack are below it, as a negative total (tns() is tns_below(0)). An edit
   // that leaves it unchanged moved no endpoint to or further below the limit.
@@ -874,6 +971,8 @@ private:
   void dirty_clock(uint32_t pin);
   [[nodiscard]] std::optional<float>
   scheduled_latency(uint32_t pin, unsigned transition, bool early) const;
+  // Which latency of its clock (Clock::source_latency) a transition of a clock pin has: that of the edge that arrives there.
+  [[nodiscard]] unsigned latency_edge(uint32_t pin, unsigned transition, bool early) const { return (early ? 0 : 2) + (transition ^ clock_inverted_[pin]); }
   float common_clock_credit(uint32_t early_pin, uint32_t late_pin,
                             size_t corner, unsigned early_edge,
                             unsigned late_edge) const;
@@ -882,6 +981,9 @@ private:
                            std::vector<Path_point> *path) const;
   bool clock_spread_ = false;
   std::vector<uint8_t> clock_has_children_;
+  // Union of setup credit searches since the last full endpoint walk.
+  // Keeping membership across rollback is conservative for both frames.
+  mutable std::vector<uint8_t> setup_credit_seen_;
   mutable std::vector<std::unordered_map<uint64_t, float>> clock_credit_cache_;
   std::vector<uint32_t> clock_index_, clock_sources_, clock_order_,
       clock_position_, dirty_clocks_;
@@ -896,6 +998,8 @@ private:
   // After another load on it: its sinks behind an estimated resistance have another wire delay.
   void push_wire(uint32_t net);
   void store_resistance(std::span<const uint32_t> sinks, std::span<const float> res_kohm);
+  void store_solved(uint32_t net, std::span<const uint32_t> sinks, const Solved_wire &solved);
+  void resize_solved(size_t nets);
   void seed_late();
   void forward_late();
   void seed_endpoints(bool rebased, bool refresh = false);
@@ -943,25 +1047,59 @@ private:
   [[nodiscard]] float net_load(uint32_t net, size_t corner, bool early) const;
   [[nodiscard]] std::array<float, 2>
   transition_loads(uint32_t net, size_t corner, bool early) const;
+  // The late load of a net as its driver sees it, or the one that makes the early edge at a sink: with the smallest pins there is
+  // less behind the resistance, in the proportion of the delays. No resistance: the net was not solved, and all of it is at the
+  // driver.
+  [[nodiscard]] Pi_load pi_load(uint32_t net, size_t corner, uint32_t early_sink = no_index) const;
+  // The delay of an arc into a net and the slew at its output, from the tables at this input slew. The load is the one of the edge.
+  // A missing slew table gives `no_slew`.
+  struct Edge_time {
+    float delay = 0, slew = 0;
+  };
+  [[nodiscard]] Edge_time gate_time(uint32_t delay_table, uint32_t slew_table, float input_slew, float load_ff, Pi_load net, size_t corner,
+                                    float no_slew = 0) const;
+  // The delay to a sink of the net and the slew there, for the slew at the driver.
+  [[nodiscard]] std::pair<float, float> wire_time(const Pi_load &net, size_t corner, float slew, float wire_delay_ps) const;
   // Virtual buffer trees (see Wire_model::Virtual_tree).
   void plan_virtual_trees();
   struct Virtual_plan {
     bool tree = false;
+    bool legal = false;                // some strength respects every limit
     float source_ps = 0, sink_ps = 0;  // the source alone; through every level
     uint32_t branch = 0;               // the most loads of a stage
   };
   Virtual_plan plan_virtual_tree(uint32_t net, bool replan, float spare_ps = 0);
   void total_virtual_trees();
-  bool order_virtual_trees();
+  void count_kept_sinks();
+  [[nodiscard]] bool keeps_tree(uint32_t net) const;
+  bool order_virtual_trees(bool more);
+  // What an order spends and asks for, all shares of the clock period or of the longest path.
+  struct Tree_limits {
+    float spare = 0;     // a load with more slack gives the rest to the area of its tree
+    float critical = 0;  // the slack of the nets that may get a stage for time alone
+    float stage = 0;     // what such a stage gains at least
+    float noise = 0;
+  };
+  // One load of a tree. `behind`: from the driver to it, as last timed.
+  struct Tree_load {
+    float slack = 0;
+    uint32_t pin = 0;
+    float behind = 0;
+  };
+  [[nodiscard]] Tree_limits tree_limits() const;
+  bool relax_tree(uint32_t net, const Tree_limits &limits);
+  bool fill_tree(uint32_t net, const Tree_limits &limits, std::vector<Tree_load> &loads);
+  bool shield_tree(uint32_t net, const Tree_limits &limits, std::vector<Tree_load> &loads);
+  bool reorder_tree(uint32_t net, const Tree_limits &limits, std::vector<Tree_load> &loads);
+  void drop_tree(uint32_t net);
+  void tree_loads(uint32_t net, std::vector<Tree_load> &loads) const;
+  [[nodiscard]] const Arc *drive_arc(uint32_t driver) const;
   [[nodiscard]] bool virtual_net(uint32_t net) const {
     return net < virt_levels_.size() && virt_levels_[net] != 0;
   }
   // Delay and slew from the root's output to a sink through the planned stages;
   // `slew` is the root's output slew.
-  [[nodiscard]] std::pair<float, float> virtual_sink(uint32_t net,
-                                                     uint32_t sink,
-                                                     size_t corner, unsigned t,
-                                                     float slew) const;
+  [[nodiscard]] std::pair<float, float> virtual_sink(uint32_t net, uint32_t sink, size_t corner, unsigned t, float slew, Tree_work *work = nullptr) const;
   [[nodiscard]] float virtual_delay(uint32_t net, uint32_t sink, size_t slot,
                                     unsigned t, float slew) const;
   // From the driver of a net to a sink, for the transition that leaves the driver.
@@ -1027,17 +1165,20 @@ private:
   std::vector<uint32_t> virt_branch_; // [net] loads of each stage
   std::vector<uint8_t> virt_kept_;     // [pin] 1: a sink kept on the root of
                                        // its tree; empty: none
+  std::vector<Tree_choice> virt_choice_;  // [net] a later plan of the net keeps it
   size_t virt_kept_count_ = 0;
-  bool virt_ordered_ = false;          // the deadline order ran for this wire model
+  bool virt_ordered_ = false;          // the trees of this wire model have their order
   Roomy<float> virt_delay_;            // [index(pin, slot, t)] the tree delay a
                                        // sink's arrival used; NaN: none
   // What a driver of a stage sees, and how much of that the resistance on the way to one of its loads charges (Wire_sharing).
   struct Virtual_stage {
     float load = 0, behind = 0;
+    float way = 0;  // the resistance to one of them over that to a load of the whole net. 0: the stages share the latter
   };
   std::vector<Virtual_stage> virt_stage_;  // [(net * corners + corner) * virtual_slots + virtual_slot(stage)]
   std::vector<float> direct_behind_;       // [net * corners + corner] the same share in the net without its tree
   std::vector<const Ramp_curve*> ramp_;  // [corner] what a wire makes of the transition of its driver
+  std::vector<const Pi_response *> pi_;  // [corner] the same for solved wires, and what they hide from the driver; empty without any
   std::vector<Electrical_pin> electrical_pins_;
   std::vector<uint32_t> port_input_; // per cell: the index of its input
                                      // constraint, no_index without one
@@ -1082,6 +1223,9 @@ private:
     wire_delay,
     wire_slew,
     wire_res,
+    wire_near,
+    wire_far,
+    wire_spread,
     behind,
     endpoint_required,
     endpoint_slack,
@@ -1091,6 +1235,7 @@ private:
     grow_cells,
     grow_nets,
     virtual_plan,
+    virtual_kept,
     key
   };
   struct Undo {
@@ -1104,7 +1249,9 @@ private:
   // and rollback never need to invalidate or journal these entries.
   struct Arc_sample {
     uint32_t delay_table = no_index, slew_table = no_index;
-    float input_slew = 0, load = 0, delay = 0, output_slew = 0;
+    float input_slew = 0;
+    Pi_load load;
+    Edge_time time;
   };
   std::vector<Arc_sample> edit_samples_;
   bool journal_on_ = false, detailed_edits_ = false;
@@ -1131,12 +1278,21 @@ private:
   std::vector<uint32_t> fwd_group_, bwd_group_; // dirty pins of an open group
                                                 // or deferred
   uint64_t edit_work_ = 0;
+  Tree_work tree_work_;
+  // The exact inputs to the two immutable Liberty tables, local to
+  // this engine. Only serial edit walks access this small direct map.
+  struct Stage_sample {
+    uint32_t delay_table = no_index, slew_table = no_index;
+    float slew = -1, load = -1, delay = 0, output = 0;
+  };
+  mutable std::vector<Stage_sample> stage_samples_;
   bool defer_required_ = false;
   bool stopped_ = false;  // stop_timing()
   void propagate(bool backward, uint64_t through = unset_key);
   struct Virtual_undo {
     Wire_model::Virtual_tree options;
     uint8_t levels, isolated, packed;
+    Tree_choice choice;
     uint32_t buffer, cells, branch;
     std::vector<Virtual_stage> stage;
     std::vector<float> direct_behind;
@@ -1148,7 +1304,15 @@ private:
   void save_virtual(uint32_t net);
   void keep_direct(uint32_t net);
   [[nodiscard]] float way_resistance(uint32_t net, uint32_t sink, size_t corner) const;
+  [[nodiscard]] float root_wire(uint32_t net, uint32_t sink) const;
   [[nodiscard]] Virtual_stage virtual_stage(double pins_ff, double metal_ff, double loads) const;
+  // Of a net with this many readers among the cells of an unplaced net: its metal and the resistance to a reader, over those of that net.
+  struct Wire_part {
+    size_t readers = 0;
+    double metal = 1, way = 1;
+  };
+  [[nodiscard]] Wire_part wire_part(uint32_t net, size_t readers) const;
+  [[nodiscard]] bool picks_widths(uint32_t net) const;
   void replan_tree(uint32_t net);
   void begin_group() {
     begin_edits();

@@ -15,7 +15,7 @@ std::vector<std::vector<size_t>> share_tie_cells(std::span<const Constant_input>
   std::map<std::tuple<std::string_view, int64_t, int64_t>, std::vector<size_t>> squares;
   for (size_t i = 0; i < inputs.size(); ++i) {
     const auto& input = inputs[i];
-    if (input.block.empty()) {
+    if (!input.placed) {
       groups.push_back({i});
     } else {
       squares[{input.block, int64_t(std::floor(input.x / window)), int64_t(std::floor(input.y / window))}].push_back(i);

@@ -17,6 +17,7 @@
 #include "core/hash_util.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/liberty/timing_model.hpp"
 #include "pass/route/route_tech.hpp"
 #include "rapidjson/document.h"
 
@@ -750,8 +751,24 @@ private:
     }
     return position_of_ && *position_of_ ? (*position_of_)(name) : std::nullopt;
   }
-  double pin_ff(const Pin& sink) const {
-    const auto name = master_name(sink.get_master_node());
+  const liberty::timing::Pin* model(const std::string& master, const std::string& pin) const {
+    if (options_.models) {
+      const auto& cells = options_.models->cells;
+      if (const auto cell = cells.find(master); cell != cells.end()) {
+        if (const auto input = cell->second.pins.find(pin); input != cell->second.pins.end()) {
+          return &input->second;
+        }
+      }
+    }
+    return nullptr;
+  }
+  double input_ff(const std::string& name, const std::string& pin) const {
+    if (const auto* p = model(name, pin)) {
+      const auto cap = std::max(p->capacitance_ff[0].value_or(0), p->capacitance_ff[1].value_or(0));
+      if (cap > 0) {
+        return cap;
+      }
+    }
     for (const auto* cells : {&lib_.buffers, &lib_.inverters}) {
       if (const auto it = cells->find(name); it != cells->end() && !it->second->input_capacitance_ff.empty() && it->second->input_capacitance_ff.front() > 0) {
         return it->second->input_capacitance_ff.front();
@@ -766,33 +783,58 @@ private:
   double load_of(const std::vector<Pin>& sinks, Box& box) const {
     double pins = 0;
     for (const auto& sink : sinks) {
-      pins += pin_ff(sink);
+      pins += input_ff(master_name(sink.get_master_node()), std::string(sink.get_pin_name()));
       if (const auto at = where(sink.get_master_node())) {
         box.add(*at);
       }
     }
+    // The capacitance and slew checks already reserve headroom for wire.
+    // Add estimated wire capacitance once there are sink positions.
     return pins + wire_ff(box, sinks.size());
   }
   // A cell carries a load comfortably up to half its capacitance limit (no limit stated: any load).
   static double comfort(const std::optional<double>& limit) { return limit && *limit > 0 ? *limit / 2 : std::numeric_limits<double>::infinity(); }
-  // The driver's output slew on a lumped load (10-90% of an RC step, 2.2 R C) stays within a share of the Liberty
-  // max_transition, so the sinks it reaches through the wire still meet the limit. Unstated data: no limit.
-  static bool slew_ok(double resistance_ohm, double max_transition_ps, double load_ff) {
+  // Budget a share of max_transition at the driver, leaving room for the wire.
+  // Use the characterized transitions of the driving arc. The delay slope
+  // alone can underestimate slew, especially for a flop driving a long branch.
+  bool slew_ok(const std::string& master, const std::string& input, const std::string& output, double resistance_ohm, double max_transition_ps,
+               double load_ff) const {
     constexpr double kShare = 0.6;
-    if (!(resistance_ohm > 0) || !(max_transition_ps > 0)) {
+    if (!(max_transition_ps > 0)) {
       return true;
     }
-    return 2.2 * resistance_ohm * load_ff * 1e-3 <= kShare * max_transition_ps;
+    const auto budget = kShare * max_transition_ps;
+    if (const auto* pin = model(master, output)) {
+      bool characterized = false;
+      for (const auto& arc : pin->arcs) {
+        if (arc.related_pin != input || !arc.unsupported.empty()) {
+          continue;
+        }
+        for (const auto& table : arc.slew) {
+          if (table) {
+            if (table->lookup({.input_slew_ps = budget, .output_load_ff = load_ff}) > budget) {
+              return false;
+            }
+            characterized = true;
+          }
+        }
+      }
+      if (characterized) {
+        return true;
+      }
+    }
+    return !(resistance_ohm > 0) || 2.2 * resistance_ohm * load_ff * 1e-3 <= budget;
   }
-  static bool fits(const liberty::Comb_cell& cell, double load) {
-    return load <= comfort(cell.max_capacitance_ff) && slew_ok(cell.resistance_ohm, cell.max_transition_ps.value_or(0), load);
+  bool fits(const liberty::Comb_cell& cell, double load) const {
+    return load <= comfort(cell.max_capacitance_ff)
+           && slew_ok(cell.name, cell.inputs.front(), cell.output, cell.resistance_ohm, cell.max_transition_ps.value_or(0), load);
   }
   bool flop_fits(const liberty::Dff_cell& cell, double limit, double load) const {
     if (load > comfort(limit > 0 ? std::optional{limit} : std::nullopt)) {
       return false;
     }
     const auto drive = lib_.flop_drive.find(cell.name);
-    return drive == lib_.flop_drive.end() || slew_ok(drive->second.first, drive->second.second, load);
+    return drive == lib_.flop_drive.end() || slew_ok(cell.name, cell.clk_pin, cell.q_pin, drive->second.first, drive->second.second, load);
   }
   const liberty::Comb_cell& sized(const std::vector<const liberty::Comb_cell*>& sizes, double load) const {
     for (const auto* cell : sizes) {
@@ -962,28 +1004,35 @@ private:
         sinks.push_back(leaf.sink);
       }
       ids[depth - 1][g] = identity_of(sinks);
-      double group_load = load_of(sinks, boxes[depth - 1][g]);
+      auto& group_box = boxes[depth - 1][g];
+      double group_load = load_of(sinks, group_box);
       {
-        const bool strongest
-            = invert ? fits(*lib_.inverter_sizes.back(), group_load) : flop_fits(*lib_.flop_sizes.back().first, lib_.flop_sizes.back().second, group_load);
+        // A flop directly driving distributed reset pins may have no stronger
+        // alternative. Before placement, reserve a pin-load's worth of wire
+        // when deciding whether it needs separate branches. Do not charge
+        // that reserve again when choosing strengths on the split branches.
+        const bool unplaced = !group_box.any() && sinks.size() > 1 && options_.models && options_.wire_ff_per_unit > 0;
+        const auto& [flop, limit] = lib_.flop_sizes.back();
+        const bool strongest = invert ? fits(*lib_.inverter_sizes.back(), group_load) : flop_fits(*flop, limit, unplaced ? 2 * group_load : group_load);
         leaf_parts[g] = drive_split(sinks, strongest);
         if (leaf_parts[g].size() > 1) {
           // The driver now carries one buffer per part, each in the middle of its sinks.
           Box centers;
+          double buffer_load = 0;
           for (const auto& part : leaf_parts[g]) {
             Box part_box;
-            (void)load_of(part, part_box);
+            const auto& buf = sized(lib_.buffer_sizes, load_of(part, part_box));
+            buffer_load += input_ff(buf.name, buf.inputs.front());
             if (part_box.any()) {
               centers.add(part_box.center());
             }
           }
-          group_load = double(leaf_parts[g].size()) * pin_ff_ + wire_ff(centers, leaf_parts[g].size());
+          group_load = buffer_load + wire_ff(centers, leaf_parts[g].size());
         }
       }
       if (invert) {
         leaf_inverter[g] = &sized(lib_.inverter_sizes, group_load);
-        const auto& in = leaf_inverter[g]->input_capacitance_ff;
-        loads[depth - 1][g] = in.empty() || in.front() <= 0 ? pin_ff_ : in.front();
+        loads[depth - 1][g] = input_ff(leaf_inverter[g]->name, leaf_inverter[g]->inputs.front());
       } else {
         loads[depth - 1][g] = group_load;
       }
@@ -994,15 +1043,18 @@ private:
       ids[k].assign(counts[k], hash_util::kFnv1a64_offset);
       for (size_t j = 0; j < counts[k]; ++j) {
         Box children;
+        double pins = 0;
         size_t n = 0;
         for (size_t c = j * r; c < std::min(counts[k + 1], (j + 1) * r); ++c, ++n) {
+          const auto& child = sized_flop(loads[k + 1][c]);
+          pins += input_ff(child.name, child.d_pin);
           ids[k][j] = hash_util::fnv1a64(std::format("{:x}|", ids[k + 1][c]), ids[k][j]);
           boxes[k][j].add(boxes[k + 1][c]);
           if (boxes[k + 1][c].any()) {
             children.add(boxes[k + 1][c].center());
           }
         }
-        loads[k][j] = double(n) * pin_ff_ + wire_ff(children, n);
+        loads[k][j] = pins + wire_ff(children, n);
       }
     }
     std::vector<Pin> previous;  // Q outputs of the level above
@@ -1508,7 +1560,8 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
                             .minted_centers = call.minted_centers,
                             .stage_ties = call.stage_ties,
                             .route_layers = call.route_layers,
-                            .urgent = call.urgent},
+                            .urgent = call.urgent,
+                            .models = call.models},
                            depth_of, placed_at.empty() ? Position_of{} : position_of);
   if (regroup && call.depth) {
     call.depth->clustered = true;

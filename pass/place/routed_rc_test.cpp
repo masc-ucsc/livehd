@@ -90,14 +90,14 @@ TEST(RoutedRc, PathWidthsUnionWithoutDoubleCounting) {
       {"M1", 20},
       {"M2", 40}
   };
-  f.net.wires[0].paths[2].taper_rule = "wide";
+  f.net.wires.edit()[0].paths[2].taper_rule = "wide";
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NEAR(rc.wire_length_um, 1, 1e-12);
   EXPECT_NEAR(capacitance(rc), 6, 1e-12);
   EXPECT_NEAR(resistance(rc), 15, 1e-12);
-  auto ordinary = f.net.wires[0].paths[2];
+  auto ordinary = f.net.wires.edit()[0].paths[2];
   ordinary.taper_rule.clear();
-  f.net.wires[0].paths.push_back(ordinary);
+  f.net.wires.edit()[0].paths.push_back(ordinary);
   EXPECT_EQ(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), rc);
 }
 TEST(RoutedRc, ClockNetRuleAndTaperUseTheirActualWidths) {
@@ -111,14 +111,14 @@ TEST(RoutedRc, ClockNetRuleAndTaperUseTheirActualWidths) {
   EXPECT_DOUBLE_EQ(capacitance(wide), 6);
   EXPECT_DOUBLE_EQ(resistance(wide), 15);
   // The same geometry can return to the LEF width on a tapered pin escape.
-  f.net.wires[0].paths[2].taper = true;
+  f.net.wires.edit()[0].paths[2].taper = true;
   const auto tapered = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_DOUBLE_EQ(capacitance(tapered), 3);
   EXPECT_DOUBLE_EQ(resistance(tapered), 16);
 }
 TEST(RoutedRc, OnlyExposedViaLengthAddsMetal) {
   Fixture f;
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M1", {},
        {},
        {Route_point{600, 100, {}}, Route_via{"via"}}
@@ -151,13 +151,13 @@ TEST(RoutedRc, OnlyExposedViaLengthAddsMetal) {
 TEST(RoutedRc, ALandingOfTwoViasCountsOnce) {
   Fixture f;
   f.add_m3();
-  f.net.wires[0].paths[2] = {
+  f.net.wires.edit()[0].paths[2] = {
       "M3", {},
        {},
        {Route_point{100, 100, 0}, Route_point{1100, 100, 0}}
   };
-  f.net.wires[0].paths[0].steps.emplace_back(Route_via{"upper"});
-  f.net.wires[0].paths[1].steps.emplace_back(Route_via{"upper"});
+  f.net.wires.edit()[0].paths[0].steps.emplace_back(Route_via{"upper"});
+  f.net.wires.edit()[0].paths[1].steps.emplace_back(Route_via{"upper"});
   auto rc = model();
   rc.layers["M3"] = {2, 3};
   rc.cut_resistance_ohm["V2"] = 7;
@@ -186,7 +186,7 @@ TEST(RoutedRc, ALandingOfTwoViasCountsOnce) {
                             {130, 150, 20}
   }));
   // A wire of the net covers a part of all of them.
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{100, 100, 0}, Route_point{140, 100, 0}}
@@ -207,7 +207,7 @@ TEST(RoutedRc, RealWireLengthAndViaResistance) {
 }
 TEST(RoutedRc, OverlappingPatchUsesUnionAndWidthDependentEstimate) {
   Fixture f;
-  auto& steps = f.net.wires[0].paths[2].steps;
+  auto& steps = f.net.wires.edit()[0].paths[2].steps;
   // A 0.2um section doubles in width; its resistance halves and its
   // area-equivalent effective capacitance doubles. No overlap is counted twice.
   steps.emplace_back(Route_rect{-650, -20, -450, 20});
@@ -231,8 +231,8 @@ TEST(RoutedRc, VerticalPatchUsesLayerDirection) {
   f.tech.layers["M2"].direction = "VERTICAL";
   f.fp.components[1].place.x = 0;
   f.fp.components[1].place.y = 1000;
-  f.net.wires[0].paths[1].steps[0] = Route_point{100, 1100, {}};
-  f.net.wires[0].paths[2].steps = {
+  f.net.wires.edit()[0].paths[1].steps[0] = Route_point{100, 1100, {}};
+  f.net.wires.edit()[0].paths[2].steps = {
       Route_point{100, 100, 0},
       Route_point{100, 1100, 0},
       Route_rect{-20, -650, 20, -450}
@@ -247,13 +247,13 @@ TEST(RoutedRc, VerticalPatchUsesLayerDirection) {
 }
 TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   Fixture f;
-  f.net.wires[0].paths[2].steps.emplace_back(Route_rect{-10, -20, 0, 20});
+  f.net.wires.edit()[0].paths[2].steps.emplace_back(Route_rect{-10, -20, 0, 20});
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NEAR(resistance(rc), 15.99, 1e-12);
   EXPECT_NEAR(capacitance(rc), 3.03, 1e-12);
   // A wire that stops short of the via centre but inside its landing pad is connected through the pad's metal: the
   // via joins the nearest centerline point with the pad's own resistance (0.005 um of M2) instead of failing.
-  f.net.wires[0].paths[2].steps = {
+  f.net.wires.edit()[0].paths[2].steps = {
       Route_point{ 100, 100, 0},
       Route_point{1095, 100, 0}
   };
@@ -263,7 +263,7 @@ TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   EXPECT_NEAR(capacitance(short_end), .995 * 3, 1e-9);
   // The landing of another via at the same place makes no second contact.
   f.add_m3();
-  f.net.wires[0].paths[1].steps.emplace_back(Route_via{"upper"});
+  f.net.wires.edit()[0].paths[1].steps.emplace_back(Route_via{"upper"});
   auto layers = model();
   layers.cut_resistance_ohm["V2"] = 7;
   size_t dropped = 0;
@@ -275,7 +275,7 @@ TEST(RoutedRc, JogOnTheSameWireAsTheViaIsNotASecondResistor) {
   Fixture f;
   // The M2 via landing at x=100 touches the vertical jog at x=115.
   // Its projected contact is already on the horizontal wire through the via.
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{115, 100, 0}, Route_point{115, 200, 0}}
@@ -289,7 +289,7 @@ TEST(RoutedRc, JogOnTheSameWireAsTheViaIsNotASecondResistor) {
 
   // Split the same connection at a width change. Keep both sections'
   // resistance and capacitance without adding a shortcut around them.
-  f.net.wires[0].paths[2].steps.emplace_back(Route_rect{-1000, -20, -996, 20});
+  f.net.wires.edit()[0].paths[2].steps.emplace_back(Route_rect{-1000, -20, -996, 20});
   const auto wide = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
   EXPECT_EQ(dropped, 0U);
   EXPECT_NEAR(capacitance(wide), 1.104 * 3, 1e-9);
@@ -297,7 +297,7 @@ TEST(RoutedRc, JogOnTheSameWireAsTheViaIsNotASecondResistor) {
 }
 TEST(RoutedRc, UnusualPatchesDoNotSilentlyLoseElectricalImpact) {
   Fixture f;
-  auto& steps = f.net.wires[0].paths[2].steps;
+  auto& steps = f.net.wires.edit()[0].paths[2].steps;
   // Twice the width of the wire, with its center beside that of the wire: metal of its own, joined through .01 um.
   steps.emplace_back(Route_rect{-650, -10, -450, 30});
   const auto beside = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
@@ -320,14 +320,14 @@ TEST(RoutedRc, SplitsAtThirdPinAndDeduplicatesMetal) {
   c.place.x = 500;
   f.fp.components.push_back(c);
   f.net.connections.push_back({"c", "A"});
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M1", {},
        {},
        {Route_point{600, 100, {}}, Route_via{"via"}}
   });
   auto access = pins();
   access.push_back({"c:A", "M1", 600, 100});
-  f.net.wires[0].paths.push_back(f.net.wires[0].paths[2]);
+  f.net.wires.edit()[0].paths.push_back(f.net.wires[0].paths[2]);
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", access, model());
   EXPECT_DOUBLE_EQ(rc.wire_length_um, 1);
   EXPECT_DOUBLE_EQ(capacitance(rc), 3);
@@ -350,7 +350,7 @@ TEST(RoutedRc, RotatedTerminalJoinsAStubToTheInteriorOfACrossingWire) {
   Fixture f;
   f.fp.terminals.push_back({.name = "q", .x = 1100, .y = 100, .orientation = Orientation::E, .status = Status::FIXED, .shapes = {{"M2", {-110, -10, 10, 10}}}});
   f.net.connections[1] = {"PIN", "q"};
-  auto& paths = f.net.wires[0].paths;
+  auto& paths = f.net.wires.edit()[0].paths;
   paths.erase(paths.begin() + 1);
   paths.back().steps.back() = Route_point{1200, 100, 0};
   paths.push_back({
@@ -386,7 +386,7 @@ TEST(RoutedRc, TerminalDriverJoinsViaAndWireOnlyOnItsOwnLayer) {
   Fixture f;
   f.fp.terminals.push_back({.name = "clk", .x = 100, .y = 100, .status = Status::PLACED, .shapes = {{"M1", {-10, -10, 110, 10}}}});
   f.net.connections[0] = {"PIN", "clk"};
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M1", {},
        {},
        {Route_point{200, 90, 0}, Route_point{200, 110, 0}}
@@ -407,7 +407,7 @@ TEST(RoutedRc, BranchLeavesThroughAWireCoveringThePinStrap) {
   f.tech.macros.at("cell").pins.at("A").shapes.push_back({
       "M2", {.14, .15, .18, .17}
   });
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{140, 160, 0}, Route_point{350, 160, 0}}
@@ -423,7 +423,7 @@ TEST(RoutedRc, WireBesideThePinStrapMeetsItAtItsMiddle) {
       "M2", {.14, .15, .18, .17}
   });
   // Its metal covers y 165 to 185 and only the side of the strap. It has no node there, at x 160.
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{100, 175, 0}, Route_point{350, 175, 0}}
@@ -449,17 +449,17 @@ TEST(RoutedRc, BranchLeavesThroughAnotherLandingOnTheSamePin) {
   pin.shapes.push_back({
       "M1", {.15, .09, .17, .11}
   });
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M1", {},
        {},
        {Route_point{160, 100, {}}, Route_via{"via"}}
   });
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{160, 100, 0}, Route_point{160, 300, 0}}
   });
-  f.net.wires[0].paths[2].steps = {
+  f.net.wires.edit()[0].paths[2].steps = {
       Route_point{ 100, 100, 0},
       Route_point{ 100,  40, 0},
       Route_point{1100,  40, 0},
@@ -478,7 +478,7 @@ TEST(RoutedRc, BranchLeavesThroughAnotherLandingOnTheSamePin) {
 }
 TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
   Fixture f;
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{100, 100, 0}, Route_point{100, 200, 0}, Route_point{1100, 200, 0}, Route_point{1100, 100, 0}}
@@ -495,7 +495,7 @@ TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
 TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   Fixture f;
   // Side by side over half a micron. The metal between the two centerlines joins them.
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{300, 120, 0}, Route_point{800, 120, 0}}
@@ -509,18 +509,18 @@ TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   // In the middle of what they have in common, at x 550.
   EXPECT_EQ(std::ranges::count_if(side.edges, [](const Rc_edge& e) { return std::abs(e.resistance_ohm - .25 * 2) < 1e-9; }), 2);
   // A wire across the end of the other one, and beyond its centerline.
-  f.net.wires[0].paths.back().steps = {
+  f.net.wires.edit()[0].paths.back().steps = {
       Route_point{1315, 100, 0},
       Route_point{1315, 300, 0}
   };
-  f.net.wires[0].paths[2].steps.back() = Route_point{1305, 100, 0};
+  f.net.wires.edit()[0].paths[2].steps.back() = Route_point{1305, 100, 0};
   const auto corner = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
   EXPECT_NO_THROW(validate_rc_tree(corner));
   EXPECT_EQ(dropped, 0U);
   EXPECT_NEAR(capacitance(corner), 1.405 * 3, 1e-9);
   EXPECT_NEAR(resistance(corner), 14 + (1.205 + .01 + .2) * 2, 1e-9);
   // The same corner with a gap is open.
-  f.net.wires[0].paths.back().steps = {
+  f.net.wires.edit()[0].paths.back().steps = {
       Route_point{1330, 100, 0},
       Route_point{1330, 300, 0}
   };
@@ -529,7 +529,7 @@ TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
 // Patches that some router left behind touch only each other and conduct nothing. The net without them is whole.
 TEST(RoutedRc, AScrapOfMetalIsNotAnOpen) {
   Fixture f;
-  auto& paths = f.net.wires[0].paths;
+  auto& paths = f.net.wires.edit()[0].paths;
   const auto whole = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   paths.push_back({
       "M2", {},
@@ -558,9 +558,9 @@ TEST(RoutedRc, AScrapOfMetalIsNotAnOpen) {
 TEST(RoutedRc, MetalBesideThePinReachesIt) {
   Fixture f;
   // The M1 landing of the first via covers y 75 to 95 and its center is below the pin (90 to 110).
-  f.net.wires[0].paths[0].steps[0] = Route_point{100, 85, {}};
+  f.net.wires.edit()[0].paths[0].steps[0] = Route_point{100, 85, {}};
   // The M2 wire (90 to 110) shares an edge with an M2 shape of the second pin, without a via.
-  f.net.wires[0].paths.erase(f.net.wires[0].paths.begin() + 1);
+  f.net.wires.edit()[0].paths.erase(f.net.wires.edit()[0].paths.begin() + 1);
   auto other = f.tech.macros.at("cell");
   other.pins.at("A").shapes = {
       {"M2", {.09, .11, .11, .13}}
@@ -586,7 +586,7 @@ TEST(RoutedRc, ViaOfTheDefHasTheResistanceOfItsCut) {
       "local", {{"M1", {-10, -10, 10, 10}}, {"V1", {-5, -5, 5, 5}}, {"M2", {-10, -10, 10, 10}}},
        {}
   });
-  f.net.wires[0].paths[0].steps[1] = Route_via{"local"};
+  f.net.wires.edit()[0].paths[0].steps[1] = Route_via{"local"};
   EXPECT_DOUBLE_EQ(resistance(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model())), 16);
   auto missing = model();
   missing.cut_resistance_ohm.clear();
@@ -635,7 +635,7 @@ TEST(RoutedRc, CouplingOccupancyUsesTheDefTrackStep) {
   // y = 150 is one LEF pitch away but not on the adjacent DEF track: ground part alone.
   EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &tracks)), 2, 1e-9);
   // On the adjacent DEF track (y = 170), half covered: 1 um x (1 + 4 x 0.5) fF/um plus the two vias.
-  f.fp.nets[1].wires[0].paths[0].steps = {
+  f.fp.nets[1].wires.edit()[0].paths[0].steps = {
       Route_point{100, 170, 0},
       Route_point{600, 170, 0}
   };

@@ -38,9 +38,9 @@ uint32_t Netlist::add_cell(uint32_t type) {
   return cell;
 }
 
-uint32_t Netlist::add_input_port(std::string name, bool internal) {
+uint32_t Netlist::add_input_port(std::string name, bool internal, uint32_t clock) {
   const auto cell = add_cell(Cell_types::input_port_type);
-  ports_.push_back({cell, std::move(name), true, internal});
+  ports_.push_back({cell, std::move(name), true, internal, clock});
   return cell;
 }
 
@@ -49,6 +49,8 @@ uint32_t Netlist::add_output_port(std::string name, bool internal, uint32_t cloc
   ports_.push_back({cell, std::move(name), false, internal, clock});
   return cell;
 }
+
+void Netlist::set_port_clock(uint32_t cell, uint32_t clock) { std::ranges::lower_bound(ports_, cell, {}, &Port::cell)->clock = clock; }
 
 uint32_t Netlist::pin(uint32_t cell, std::string_view name) const {
   const auto local = types_->find_pin(cell_type_[cell], name);
@@ -376,7 +378,7 @@ void Netlist::finalize() {
 
   levelize();
   if (!loop_pins_.empty()) {
-    diagnostics_.push_back(std::format("{} combinational loops were cut, at one pin each: the timing through them is approximate", loop_pins_.size()));
+    diagnostics_.push_back(std::format("{} combinational loops were cut, at {} pins: the timing through them is approximate", loops_, loop_pins_.size()));
   }
 }
 
@@ -441,6 +443,7 @@ void Netlist::levelize() {
     }
   }
   loop_pins_.clear();
+  loops_ = 0;
   level_start_.clear();
   uint32_t cursor = 0;  // every pin below it is queued
   // The pins in dependency order. When none is ready, the rest sit on combinational loops or behind one. A pin
@@ -470,6 +473,73 @@ void Netlist::levelize() {
              return timed_arc(arc) && passes(first_pin_[cell] + arc.from, p) && queued[first_pin_[cell] + arc.from];
            });
   };
+  // The k-th pin that waits for `p`, or no_index.
+  const auto reader = [&](uint32_t p, size_t k) {
+    if (const auto net = pin_net_[p]; net != no_index && net_driver_[net] == p) {
+      const auto sinks = sinks_of(net);
+      if (k < sinks.size()) {
+        return sinks[k];
+      }
+      k -= sinks.size();
+    }
+    const uint32_t cell = pin_cell_[p];
+    if (timed_cell(cell)) {
+      for (const auto& link : types_->links_from(cell_type_[cell], p - first_pin_[cell])) {
+        const uint32_t out = first_pin_[cell] + link.pin;
+        if (link.timed != 0 && passes(p, out) && k-- == 0) {
+          return out;
+        }
+      }
+    }
+    return no_index;
+  };
+  // Groups of pins that all wait for each other (strongly connected components), among the ones nothing releases.
+  const auto count_loops = [&] {
+    struct Visit {
+      uint32_t pin;
+      size_t next = 0;
+    };
+    uint32_t loops = 0, seen = 0;
+    std::vector<uint32_t> index(pin_count, 0), low(pin_count, 0), open;
+    std::vector<uint8_t> is_open(pin_count, 0);
+    std::vector<Visit> walk;
+    const auto enter = [&](uint32_t p) {
+      index[p] = low[p] = ++seen;
+      is_open[p] = 1;
+      open.push_back(p);
+      walk.push_back({p});
+    };
+    for (uint32_t root = 0; root < pin_count; ++root) {
+      if (queued[root] || index[root] != 0) {
+        continue;
+      }
+      enter(root);
+      while (!walk.empty()) {
+        const uint32_t p = walk.back().pin;
+        if (const uint32_t to = reader(p, walk.back().next++); to != no_index) {
+          if (!queued[to] && index[to] == 0) {
+            enter(to);
+          } else if (is_open[to]) {
+            low[p] = std::min(low[p], index[to]);
+          }
+          continue;
+        }
+        walk.pop_back();
+        if (!walk.empty()) {
+          low[walk.back().pin] = std::min(low[walk.back().pin], low[p]);
+        }
+        if (low[p] == index[p]) {
+          loops += open.back() != p;
+          for (uint32_t of_loop = no_index; of_loop != p;) {
+            of_loop = open.back();
+            open.pop_back();
+            is_open[of_loop] = 0;
+          }
+        }
+      }
+    }
+    return loops;
+  };
   std::vector<uint32_t> trail, place;  // the walk back, and one past the place of each pin in it
   for (size_t head = 0, level_end = 0;;) {
     if (head == order_.size()) {
@@ -478,6 +548,9 @@ void Netlist::levelize() {
       }
       if (cursor == pin_count) {
         break;
+      }
+      if (loop_pins_.empty()) {
+        loops_ = count_loops();
       }
       place.resize(pin_count);
       trail.clear();

@@ -61,7 +61,7 @@ def prepare(args):
     # and builds its own PDN. LiveHD's automatic PDN is a different grid.
     # The scorer reopens the original port locations; new IO buffers need access to those same ports.
     flags['synth.place.preserve_imported_io'] = 'true'
-    flags['synth.place.halo'] = '5,5'
+    flags['synth.place.halo_tracks'] = '5,5'
     flags['synth.place.macro.pdn'] = 'off'
     if args.rc:
         flags['synth.wire_rc'] = args.rc.resolve()

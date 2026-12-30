@@ -45,7 +45,7 @@ module top(input clk,we,input [2:0] a,input [4:0] d,output [4:0] q);
  bank u1(.clk(clk),.we(we),.a(a),.d(mid),.q(q));
 endmodule
 """)
-base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set', 'synth.rcx_rules=', '--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.macro.legalize_cells=true','--set','synth.place.legalize=true','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
+base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set', 'synth.rcx_rules=', '--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.macro.legalize_cells=true','--set','synth.place.legalize=true','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo_tracks=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
 # Keep shared bank definitions and their colors for the floorplan grouping checks.
 base += ['--set', 'synth.flat_sweep=false']
 # H2D and the older isolated-stage checks pin the old plain controls.
@@ -79,7 +79,7 @@ def check_chunk_stages():
                '--set', f'synth.liberty={library}', '--set', 'synth.rcx_rules=', '--set', tech, '--set', 'synth.flat_sweep=false',
                '--set', 'compile.specialize_modules=true', '--set', 'synth.timing=false',
                '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.utilization=0.1',
-               '--set', 'synth.place.density=0.5', '--set', 'synth.place.halo=0.5',
+               '--set', 'synth.place.density=0.5', '--set', 'synth.place.halo_tracks=0.5',
                '--set', 'synth.place.iterations=10',
                '--set', 'synth.place.chunk.require_fit=false', '-q']
     subprocess.run([exe, 'synth', 'chunk', 'plan', str(source), '--workdir', str(work),
@@ -582,7 +582,7 @@ def check_default_flow():
    key=base[i+1].split('=',1)[0]
    # The default utilization (0.30) makes the 24-SRAM core a third of the 0.1 core, so the default legroute gate stays
    # cheap in a debug build.
-   if key not in ['synth.place.density','synth.place.halo','synth.place.timing_driven']:  # no OpenTimer here
+   if key not in ['synth.place.density','synth.place.halo_tracks','synth.place.timing_driven']:  # no OpenTimer here
     i+=2;continue
   clean.append(base[i]);i+=1
  base=clean
@@ -640,7 +640,7 @@ def check_macro_seed():
     clock.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
     opts = {'synth.liberty': library, 'synth.rcx_rules': '', 'synth.lef': f'{data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'synth.sdc': clock,
             'synth.place': 'true', 'synth.place.fp': 'centroid', 'synth.place.iterations': 10, 'synth.place.fp.iterations': 10,
-            'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo': 0.5, 'synth.place.utilization': 0.1,
+            'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo_tracks': 2, 'synth.place.core_margin_tracks': 3, 'synth.place.utilization': 0.1,
             'synth.place.io_resynth': 0, 'synth.place.resize': 'false', 'synth.place.timing_driven': 'false', 'synth.place.pcrs': 'false',
             'synth.place.resynth': 'false', 'synth.place.wl_resynth': 'false', 'synth.place.legroute': 'false', 'synth.route': 'false',
             'synth.place.macro.arrangement_search.cell_iterations': 10, 'synth.place.macro.arrangement_search.eval_iterations': 10}
@@ -748,7 +748,7 @@ def check_macro_backoff():
         cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',
                '--result-json', str(root / (case + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}',
-                    'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5',
+                    'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=0.5',
                     'place.io.spread=true', 'place.iterations=30', 'place.area_restarts=3', f'place.legroute.real_share={share}',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0', *flags]:
             cmd += ['--set', 'synth.' + opt]
@@ -757,8 +757,9 @@ def check_macro_backoff():
         assert p.returncode == (7 if failed else 0), p.stderr[-1200:]
         memo = work / 'place_search.txt'
         assert memo.exists() == (case == 'recover')
-        count = p.stderr.count('--set synth.place.learn=on --until global_router')
-        assert count == int(failed or case == 'untimed'), p.stderr[-1200:]
+        # A failure names what the next run tries. A core that is too small to place anything leaves nothing to try.
+        tries, learns = ('The next full run of this command tries ', '--set synth.place.learn=on --until global_router')
+        assert (p.stderr.count(tries), p.stderr.count(learns)) == {'recover': (0, 0), 'fixed': (0, 1)}.get(case, (1, 0)), p.stderr[-1200:]
         result = json.loads((root / (case + '.json')).read_text())
         if case == 'fixed':
             assert 'fixed core' in result['error']['message'] and 'replanning generated macros' not in p.stderr
@@ -786,7 +787,7 @@ def check_stored_search():
         design.write_text(text.replace('mid ^ {5{we}}', logic))
         cmd = ['lhd/lhd', 'synth', str(design), '--top', 'top', '--workdir', str(work), '--result-json', str(root / (name + '.json'))]
         for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'flat_sweep=false',
-                    'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5', 'place.io.spread=true',
+                    'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo_tracks=0.5', 'place.io.spread=true',
                     # the first core is too small for cells that push each other apart
                     'place.iterations=30', 'place.cell_repulsion.weight=1', 'place.area_restarts=3', 'place.legroute.real_share=0.24',
                     'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0']:
@@ -1050,7 +1051,7 @@ qor=json.loads((root/'W/synth/place/qor.json').read_text())
 assert [k for k in competition if k in qor]==['macro_edge_snap'],qor.keys()
 assert qor['macro_edge_snap']['auto_x'] and qor['macro_edge_snap']['x_um']==qor['macro_edge_snap']['y_um']==0,qor['macro_edge_snap']
 # Explicit opt-ins exercise every optional feature.
-run('competition_opt_in',common+['--set','synth.place.macro=none','--set','synth.place.macro.edge_snap=auto','--set','synth.place.macro.dead_space=auto','--set','synth.place.macro.refine.rounds=1','--set','synth.place.macro.anchor=true'])
+run('competition_opt_in',common+['--set','synth.place.macro=none','--set','synth.place.macro.edge_snap_tracks=auto','--set','synth.place.macro.dead_space=auto','--set','synth.place.macro.refine.rounds=1','--set','synth.place.macro.anchor=true'])
 qor=json.loads((root/'W/synth/place/qor.json').read_text())
 assert all(k in qor for k in competition),qor.keys()
 # Floorplan GP and snap are independent of the legacy macro experiment mode.

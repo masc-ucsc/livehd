@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "pass/liberty/clock_topology.hpp"
@@ -67,8 +68,7 @@ struct Arc {
   // A missing corner can use the reference arc for estimation, but cannot
   // certify a clock edit. One bit per corner supported by the fast engine.
   uint32_t borrowed_corners = 0;
-  // Some state of the inputs uses this arc, when no input of the cell is constant. One without a `when` stands for
-  // the states that the conditions of its peers leave.
+  // This arc is timed when no input of the cell is constant (Cell_types::arc_timed).
   bool open = true;
 };
 
@@ -101,6 +101,25 @@ struct Type {
   bool untimed() const { return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch && !characterized_latch); }
 };
 
+// What a timer counts beyond the quick one, to come closer to a sign-off timer. The cells carry it, so every engine, wire and
+// report of a flow counts the same. The default is the quick timer.
+struct Timing_model {
+  // An arc without a `when` counts beside the conditional arcs of the same pins in every state, unless one condition is certain
+  // to hold: the worst case that sign-off timers take by default. false: it stands for the states that the conditions leave,
+  // so that it is not timed where they cover every state.
+  bool default_arcs = false;
+  // The driver of a solved wire sees the effective capacitance of its net (pi_response.hpp), and an early edge finds the
+  // smallest capacitances of the pins at the end of the wire. false: the driver sees the whole load, and the wire is as late
+  // for an early edge as for a late one.
+  bool effective_load = false;
+  // A launch and a capture by opposite edges of the clock share the smaller spread of the two at the pins that both pass.
+  // false: they have nothing in common there.
+  bool opposite_credit = false;
+  bool operator==(const Timing_model&) const = default;
+  // A word for each of these that is on, for the identity of what was computed with them. Empty for the default.
+  [[nodiscard]] std::string key() const;
+};
+
 struct Pooled_table {
   uint32_t x_axis = no_index, y_axis = no_index;  // no_index: a scalar axis
   uint32_t values = 0;                            // offset into the value pool, row-major x then y
@@ -114,7 +133,7 @@ public:
   static constexpr uint32_t output_port_type = 1;  // one input pin "i": a primary output
 
   // `names` are the corner names, same order as `corners`; both non-empty and of equal size.
-  static Cell_types build(std::span<const liberty::timing::Library* const> corners, std::span<const std::string> names);
+  static Cell_types build(std::span<const liberty::timing::Library* const> corners, std::span<const std::string> names, const Timing_model& model = {});
 
   [[nodiscard]] size_t corners() const { return corner_names_.size(); }
   [[nodiscard]] const std::string& corner_name(size_t corner) const { return corner_names_[corner]; }
@@ -161,6 +180,8 @@ public:
     const auto& cap = caps_[((types_[type].first_pin + local) * corners() + corner) * 2 + transition];
     return early ? cap.minimum : cap.maximum;
   }
+  // Whether some pin has a range of capacitances, so that early edges have other loads than late ones.
+  [[nodiscard]] bool pin_ranges() const { return pin_ranges_; }
   // Electrical limits of a pin in a corner; infinity when the library gives no_index.
   [[nodiscard]] float max_capacitance(uint32_t type, uint32_t local, size_t corner) const {
     return max_cap_[(types_[type].first_pin + local) * corners() + corner];
@@ -173,6 +194,31 @@ public:
     return arc_tables_[arc.tables + (corner * 3 + group) * 2 + transition];
   }
   [[nodiscard]] float lookup(uint32_t table, const Query& query) const;
+  // The delay of an arc and the transition of its output in the first corner, for one output edge or the worst of both.
+  static constexpr unsigned both_edges = 2;
+  [[nodiscard]] std::pair<float, float> drive(const Arc& arc, float slew, float load, unsigned edge = both_edges) const;
+  // A table of an input slew and an output load at one slew, for a caller that asks for several loads close to each other: it
+  // keeps the line between the two points around the last one.
+  class Load_curve {
+  public:
+    // For a finite load that is not negative.
+    float operator()(float load) {
+      if (!(load >= from_ && load < to_)) {
+        find_line(load);
+      }
+      return value_ + (load - start_) * slope_;
+    }
+
+  private:
+    friend class Cell_types;
+    void find_line(float load);
+    const float *loads_ = nullptr, *values_ = nullptr;
+    uint32_t points_ = 1, step_ = 0, next_ = 0;  // loads; from a value to the one of the next load, and of the next slew
+    float part_ = 0;                             // of the way to the next slew
+    float from_ = 1, to_ = 0;                    // where the line holds: nowhere yet
+    float start_ = 0, value_ = 0, slope_ = 0;
+  };
+  [[nodiscard]] Load_curve at_slew(uint32_t table, float input_slew) const;
   // Pulse checks share the NLDM pool but are not propagation arcs.
   struct Pulse_limits {
     std::array<std::optional<float>, 2> scalar{};
@@ -184,6 +230,9 @@ public:
     return found == pulse_.end() ? nullptr : &found->second;
   }
 
+  [[nodiscard]] const Timing_model& model() const { return model_; }
+  // Whether an arc is timed in one of these states of the inputs, a bit per row of the truth table.
+  [[nodiscard]] bool arc_timed(uint32_t type, const Arc& arc, uint64_t rows) const;
   [[nodiscard]] std::optional<uint64_t> condition_truth(uint32_t index) const { return condition_truths_[index]; }
   [[nodiscard]] const std::string& condition(uint32_t index) const { return conditions_[index]; }
   // What the build left out or substituted; one line each, never silent.
@@ -226,11 +275,24 @@ private:
     float nominal = 0, minimum = 0, maximum = 0;
   };
   std::vector<Pin_cap> caps_;
+  bool pin_ranges_ = false;
   std::vector<float> max_cap_, max_tran_;
   std::unordered_map<size_t, Pulse_limits> pulse_;
   std::vector<Pooled_table> tables_;
   std::vector<Axis> axes_;
   std::vector<float> axis_values_, values_;
+  // The conditions of the arcs between two pins, over the states that the inputs can take.
+  struct Conditions {
+    uint64_t rows = ~uint64_t{0};
+    uint64_t open = rows;  // the states that no condition covers
+    bool certain = false;  // one condition holds in every state
+    void add(const std::optional<uint64_t>& truth) {
+      open &= ~truth.value_or(0);
+      certain |= (rows & ~truth.value_or(0)) == 0;
+    }
+    [[nodiscard]] bool leave_default(bool default_arcs) const { return default_arcs ? !certain : open != 0; }
+  };
+  Timing_model model_;
   std::vector<std::optional<uint64_t>> condition_truths_;
   std::vector<std::string> conditions_, diagnostics_;
   std::unordered_map<std::string, uint32_t> by_name_;

@@ -46,6 +46,8 @@ def run(work, winner, *args):
     selected = work / "clock_fallback/selected"
     previous = selected.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--set", "synth.clock.fallback.plan_first=true", "--workdir", work]
+    if not any("fallback.hold_percent=" in item for item in args):
+        args = (*args, "--set", "synth.clock.fallback.hold_percent=0.5")
     result = subprocess.run(
         cmd + [item for opt in options for item in ("--set", opt)] + list(args),
         cwd=root,
@@ -152,7 +154,7 @@ if group in ("rcx", "all"):
 
 if group in ("selection", "all"):
     # Failure must leave the prior generation intact, even when every preview completed.
-    plans, trials, _ = run(root, None, "--set", "synth.clock.fallback.hold_ps=2000")
+    plans, trials, _ = run(root, None, "--set", "synth.clock.fallback.hold_percent=2000")
     assert all("hold" in t["reject"] for t in trials.values())
     assert (root / "clock_fallback/selected").resolve() == folder / "short"
 

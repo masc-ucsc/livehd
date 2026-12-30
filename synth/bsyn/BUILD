@@ -7,7 +7,7 @@ exports_files(["compare_spef.py"], visibility = ["//synth/ware:__pkg__"])
 
 genrule(
     name = "bsyn_salt",
-    srcs = glob(["*.cpp", "*.hpp"], exclude = ["bsyn_salt.hpp", "*_test.cpp", "*_smoke.cpp"]),
+    srcs = glob(["*.cpp", "*.hpp"], exclude = ["bsyn_salt.hpp", "*_test.cpp", "*_smoke.cpp"]) + ["//core:critical_path.hpp"],
     outs = ["bsyn_salt.hpp"],
     visibility = ["//visibility:public"],
     cmd = "h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16); " +
@@ -147,7 +147,9 @@ cc_library(
         "//pass/semdiff",
         "//pass/synth",
         "//pass/timing:bind_graph",
+        "//pass/timing:fast_timing",
         "//pass/timing:timing_report",
+        "//pass/timing:tree_plan",
         "//pass/timing:virtual_tree",
         "//synth/ware:identity",
         "@abseil-cpp//absl/container:flat_hash_map",
@@ -269,6 +271,13 @@ py_test(
     name = "cover_smoke",
     srcs = ["cover_smoke.py"],
     shard_count = 2,
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "option_change_smoke",
+    srcs = ["option_change_smoke.py"],
     data = ["//lhd", "//tech/lhdfake2n:base"],
     legacy_create_init = 0,
 )

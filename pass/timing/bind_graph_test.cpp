@@ -343,10 +343,13 @@ TEST(BindGraph, APinOfAMemoryKnowsTheClockOfItsPort) {
   for (const auto* name : {"wclk", "rclk", "addr", "data"}) {
     top->add_input(name, id++);
   }
-  top->add_output("q", id);
+  for (const auto* name : {"q", "last"}) {
+    top->add_output(name, id++);
+  }
   auto graph = top->create_graph();
-  auto memory = gu::create_typed_node(*graph, Ntype_op::Memory);
+  auto memory = gu::create_typed_node(*graph, Ntype_op::Memory), late = gu::create_typed_node(*graph, Ntype_op::Memory);
   memory.attr(hhds::attrs::name).set("words");
+  late.attr(hhds::attrs::name).set("late");
   constexpr hhds::Port_id port = Ntype::Memory_port_stride, addr = 0, clock = 2, din = 3;
   const auto wire = [&](const char* from, hhds::Port_id to) { graph->get_input_pin(from).connect_sink(memory.create_sink_pin(to)); };
   // Port 0 writes and port 1 reads, each with its clock. Port 2 reads without one.
@@ -356,19 +359,26 @@ TEST(BindGraph, APinOfAMemoryKnowsTheClockOfItsPort) {
   wire("rclk", port + clock);
   wire("addr", port + addr);
   wire("addr", 2 * port + addr);
-  const auto word = memory.create_driver_pin(0);
-  gu::set_ubits(word, 1);
-  word.connect_sink(graph->get_output_pin("q"));
+  // The data of the reads follows the one write. That of port 1 is only the address of a memory that is bound later.
+  const auto word = [](const hhds::Node_class& node, hhds::Port_id pid) {
+    const auto pin = node.create_driver_pin(pid);
+    gu::set_ubits(pin, 1);
+    return pin;
+  };
+  word(memory, 1).connect_sink(late.create_sink_pin(addr));
+  graph->get_input_pin("rclk").connect_sink(late.create_sink_pin(clock));
+  word(memory, 2).connect_sink(graph->get_output_pin("q"));
+  word(late, 0).connect_sink(graph->get_output_pin("last"));
 
   fast::Fanout_binding fanout;
   const auto plain = fast::bind_graph(*graph, cells.types), traced = fast::bind_hier(*graph, cells.types, nullptr, &fanout);
   for (const auto* bound : {&plain, &traced}) {
     const auto& netlist = *bound->netlist;
-    std::map<std::string, std::string> sampled;  // pin of the memory -> port that drives its clock
+    std::map<std::string, std::string> sampled, launched;  // pin of the memory -> port that drives its clock
     for (const auto& pin : netlist.ports()) {
       for (const auto& source : netlist.ports()) {
-        if (pin.internal && !pin.input && netlist.pin(source.cell, 0u) == pin.clock) {
-          sampled[pin.name] = source.name;
+        if (pin.internal && netlist.pin(source.cell, 0u) == pin.clock) {
+          (pin.input ? launched : sampled)[pin.name] = source.name;
         }
       }
     }
@@ -376,7 +386,13 @@ TEST(BindGraph, APinOfAMemoryKnowsTheClockOfItsPort) {
                            {"words:in_0[0]", "wclk"},
                            {"words:in_3[0]", "wclk"},
                            {std::format("words:in_{}[0]", port + addr), "rclk"},
-                           {std::format("words:in_{}[0]", 2 * port + addr), "wclk"}
+                           {std::format("words:in_{}[0]", 2 * port + addr), "wclk"},
+                           {"late:in_0[0]", "rclk"}
+    }));
+    EXPECT_EQ(launched, (std::map<std::string, std::string>{
+                            {"words:out_1[0]", "rclk"},
+                            {"words:out_2[0]", "wclk"},
+                            { "late:out_0[0]", "rclk"}
     }));
   }
 }
@@ -438,10 +454,14 @@ TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
     }
   }
   fast::Bound_names lookup(hier);
+  fast::Bound_names wires(hier);
   for (const auto& name : names) {
     const auto c = lookup.cell(name);
     ASSERT_NE(c, fast::no_index) << name;
     EXPECT_EQ(hier.name(c), name);
+    const auto pin = wires.net_driver(name);
+    ASSERT_NE(pin, fast::no_index) << name;
+    EXPECT_EQ(hier.netlist->cell_of(pin), c);
   }
 
   auto flat = livehd::partition::flatten_hierarchy(tg.get(), &library, "top__flat", nullptr, false, {}, {}, true);

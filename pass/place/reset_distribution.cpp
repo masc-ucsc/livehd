@@ -5,14 +5,27 @@
 
 // Reset distribution after placement, and the global-route hints and verdict of a placed frame.
 namespace livehd::placement {
-// The detailed router keeps these poses. Reserve them only in the working copy.
-static void reserve_multirow_anchors(const ph::Technology& tech, ph::Floorplan& frame, size_t count) {
-  for (size_t i = 0; i < count; ++i) {
-    auto& c = frame.components[i];
-    if (c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro), frame)) {
-      c.place.status = Status::FIXED;
+// How cells of several rows find their sites after the global route.
+static Multirow_options late_anchor_controls(const ph::Technology& tech, const ph::Floorplan& frame, const Options& options) {
+  Multirow_options anchors;
+  anchors.access = options.row_access ? &*options.row_access : nullptr;
+  anchors.templates = &options.multirow_templates;
+  anchors.occupancy.padding_sites = 0;
+  anchors.occupancy.max_density = 1;
+  if (!frame.rows.empty()) {
+    const auto& row = frame.rows.front();
+    const auto& site = tech.sites.at(row.site);
+    if (std::llround(site.height * frame.dbu) <= 0 || row.step <= 0) {
+      throw std::invalid_argument("late multirow placement requires positive row and site pitches");
     }
+    auto& occupancy = anchors.occupancy;
+    std::tie(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu) = placement_cell_halo(options, site, frame.dbu);
   }
+  return anchors;
+}
+
+Multirow_exchange late_multirow_exchange(const ph::Technology& tech, const ph::Floorplan& frame, const Options& options) {
+  return {tech, frame, late_anchor_controls(tech, frame, options)};
 }
 
 Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& placed, const Options& options, size_t first_new) {
@@ -22,7 +35,7 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
     return {};
   }
   auto local = frame;
-  reserve_multirow_anchors(tech, local, first_new);
+  reserve_multirow_anchors(tech, local, first_new);  // the detailed router keeps these poses. Reserve them only in the working copy
   // Already routed endpoints must keep their sites even if the DEF still says PLACED.
   std::set<Name> wired;
   for (const auto& net : frame.nets) {
@@ -37,32 +50,18 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
       c.place.status = Status::FIXED;
     }
   }
-  Multirow_options anchors;
-  anchors.access = options.row_access ? &*options.row_access : nullptr;
-  anchors.templates = &options.multirow_templates;
-  anchors.occupancy.padding_sites = 0;
-  anchors.occupancy.max_density = 1;
+  auto anchors = late_anchor_controls(tech, frame, options);
   // Reset flops stay in their local window. Signal buffers get a fresh capacity and routing check at their legal sites.
   anchors.window_only = !options.realizing_buffers;
   if (!frame.rows.empty()) {
     const auto& row = frame.rows.front();
-    const auto& site = tech.sites.at(row.site);
-    const auto row_height = std::llround(site.height * frame.dbu);
-    if (row_height <= 0 || row.step <= 0) {
-      throw std::invalid_argument("late multirow placement requires positive row and site pitches");
-    }
+    const auto row_height = std::llround(tech.sites.at(row.site).height * frame.dbu);
     auto& occupancy = anchors.occupancy;
-    std::tie(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu) = placement_cell_halo(options, site, frame.dbu);
-    if (options.realizing_buffers && options.plan_global_buffers && options.legroute_options.margin_repeaters) {
-      // The plan uses the outer part of the macro margins. Its buffers stay there.
-      const auto closed = [&](const gcell::Macro_halo& margin) { return gcell::repeater_margin(margin, row.step, row_height); };
-      const auto [x, y] = std::pair(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu);
-      occupancy.macro_halo_x_dbu = closed({x, y, x, y}).left;
-      occupancy.macro_halo_y_dbu = closed({x, y, x, y}).bottom;
-      for (const auto& [macro, margin] : options.legroute_options.macro_halos) {
-        occupancy.macro_halos[macro] = closed(margin);
-      }
-    }
+    const auto& site = tech.sites.at(row.site);
+    // The buffers of the plan and the reset stages may stand in the macro margins.
+    const bool late = std::ranges::all_of(added, [](const auto& c) { return gcell::placed_late(c.name.view()); });
+    std::tie(occupancy.macro_halo_x_dbu, occupancy.macro_halo_y_dbu)
+        = late ? placement_buffer_halo(options, site, frame.dbu) : placement_cell_halo(options, site, frame.dbu);
     if (placed.buffer_plan && !placed.buffer_plan->empty()) {
       anchors.fit_window = options.realizing_buffers && options.plan_global_buffers;
       anchors.window_rows = placed.buffer_plan->tile_h / row_height;
@@ -100,7 +99,8 @@ static pcrs::Stats distribute(hhds::Graph& graph, const physical::Floorplan& fra
                                   .minted_centers = centers,
                                   .stage_ties = &stage_ties,
                                   .route_layers = options.legroute_options.route_layers,
-                                  .urgent = urgent});
+                                  .urgent = urgent,
+                                  .models = options.technology().clock_library().get()});
 }
 
 pcrs::Centers regroup_resets(hhds::Graph& edited, const Result& placed, const Options& options, const pcrs::Urgent& urgent) {
@@ -331,7 +331,7 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
   }
   // A refreshed plan after clock siting or buffer sizing sees the same
   // available rows as the final placement and the realized-frame check.
-  if ((options.cell_halo || options.channel_refine) && !frame.rows.empty()) {
+  if (!frame.rows.empty()) {
     std::tie(lopt.macro_halo_x_dbu, lopt.macro_halo_y_dbu) = placement_cell_halo(options, tech.sites.at(frame.rows.front().site), frame.dbu);
   }
   if (lopt.keep_edge_capacity) {
@@ -402,7 +402,12 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
   if (!profile || !profile->provides(physical::Tech_policy::route)) {
     profile = physical::detect_tech_profile(tech);
   }
-  return legroute_plan(tech, frame, timing::Feedback{}, lopt, power, profile, options.legroute_plan.net_pops);
+  auto report = legroute_plan(tech, frame, timing::Feedback{}, lopt, power, profile, options.legroute_plan.net_pops);
+  // (only a caller that plans repeaters gives them a drive)
+  lopt.buffer_drive.enforce_local_capacity
+      |= legroute_fit_buffers(tech, frame, timing::Feedback{}, lopt, power, profile, options.legroute_plan.net_pops, report);
+  legroute_open_margins(tech, frame, timing::Feedback{}, lopt, power, profile, options.legroute_plan.net_pops, report);
+  return report;
 }
 
 std::optional<Site_room> frame_site_room(const physical::Floorplan& placed, const Options& options, const physical::Technology& tech) {
@@ -411,5 +416,23 @@ std::optional<Site_room> frame_site_room(const physical::Floorplan& placed, cons
   }
   auto [frame, lopt] = verdict_input(placed, options, tech);
   return Site_room(tech, frame, lopt);
+}
+
+std::vector<Row_gaps> frame_open_rows(const physical::Floorplan& placed, const Options& options, const physical::Technology& tech) {
+  if (placed.rows.empty()) {
+    return {};
+  }
+  const auto [frame, lopt] = verdict_input(placed, options, tech);
+  auto controls = occupancy_controls(options.terminal_legalize_options);
+  controls.macro_halo_x_dbu = lopt.macro_halo_x_dbu;
+  controls.macro_halo_y_dbu = lopt.macro_halo_y_dbu;
+  controls.macro_halos = lopt.macro_halos;
+  auto rows = row_occupancy(tech, frame, controls, "open rows", true).rows;
+  for (const auto& blockage : frame.blockages) {  // the soft ones too: the global placement left them empty
+    for (const auto& rect : blockage.rectangles) {
+      reserve_gaps(rows, rect);
+    }
+  }
+  return rows;
 }
 }  // namespace livehd::placement

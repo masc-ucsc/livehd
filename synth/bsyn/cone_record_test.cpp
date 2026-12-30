@@ -255,6 +255,38 @@ TEST(Cone_record, AGroupKeepsItsRequestUnderNewSourcePins) {
   EXPECT_EQ(record.settled().kept, 0U);
 }
 
+// A register that reads its input before the period ends is part of the request too, and it has a name of its own.
+TEST(Cone_record, AGroupKeepsTheTimesOfItsRegisters) {
+  const auto file = fresh_file("registers");
+  const auto plan = [](int32_t due) {
+    synth::Cone_group group{
+        .definition = "top", .colors = {0, 1},
+             .target = 400, .price = 4
+    };
+    group.registers.emplace("=low", due);
+    return request({}, {group});
+  };
+  {
+    const Mapped mapped(kNames, {}, 1000);
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    record.settle("joined", plan(20), kWindow, kInverter);
+    record.save();
+  }
+  const Mapped mapped(kNames, {"c"}, 5000);
+  for (const auto& [now, kept] : {
+           std::pair{23, 20},
+           {60, 60}
+  }) {
+    Cone_record record(file, "options");
+    record.start(mapped.seeds);
+    EXPECT_EQ(record.settle("joined", plan(now), kWindow, kInverter)->rest->groups.front().registers.at("=low"), kept);
+  }
+  Cone_record record(file, "options");
+  record.start(mapped.seeds);
+  EXPECT_EQ(record.repeat("joined", mapped.seeds)->rest->groups.front().registers.at("=low"), 20);
+}
+
 TEST(Cone_record, AGroupThatSavesAreaIsNotOneOfASlowPath) {
   const auto file = fresh_file("spare");
   const auto group = [](std::vector<int> colors, bool spare, float price) {
@@ -424,11 +456,14 @@ TEST(Cone_record, AnEditCountsByTheSizeOfItsLogic) {
 TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
   const auto file = fresh_file("invalid-lead");
   const Mapped mapped(kNames, {}, 1);
-  for (const auto& [rest, cover] : {
-           std::pair{"../joined",        "cones_due"},
-           {  "joined2",        "cones_due"},
-           {   "joined",            "other"},
-           {   "joined", "cones_due2/extra"}
+  for (const auto& [rest, cover, valid] : {
+           std::tuple{   "../joined",        "cones_due", false},
+           {     "joined2",        "cones_due", false},
+           {      "joined",            "other", false},
+           {      "joined", "cones_due2/extra", false},
+           {      "_mixed",        "cones_due", false},
+           {"joined_mixed",        "cones_due",  true},
+           {      "slower",                 "",  true}
   }) {
     auto lead = lead_of();
     lead.rest = rest;
@@ -438,7 +473,7 @@ TEST(Cone_record, AnInvalidLeadIsNotReplayable) {
     record.save();
     Cone_record next(file, "options");
     next.start(mapped.seeds);
-    EXPECT_FALSE(next.lead("setting"));
+    EXPECT_EQ(next.lead("setting").has_value(), valid) << rest << ' ' << cover;
   }
 }
 

@@ -14,6 +14,7 @@ can request named parasitics from the same trees. BSYN and tmap consume timing f
 | `cell_types.{hpp,cpp}` | The cells of N Liberty corners as one table of types. Pins, arcs (delay, launch, setup, hold), pin capacitance and electrical limits per corner, NLDM tables pooled in `float` with shared axes. `lookup` is the interpolation of `liberty::timing::Table::lookup`. |
 | `netlist.{hpp,cpp}` | A mapped netlist as numbers: cells with a type, pins as consecutive indices, nets with one driver and a list of sinks. Ports are cells of two built-in types. `finalize()` levelizes the pins using the characterized timing arcs. Levelization cuts a cycle at a pin and reports the cut. |
 | `engine.{hpp,cpp}` | Late arrival and slew forward, required time backward, for every corner; early arrival on the hold corner; endpoint slack, per clock WNS/TNS and achievable period; criticality; electrical limits; the worst path. |
+| `pi_response.{hpp,cpp}` | For `synth.timing.driver_load=effective`, the edge that a gate makes when its wire has resistance: the effective capacitance, the slew at the gate, and the delay and slew at a reader. |
 | `bind_graph.{hpp,cpp}` | A mapped hhds graph to a `Netlist`: Liberty Sub instances, the bits of the ports, and the wiring nodes (`get_mask`, `set_mask`, `concat`, constant shifts) resolved bit by bit down to the driving pin. `bind_graph` binds one flat body; `bind_hier` binds the instance hierarchy in place (no flattened copy): every module instance is a context, a connection crosses an instance boundary only at the module IO (a declared port is a cast: unsigned reads 0 above its width, signed repeats its top bit), and cells carry the dotted instance names a flattened copy would have. `Bound_names` gives the constraint reader the instances and nets of the graph by name. |
 | `report.{hpp,cpp}` | `lhd synth`'s timing.json: the synthesis path binds the mapped hierarchy with `bind_hier`, writes the wire estimate (a star per net, Elmore in closed form) straight into the engine and evaluates once; a placed design goes through the `Physical_ranker`, whose RC is named by pin labels. |
 | `sdc_tcl.{hpp,cpp}` | The small Tcl that constraint files are run in: words, braces, quotes, `$var`, `[command]`, lists, `expr`, `if`, `foreach`, `for`, `while`, `proc`, `catch`, `error`, `format`, `string`, `regexp`, `lsearch`, `lsort` and the other list commands. |
@@ -25,7 +26,8 @@ can request named parasitics from the same trees. BSYN and tmap consume timing f
 
 Combinational delay arcs; rising- and falling-edge flip-flops with ideal or propagated clocks (clock to output, setup and hold); primary
 inputs (delay, transition, a driving cell) and outputs (delay, load). Cell delay and output slew are looked up
-at the input slew and the **total** load of the net (pin capacitances, plus a wire model when one is given);
+at the input slew and the **total** load of the net (pin capacitances, plus a wire model when one is given), or at the
+[effective part](#the-driver-of-a-long-wire) of it on request;
 rise and fall are kept apart; the worst arrival and the worst slew win at a merge. Hold is the fastest corner
 with minimum arrivals. An ideal clock has zero insertion delay. A propagated clock uses the clock-network cell and wire delays. A clock source is a port or a pin of a cell (the output of a macro, a divider), and the network of
 a clock ends where another clock is made (a generated clock). An output port inside a clock network forwards
@@ -46,7 +48,15 @@ Without phase tables an inverted register clock is reported as unsupported.
 `Report::unsupported` lists missing device models, unresolved clocks, unsupported clock phases and
 combinational-loop cuts. Timing downstream of a cut is approximate. Only a pin of a loop is ever cut, never one behind
 it, so a register that reads a loop keeps its setup check. Where the paths enter the loop through another input of a
-cell, the cut is at the output of that cell: it takes the feedback alone and leaves those paths timed.
+cell, the cut is at the output of that cell: it takes the feedback alone and leaves those paths timed. A loop that
+branches takes several cuts, and how many depends on its cells. `Netlist::loops` counts the loops themselves, so that two
+netlists of one design can be compared.
+
+Many cells have several arcs between two pins, each with a condition on the other inputs (`when`), and one more without a
+condition. That one is the default for the states that the conditions leave. The timer does not use it where they cover every
+state: it could only make a path longer than any state of the cell can. Sign-off timers count it all the same unless told
+otherwise, so the paths through many XORs come out longer there. `synth.timing.default_arcs=true` (default false) does what
+they do, for a design that such a timer judges. Late arrivals take the maximum and early ones the minimum over the same arcs.
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value. A memory module that still has its body binds as the Liberty cell of the same name when the libraries have one (`has_memory_view`): synthesis times its netlists with the macros that replace the bodies at the end.
 
@@ -175,8 +185,8 @@ See [BSYN gate controls](../../synth/bsyn/README.md#gate-controls).
 `synth.timing.targets=true` attaches occurrence-specific optimization targets to
 native timing feedback. `synth.timing.window_percent` sets the setup window
 per timing relation and corner. `synth.timing.max_cell_percent` limits the
-ranked set to a percentage of the timed editable mapped cells. Each percent
-defaults to 10. Sinks receive individual branch scores, so different sinks on
+ranked set to a percentage of the timed editable mapped cells. Both settings
+default to 15%. Sinks receive individual branch scores, so different sinks on
 one net can get different priority. The legacy OpenTimer annotation continues
 to serve the reporting interface.
 
@@ -208,7 +218,7 @@ slacks of the report. `Engine::arrival(pin, corner, transition)` is the latest o
 The forward walk takes the maximum arrival and slew over the incoming arcs for each output slot.
 It records only the final values and the winning predecessor in the undo log. During serial edits,
 each engine also keeps up to 16,384 delay and slew results. A hit requires both table IDs, the
-input slew and the output load to match exactly. The tables are immutable, so rollback can keep
+input slew and the load, with its resistance, to match exactly. The tables are immutable, so rollback can keep
 these results. Parallel timing sweeps bypass the cache.
 
 A reader sees the ramp of its driver through one pole, the Elmore delay of its wire. Relative to the ramp, the delay and
@@ -284,6 +294,38 @@ A placed net brings solved delays and no resistance (`Wire_model::from_delay`). 
 to that reader charges at the loads of that moment, so the delay follows an edit in the same way. For a single reader on one
 kind of wire that is exact.
 
+### The driver of a long wire
+
+The tables of a cell are measured with a capacitor at its output. The resistance of a long wire hides the far part of the load:
+little charge gets there while the cell switches. The cell is then faster than its tables say at the total load, and its edge
+ends later. For the stages of a clock trunk that is a good part of the delay.
+
+By default the timer does not count this: every driver sees the whole load. `synth.timing.driver_load=effective`
+(`Timing_model::effective_load`) does, for all steps that time with this engine. It is closer to a sign-off timer and costs
+some runtime. A solved net then also has a pi (`Net_solver`): the near capacitance, and the far one behind a resistance, with
+the first three moments of the load of the tree. `Pi_response` does the rest:
+
+- The *effective capacitance* takes the same charge as the pi until the end of the ramp that the cell makes. The delay is the
+  table at that load. The resistance of the cell is the slope of its delay table.
+- The slew at the output is the table at that load, stretched as the pi stretches the edge.
+- A reader sees that edge through one pole, the Elmore delay of its way. Its delay and slew come from the output slew, the pi
+  and that delay. The cell itself hardly matters there, so one typical cell stands for all.
+
+All of it depends on ratios of times only. It is solved once per set of thresholds on two grids, so a stage costs a few table
+lookups more. A result depends on its inputs alone, and a trial that is rolled back gives the same numbers again. Edits keep the
+resistance and the near part of a solved net and move the rest of its load. `wire_delay` stays the Elmore delay.
+
+An estimated net, a virtual tree and the predicted insertion of a clock gate have no pi: their drivers see the whole load.
+
+Pins with a range of capacitances (`rise_capacitance_range`) load the early edges with the low end and the late ones with the
+high end. The cell tables always count that, and with this option also the delay of the wire (`Wire_model::sink_spread_ps`).
+
+**Against a sign-off timer** that reads the SPEF of the same wires (`synth.gr.spef`), three conventions remain with these
+options. It takes the
+slew of a driver from the waveform that it fits through the delay thresholds, for a short wire too; this timer starts from the
+slew of the table, which was measured. It merges the slew of inputs without an arrival; here they count only when they arrive.
+And it times a latch input against the opening edge; here the check is the closing edge and the output follows the data.
+
 **Length.** `synth.wire_spread=color` (the default) follows what a placement does: it keeps connected cells together, so a
 reader is a few cells away from its driver, however large the color is. Only the readers of a wide net, those in other
 colors and the ports of the design are further away:
@@ -313,6 +355,20 @@ reference inverter side of 16 process-node lengths, then scales its area by Libe
 When the library omits area ratios, it estimates relative cell size from the input count and sequential structure.
 The node comes from `synth.tech_node_nm` when set, else `technology_node_nm` or `process_node_nm` in the library
 header, else a library name containing an explicit nm value. Without any length scale or characterized curve it reports pin loads only.
+
+**Planned trees.** A net can be timed through buffers that are not in the netlist yet (`Wire_model::net_virtual`). The engine
+picks their strength, the loads per stage, the number of levels and the loads that stay on the driver, and it decides whether
+a stage isolates a weak driver. The builder (`pass/tmap/design_fanout.cpp`) reads this plan through `Engine::planned_tree` and
+`virtual_root_sink` and puts the same cells into the netlist. Before placement every stage has the wire of a net with as many
+readers as the stage has loads, over the region of the whole net: the equations above at that `n`. A plain share of the wire
+of the wide net would be too short, because a net with few readers has more metal per reader. Between places the stages
+divide the way to a load among them.
+
+With `Tree_order::shield` the engine first times balanced trees. It then goes over the trees with late loads and keeps the
+number of urgent loads on the driver that gives the best worst slack, then the best total. Other nets become critical in
+those faster trees. The engine therefore looks at the critical nets again, up to six times. A tree changes its order only
+for a gain of at least a thousandth of the longest path, so a small edit of the netlist does not turn over the trees around
+it. Each round is one more full pass of late timing, and the rounds end when no tree changes.
 
 **Repeaters.** The buffers of `synth.fanout.repeaters` cut a wire, but they do not make it shorter. `attrs::wire_span` on such a
 buffer has the metal in front of its input and behind its output. A net has the spans of its cells, and a tree of the length
@@ -394,7 +450,9 @@ into its own command handlers, so both timers accept the same files. Numbers are
 Nothing is dropped silently. A command or option that is not modelled, a Tcl error (also the file's own
 `error`) and an object that names nothing are listed in `Sdc::unsupported` (`Report::unsupported`, the
 `fast unsupported:` lines of the timing log). A failed command is skipped and the script goes on with the
-next top-level command.
+next top-level command. A constraint that holds for all its paths, but in a simpler form than the file asks
+for, is listed in `Constraints::approximated` (`approximated` in timing.json, the `fast approximated:` lines
+of the timing log). No step stops for it.
 
 | Command | What the fast engine does with it |
 |---|---|
@@ -407,21 +465,22 @@ next top-level command.
 | `set_false_path -to` ports, pins, cells | The endpoints are not checked. |
 | `set_false_path -through` nets, pins, cells | No path through those pins. |
 | `set_false_path -from` points `-to` points | An endpoint exclusion when nothing else reaches those endpoints, a cut when the start points reach nothing else, otherwise a separate group for the selected port or register launches. |
-| `set_max_delay D [-from ..] [-to ..] [-ignore_clock_latency]` | The paths may take `D` from their launch edge, in place of the time to the capture edge; the setup time or the output delay and the uncertainty still come off, an input delay is part of the arrival, hold is unchanged. Between clocks it is their relation; to ports, pins or cells it is the relation of those endpoints; a selected port or register gets a launch group with its own exceptions. An output port without an output delay becomes an endpoint of such a path. A false path or clock groups win over it; of two delays the smaller. A block with no clock at all is reported under a virtual clock named `set_max_delay`. |
+| `set_max_delay D [-from ..] [-to ..] [-ignore_clock_latency]` | The paths may take `D` from their launch edge, in place of the time to the capture edge; the setup time or the output delay and the uncertainty still come off, an input delay is part of the arrival, hold is unchanged. The latencies of the launch and of the capture clock count, except at a port without an I/O delay. `-ignore_clock_latency` takes the latency of ideal clocks out. It is listed as approximated, and the latency counts, when a clock of the paths is propagated (also by the flow, once its tree is built or planned) or has a latency on single pins, or when a register endpoint is named by its pin and the two edges of its clock have different latencies. Between clocks it is their relation; to ports, pins or cells it is the relation of those endpoints; a selected port or register gets a launch group with its own exceptions. An output port without an output delay becomes an endpoint of such a path. A false path or clock groups win over it; of two delays the smaller. A block with no clock at all is reported under a virtual clock named `set_max_delay`. |
 | `set_disable_timing` ports, pins | No path through them. |
 | `set_input_delay [-clock] [-clock_fall] [-min] [-max] [-rise] [-fall] [-add_delay]` | Each data transition keeps its last matching early and late delay. With neither edge specified the command updates both. An edge without a matching delay on a constrained input does not launch in that analysis. `-clock_fall` selects the reference clock edge independently. |
 | `set_output_delay [-clock] [-clock_fall] [-min] [-max] [-add_delay]` | Separate setup and hold requirements at an output. A negative minimum output delay reserves external hold time. |
 | `set_input_transition`, `set_driving_cell -lib_cell -pin [-input_transition_rise/fall]` | The slew of an input, or the driving cell: its delay at the load of the port's net less its delay without load, and its output slew. |
 | `set_load` on output ports | The load of the port. |
 | `set_clock_transition`, `set_clock_uncertainty [-setup]` | The slew at clock pins; the setup uncertainty. |
+| `set_clock_latency [-source] [-min/-max] [-rise/-fall]` on clocks | Adds source or network latency to an ideal clock edge, including virtual clocks. `-rise` and `-fall` are the edges of the clock, also for a register behind an inverter. A propagated tree replaces the ideal network latency, and a network latency given after `set_propagated_clock` makes the clock ideal again. A propagated generated clock starts at its own source latency. Without one it starts where the path from its master arrives, and the I/O delays on it have the source latency of the master. Ports keep their SDC edge. Each I/O delay can suppress the corresponding term with `-source_latency_included` or `-network_latency_included`. A port without an I/O delay has the latency of the first clock, and a pin of a native memory that of the clock of the memory: only the source latency once that clock is propagated. |
 | `set_clock_latency [-min/-max] [-rise/-fall]` on sequential clock sink pins | Sets the selected sink insertion delays. |
 | `set_timing_derate -clock -early/-late [ -cell_delay / -net_delay ] factor` | Multiplies propagated clock cell or wire delay. Omitting the delay type selects both. The default factor is 1. Data, check, transition-specific and object-scoped derates are reported as unsupported. |
-| `set_propagated_clock [get_clocks ...]` | Propagates clock insertion delay and transition for setup and hold. Setup credit follows the shared clock path for each competing launch. A launch from an external input gets zero common-path credit. |
+| `set_propagated_clock [get_clocks ...]` | Propagates clock insertion delay and transition for setup and hold. Setup credit follows the shared clock path for each competing launch. At a shared pin the two edges may have opposite directions, as from a latch to the gate behind it. They get no credit by default, and with `synth.timing.clock_credit=same_pin` the smaller of the two spreads. A launch from an external input gets zero common-path credit. |
 | `set_max_fanout N [current_design]` | The fanout limit, counted with the electrical violations. |
 | `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries (ports are those of the top, never the pins of a memory); an object in a Tcl value compares by its name. |
 | `current_design`, `set_ideal_network`, `set_ideal_latency`, `set_ideal_transition`, `set_wire_load_*`, `set_units`, `set_operating_conditions`, `group_path`, `set_dont_touch`, `set_dont_use` | Accepted without effect. |
 | `set_multicycle_path [-setup|-hold] [-start|-end]`, `set_min_delay` | Clock collections select launch/capture pairs. Setup and hold shifts use the selected period. False paths and asynchronous groups take precedence. |
-| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, general clock latency, `set_max_transition`, `set_max_capacitance`, transition-specific exceptions and output delays, `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |
+| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, `set_max_transition`, `set_max_capacitance`, transition-specific exceptions and output delays, `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |
 
 Names. A port is a bit (`d[3]`); a bus name or a pattern selects its bits. A pin is `instance/PIN`, with the
 flattened instance name of the graph (`u_core.u_fifo.count[2]`). A file written against a Yosys netlist names
@@ -449,7 +508,7 @@ bazel run //pass/timing:sdc_survey -- a.sdc b.sdc ...   # what the reader holds 
 `bazel test --config=all //pass/timing/...`: `fast_timing_test` (the tables against the model, arc kinds and
 senses, a missing cell or arc in a corner; propagation against hand-computed values in a reference model,
 two corners, setup, hold, worst path, criticality and its window, rebasing, false paths, loops, electrical
-limits, wire model, depth margin, ideal clock through buffers, the Elmore solver; the Tcl interpreter, the
+limits, wire model, effective load, default arcs, depth margin, ideal clock through buffers, the Elmore solver; the Tcl interpreter, the
 SDC reader on the forms of the benchmark files, two clocks of different periods, false paths and asynchronous
 groups between clocks, generated and forwarded clocks, a clock on the pin of a cell, false paths through a net
 and from a port to a pin, maximum delays (a block without a clock, port to port, between clocks, to a pin),
@@ -457,7 +516,8 @@ driving cells, the fanout limit, two launch groups under what-if edits),
 `bind_graph_test` (wiring resolution on a small graph) and `physical_rank_test` (wire delay in the ranking, rebind on a
 structural change or a cell swap, cuts). End to end: `//lhd/tests:lhd_fast_timing_sdc_smoke` runs a two-clock design
 constrained like the benchmark files through `lhd synth` with placement on both timers (`synth.timing.engine=compare`,
-then `fast`), and `//pass/opentimer:pass_opentimer_test` reads the same forms into OpenTimer.
+then `fast`), `//lhd/tests:lhd_timing_model_smoke` runs the options that bring the timer closer to a sign-off timer through the flow,
+and `//pass/opentimer:pass_opentimer_test` reads the same forms into OpenTimer.
 
 
 ### Timing a saved clock tree
@@ -470,7 +530,7 @@ bazel run //tools:clock_timing_report -- --def "$PWD/final.def" \
   --sdc "$PWD/final.sdc" --spef "$PWD/final.spef" > clock-timing.json
 ```
 
-Repeat `--liberty` for macro views in the same corner. Omitting `--spef` gives a comparison with Liberty pin loads and zero wire RC. A LiveHD placement RC file can be supplied with `--parasitics`. The report uses picoseconds. Each entry in `propagated_clock_sinks` gives the insertion delay, slew and `source_edge` for rising and falling transitions at both early and late arrival. For a generated clock, the source edge is relative to its declared waveform. Its insertion delay includes the propagated master path. `endpoint_slacks` lists the setup and hold checks the engine could time.
+Repeat `--liberty` for macro views in the same corner. Omitting `--spef` gives a comparison with Liberty pin loads and zero wire RC. A LiveHD placement RC file can be supplied with `--parasitics`. The report uses picoseconds. Each entry in `propagated_clock_sinks` gives the insertion delay, slew and `source_edge` for rising and falling transitions at both early and late arrival. For a generated clock, the source edge is relative to its declared waveform. Its insertion delay includes the propagated master path, unless the clock has a source latency of its own. `endpoint_slacks` lists the setup and hold checks the engine could time.
 
 The SPEF input uses extracted resistor trees with wire-only capacitances. Coupling capacitance is grounded at each local plate with a factor of one. The reader checks pin membership against the DEF and checks connectivity before timing.
 
@@ -479,3 +539,5 @@ For propagated hold checks, the timer removes the early/late arrival difference 
 For an unrouted checkpoint, supply `--wire-rc <platform setRC.tcl>` to estimate net parasitics from DEF positions and LEF pins with the same directional RC and Steiner-tree model as placement. The report applies the platform clock RC to DEF nets marked `USE CLOCK` and signal RC to data nets. It identifies this model as `placement_steiner`. Use exactly one of `--wire-rc`, `--spef` and `--parasitics` when supplying wire delay.
 
 A propagated clock on an input port starts with its SDC input transition or the loaded Liberty waveform of its SDC driving cell. External drive adds the cell delay at the clock net load relative to zero load. Input data delays and ideal clock transitions apply to their respective data and ideal-network analyses.
+
+`//tools:timing_pins` takes the same `--def`, `--lef`, `--liberty`, `--sdc` and `--spef` files and prints the times of every pin and the slacks of every endpoint, one tab-separated line each, for a comparison pin by pin with another timer. The columns are described at the top of `tools/timing_pins.cpp`. `--driver-load`, `--default-arcs` and `--clock-credit` take the values of the `synth.timing` options with these names.

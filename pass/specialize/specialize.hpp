@@ -49,6 +49,10 @@ struct Options {
   //      instance width): one copy `<name>__k<hash>`, the original untouched;
   //   N  one clone per distinct constant or feedback binding, at most N per definition.
   int max_versions = 1;
+  // With max_versions == 1: instances that drive a definition with different constants or constant bits get a copy each kind,
+  // at most this many copies per definition of the design, and what is left shares one context. One instance with live inputs
+  // otherwise hides what all the others are tied to. 0: every instance shares.
+  int max_splits = 0;
   // After a body is refolded because a constant context reached it, also prove which of its
   // flop bits are constant (pass/sweep sweep_state, the same inductive analysis compile.sweep runs on a
   // flat top) and refold again. A register fed only by the constant context (or by itself) becomes a

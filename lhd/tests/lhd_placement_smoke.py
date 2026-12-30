@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hermetic mapped-bus placement, RC-aware timing, and persistent reuse."""
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -159,13 +160,13 @@ sat_region_options = ['--set', 'synth.place=true', '--set', 'synth.place.timing_
                       '--set', 'synth.place.satlegalize.max_cells=65536',
                       '--set', 'synth.place.satlegalize.max_pairs_per_window=2',
                       '--set', 'synth.place.satlegalize.check_packing=true',
-                      '--set', 'synth.place.satlegalize.bin.size_um=40,40',
+                      '--set', 'synth.place.satlegalize.bin.size_tracks=40,40',
                       '--set', 'synth.place.satlegalize.spill_neighbors=true',
                       '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=20']
 sat_regions = run('sat_fixed_regions', sat_region_options)
 assert sat_regions['qor']['place']['legal'], sat_regions
 region_report = sat_regions['qor']['place']['satlegalize']['fixed_regions']
-assert region_report['width_um'] == region_report['height_um'] == 40, region_report
+assert region_report['width_um'] == region_report['height_um'] and math.isclose(region_report['width_um'], 40 * 0.46), region_report
 assert region_report['spill_neighbors'] and not region_report['region_backoff'], region_report
 assert sat_regions['qor']['place']['satlegalize']['retained'] <= sat_regions['qor']['place']['satlegalize']['accepted'], sat_regions
 assert sat_regions['qor']['place']['satlegalize']['max_pairs_per_window'] == 2, sat_regions
@@ -174,7 +175,7 @@ assert sat_regions['qor']['place']['satlegalize']['check_packing'], sat_regions
 if os.environ.get('MAPPER', 'abc') == 'abc':
     sat_regions_warm = run('sat_fixed_regions_warm', sat_region_options)
     assert sat_regions_warm['qor']['place']['reused_final_state'], sat_regions_warm
-    sat_regions_changed = run('sat_fixed_regions_changed', [v.replace('bin.size_um=40,40', 'bin.size_um=40,20')
+    sat_regions_changed = run('sat_fixed_regions_changed', [v.replace('bin.size_tracks=40,40', 'bin.size_tracks=40,20')
                                                            for v in sat_region_options])
     assert not sat_regions_changed['qor']['place'].get('reused_final_state', False), sat_regions_changed
 # The shared RSMT map is exported even for the no-SAT matched control.
@@ -198,10 +199,10 @@ assert route_guided['qor']['place']['satlegalize']['route_peak_floor'] == 1, rou
 assert route_guided['qor']['place']['satlegalize']['max_moved_cells'] == 8, route_guided
 run('bad_route_grid_model', ['--set', 'synth.place=true', '--set', 'synth.place.route.model=rudy',
                              '--set', 'synth.place.satlegalize.bin.grid=route'], False)
-run('bad_route_grid_region', route_grid_options + ['--set', 'synth.place.satlegalize.bin.size_um=40'], False)
+run('bad_route_grid_region', route_grid_options + ['--set', 'synth.place.satlegalize.bin.size_tracks=40'], False)
 
 run('bad_timing_window', ['--set', 'synth.place=true', '--set', 'synth.timing.window_percent=101'], False)
-for setting in ['bin.size_um=0,40', 'bin.size_um=nan,40', 'max_cells=65537',
+for setting in ['bin.size_tracks=0,40', 'bin.size_tracks=nan,40', 'max_cells=65537',
                 'max_pairs_per_window=1025', 'max_pairs_per_window=-1',
                 'route_peak_floor=-0.1', 'route_peak_floor=1.1', 'route_peak_floor=nan', 'max_moved_cells=129']:
     run('bad_sat_' + setting.replace('=', '_').replace(',', '_'),
@@ -210,7 +211,7 @@ run('sat_spill_missing_region', ['--set', 'synth.place=true',
                                '--set', 'synth.place.satlegalize.spill_neighbors=true'], False)
 
 resized = run('resize', ['--set', 'synth.place=true', '--set', 'synth.place.resize=true',
-                         '--set', 'synth.place.cell_halo=0'])
+                         '--set', 'synth.place.cell_halo_tracks=0'])
 assert resized['qor']['place']['legal']
 assert resized['qor']['place']['cell_halo']['active']
 assert resized['qor']['place']['halo']['x_um'] == 0
@@ -228,7 +229,7 @@ for value in ("-1", "101"):
         "--set", "synth.place.legalize.eco_connectivity_weight=" + value], False)
 # The path-based engine on the incremental what-if timer: one resize phase, its own report.
 resized_new = run('resize_new', ['--set', 'synth.place=true', '--set', 'synth.place.resize=true',
-                                 '--set', 'synth.place.resize.engine=new', '--set', 'synth.place.cell_halo=0'])
+                                 '--set', 'synth.place.resize.engine=new', '--set', 'synth.place.cell_halo_tracks=0'])
 assert resized_new['qor']['place']['legal']
 assert resized_new['qor']['place']['cell_halo']['active']
 assert resized_new['qor']['place']['halo']['x_um'] == 0
@@ -257,26 +258,26 @@ plain = run('plain', [])
 assert 'place' not in plain['qor'], plain['qor']
 # Global scalar and X,Y halo syntax is accepted; CORE-only placement is unchanged.
 for label, halo in [('scalar', '5'), ('xy', '1.1,2.2')]:
-    data = run('halo_' + label, ['--set', 'synth.place=true', '--set', 'synth.place.halo=' + halo])
+    data = run('halo_' + label, ['--set', 'synth.place=true', '--set', 'synth.place.halo_tracks=' + halo])
     assert data['qor']['place']['halo']['macros'] == 0, data
 for halo in ['-1', '1,-2', 'nan', 'inf', '1,', '1,2,3', 'x']:
-    run('bad_halo_' + halo.replace(',', '_'), ['--set', 'synth.place=true', '--set', 'synth.place.halo=' + halo], False)
+    run('bad_halo_' + halo.replace(',', '_'), ['--set', 'synth.place=true', '--set', 'synth.place.halo_tracks=' + halo], False)
 # Cell clearance is independent of macro spacing; zero is an override, not inheritance.
-for label, value, expected in [('zero', '0', (0, 0)), ('xy', '1.1,2.2', (1.1, 2.2))]:
-    data = run('cell_halo_' + label, ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo=' + value])
+for label, value, expected in [('zero', '0', (0, 0)), ('xy', '1.1,2.2', (1.1 * 0.46, 2.2 * 0.46))]:
+    data = run('cell_halo_' + label, ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo_tracks=' + value])
     placement = data['qor']['place']
     assert placement['legal'] and placement['cell_halo']['active'], placement
-    assert (placement['halo']['x_um'], placement['halo']['y_um']) == expected, placement
+    assert all(math.isclose(placement['halo'][axis], value) for axis, value in zip(('x_um', 'y_um'), expected)), placement
     assert placement['macro_halo']['x_um'] == placement['macro_halo']['y_um'] == 10 * 2.72, placement
-cell_warm = run('cell_halo_warm', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo=1.1,2.2'])
+cell_warm = run('cell_halo_warm', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo_tracks=1.1,2.2'])
 assert cell_warm['qor']['place']['incremental']['hit'], cell_warm
-cell_changed = run('cell_halo_changed', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo=0'])
+cell_changed = run('cell_halo_changed', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo_tracks=0'])
 assert not cell_changed['qor']['place'].get('reused_final_state', False), cell_changed
-inherited = run('cell_halo_inherited', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo='])
+inherited = run('cell_halo_inherited', ['--set', 'synth.place=true', '--set', 'synth.place.cell_halo_tracks='])
 assert 'cell_halo' not in inherited['qor']['place'] and 'macro_halo' not in inherited['qor']['place'], inherited
-for value in ['-1', '1,-2', 'nan', '28', '1,28']:
+for value in ['-1', '1,-2', 'nan', '60', '1,60']:
     run('bad_cell_halo_' + value.replace(',', '_'), ['--set', 'synth.place=true',
-        '--set', 'synth.place.cell_halo=' + value], False)
+        '--set', 'synth.place.cell_halo_tracks=' + value], False)
 # The new partition options reject bad values and conflicts.
 for name, settings in [('bad_density_mode', ['synth.place.grid.density_mode=unknown']),
                        ('bad_grid_route', ['synth.place.grid.route=1']),

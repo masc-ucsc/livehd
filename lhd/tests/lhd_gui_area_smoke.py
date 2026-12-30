@@ -20,7 +20,7 @@ sdc.write_text('create_clock -name virtual -period 10\nset_input_delay -clock vi
 lib = Path('inou/lefdef/tests/data')
 command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={lib}/sky130hd.lib',
            '--set', 'synth.rcx_rules=',
-           '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.core_margin=0',
+           '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.core_margin_tracks=0',
            '--set', 'synth.place.iterations=120', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
            '--set', 'synth.place.gui.poll=5', '--workdir', str(root / 'W'), '--set', 'synth.place.gui.break=final,edit', '--gui-interactive', '--gui-no-open', '-q']
 log = open(root / 'err.log', 'w')

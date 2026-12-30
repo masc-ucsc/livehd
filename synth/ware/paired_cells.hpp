@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "liberty_dff.hpp"
@@ -36,7 +37,8 @@ struct Pair_stats {
   unsigned candidates = 0, buffers = 0, logic = 0;
   double saved = 0;
   bool reverted = false;
-  float wns = 0, tns = 0;
+  std::string_view lost;   // what was worse with the pairs then: setup, hold, electrical or unsupported
+  float wns = 0, tns = 0;  // with the pairs, also when they were reverted
   double design_area = 0;
 };
 

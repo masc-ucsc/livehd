@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <format>
+#include <limits>
 #include <random>
+#include <set>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -90,6 +92,51 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
   EXPECT_LT(types.axis_count(), 10u);
   EXPECT_GT(types.table_count(), types.axis_count());
   EXPECT_GT(types.bytes(), 0u);
+}
+
+// Whatever the axes of the table are, between their points and beyond them, and in whatever order the loads come.
+TEST(CellTypes, ACurveAtOneSlewIsTheTableAtThatSlew) {
+  const auto library = lt::parse(R"lib(library(curves) { time_unit : "1ps"; capacitive_load_unit(1, ff);
+    lu_table_template(slew_load) { variable_1 : input_net_transition; variable_2 : total_output_net_capacitance;
+      index_1("0, 10, 40"); index_2("1, 5, 20, 90"); }
+    lu_table_template(load_slew) { variable_1 : total_output_net_capacitance; variable_2 : input_net_transition;
+      index_1("1, 5, 20, 90"); index_2("0, 10, 40"); }
+    lu_table_template(load) { variable_1 : total_output_net_capacitance; index_1("1, 5, 20, 90"); }
+    lu_table_template(slew) { variable_1 : input_net_transition; index_1("5, 10, 40"); }
+    cell(TWO) { pin(A) { direction : input; capacitance : 1; } pin(Y) { direction : output; function : "A";
+      timing() { related_pin : A; timing_sense : positive_unate;
+        cell_rise(slew_load) { values("1, 4, 9, 11", "2, 8, 5, 30", "7, 9, 8, 60"); }
+        rise_transition(slew_load) { values("3, 1, 4, 15", "9, 2, 6, 5", "3, 5, 8, 9"); }
+        cell_fall(load_slew) { values("1, 4, 9", "11, 2, 8", "5, 30, 7", "9, 8, 60"); }
+        fall_transition(load_slew) { values("3, 1, 4", "15, 9, 2", "6, 5, 3", "5, 8, 9"); } } } }
+    cell(ONE) { pin(A) { direction : input; capacitance : 1; } pin(Y) { direction : output; function : "A";
+      timing() { related_pin : A; timing_sense : positive_unate;
+        cell_rise(load) { values("1, 4, 9, 11"); }
+        rise_transition(slew) { values("2, 8, 5"); }
+        cell_fall(scalar) { values("7"); }
+        fall_transition(scalar) { values("9"); } } } } })lib");
+  const lt::Library* libs[] = {&library};
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(libs, names);
+  for (const auto* name : {"TWO", "ONE"}) {
+    const auto type = types.find(name);
+    ASSERT_NE(type, fast::no_index);
+    const auto arcs = types.arcs_into(type, types.find_pin(type, "Y"));
+    ASSERT_EQ(arcs.size(), 1u);
+    for (unsigned group = 0; group < 2; ++group) {
+      for (unsigned transition = 0; transition < 2; ++transition) {
+        const auto table = types.table(arcs[0], 0, group, transition);
+        ASSERT_NE(table, fast::no_index);
+        for (const float slew : {0.f, 3.f, 10.f, 25.f, 40.f, 90.f, std::numeric_limits<float>::infinity()}) {
+          auto curve = types.at_slew(table, slew);
+          for (const float load : {0.f, 1.f, 3.f, 5.f, 300.f, 90.f, 60.f, 20.f, 19.f, 2.f}) {
+            const float expected = types.lookup(table, {.input_slew = slew, .output_load = load});
+            EXPECT_NEAR(curve(load), expected, 1e-5 * (1 + std::abs(expected))) << name << ", table " << table << ", " << slew << " ps, " << load << " fF";
+          }
+        }
+      }
+    }
+  }
 }
 
 TEST(CellTypes, ArcKindsSensesAndConditions) {
@@ -199,6 +246,54 @@ TEST(CellTypes, ArcsAreIndexedByPinAndKnowWhetherAnyStateOpensThem) {
   }
   EXPECT_EQ(open_a, 2u);
   EXPECT_EQ(open_b, 2u);
+
+  // A timer that counts the arc without a condition in every state drops it only where one of the conditions is certain.
+  EXPECT_FALSE(types.model().default_arcs);
+  const auto sign_off = fast::Cell_types::build(libs, names, {.default_arcs = true});
+  EXPECT_TRUE(sign_off.model().default_arcs);
+  size_t defaults = 0;
+  for (const auto* both : {&types, &sign_off}) {
+    for (const auto& arc : both->arcs(cond)) {
+      EXPECT_EQ(arc.open, both->arc_timed(cond, arc, ~uint64_t{0}));
+      EXPECT_TRUE(both == &types || arc.open);
+      if (arc.when != fast::no_index) {
+        continue;
+      }
+      ++defaults;
+      for (const auto& peer : both->arcs(cond)) {
+        if (peer.from == arc.from && peer.when != fast::no_index) {
+          const auto holds = *both->condition_truth(peer.when);
+          EXPECT_FALSE(both->arc_timed(cond, arc, holds)) << "this condition is certain";
+          EXPECT_TRUE(both->arc_timed(cond, peer, holds));
+          EXPECT_FALSE(both->arc_timed(cond, peer, ~holds));
+        }
+      }
+    }
+  }
+  EXPECT_EQ(defaults, 4u);
+}
+
+// A record of a timing result names the choices of its timer, and the default adds nothing to the records that exist.
+TEST(CellTypes, EveryTimingModelHasAKeyOfItsOwn) {
+  std::set<std::string> keys;
+  for (unsigned i = 0; i < 8; ++i) {
+    const fast::Timing_model model{.default_arcs = (i & 1) != 0, .effective_load = (i & 2) != 0, .opposite_credit = (i & 4) != 0};
+    EXPECT_EQ(model.key().empty(), i == 0);
+    EXPECT_EQ(model == fast::Timing_model{}, i == 0);
+    keys.insert(model.key());
+  }
+  EXPECT_EQ(keys.size(), 8u);
+}
+
+TEST(CellTypes, KnowsWhetherAPinHasARangeOfCapacitances) {
+  const std::string names[] = {"typ"};
+  for (const std::string_view range : {"", "rise_capacitance_range(2, 2);", "rise_capacitance_range(1, 2);"}) {
+    auto text = library_text(1.0);
+    text.insert(text.rfind('}'), std::format("cell(LOAD) {{ pin(A) {{ direction : input; rise_capacitance : 2; fall_capacitance : 1; {} }} }}\n", range));
+    const auto library = lt::parse(text);
+    const lt::Library* libs[] = {&library};
+    EXPECT_EQ(fast::Cell_types::build(libs, names).pin_ranges(), range.contains("(1,")) << range;
+  }
 }
 
 TEST(CellTypes, ACellOrArcMissingFromACornerUsesTheReference) {

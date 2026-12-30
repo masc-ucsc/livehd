@@ -93,7 +93,7 @@ std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, 
 // at 0.5 um, for designs with at least 64 movable pins. A wide bus then spans its edge instead of packing every
 // track, so the logic and the hold/repair buffers it pulls in are not piled into a few microns at the die edge.
 // Shared by the initial assignment and the floorplan pin adjustment.
-double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
+double io_spread_dbu(const ph::Floorplan& fp, double signal_pitch_dbu) {
   size_t movable = 0;
   for (const auto& t : fp.terminals) {
     movable += movable_io(t);
@@ -104,7 +104,7 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
     return 0;
   }
   const double perimeter = 2 * ((fp.die.xh - fp.die.xl) + (fp.die.yh - fp.die.yl));
-  return std::min(Io_spread_policy::max_pitch_um * dbu, Io_spread_policy::share * perimeter / double(movable));
+  return std::min(Io_spread_policy::max_pitch_tracks * signal_pitch_dbu, Io_spread_policy::share * perimeter / double(movable));
 }
 std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options) {
   // A profile-free signal range starts at the cell pin metal. The detail router
@@ -288,15 +288,16 @@ std::vector<Io_slot> available_io_slots(const View& v, const ph::Technology& tec
   auto fixed_y = fixed_x;
   std::ranges::sort(fixed_x, {}, &ph::Terminal::x);
   std::ranges::sort(fixed_y, {}, &ph::Terminal::y);
-  const double spread = options.io_spread ? io_spread_dbu(v.fp, tech.dbu) : 0;
+  const double signal_pitch_dbu = ph::signal_track_pitch(tech) * tech.dbu;
+  const double spread = options.io_spread ? io_spread_dbu(v.fp, signal_pitch_dbu) : 0;
   const std::array<Io_slot_spacing, 4> ladder = {
       Io_slot_spacing{.min_tracks = Io_spread_policy::tracks,
                       .corner_tracks = Io_spread_policy::corner_tracks,
-                      .corner_cap = Io_spread_policy::max_corner_um * tech.dbu,
+                      .corner_cap = Io_spread_policy::max_corner_tracks * signal_pitch_dbu,
                       .spread_dbu = spread},
       Io_slot_spacing{.min_tracks = Io_spread_policy::tracks,
                       .corner_tracks = Io_spread_policy::corner_tracks,
-                      .corner_cap = Io_spread_policy::max_corner_um * tech.dbu,
+                      .corner_cap = Io_spread_policy::max_corner_tracks * signal_pitch_dbu,
                       .spread_dbu = 0},
       Io_slot_spacing{.min_tracks = Io_spread_policy::tracks, .corner_tracks = 0, .corner_cap = 0, .spread_dbu = 0},
       Io_slot_spacing{}

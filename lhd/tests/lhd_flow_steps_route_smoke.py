@@ -15,11 +15,16 @@ root.mkdir()
 data = Path('tech/lhdfake2n/base').absolute()
 lhd = str(Path('lhd/lhd').absolute())
 source = root / 'dut.v'
-source.write_text('''module dut(input clk, input [15:0] a, input [15:0] b, output reg [16:0] y);
+# The timing leaves the paths of the reset distribution out, and the net of many loads has its buffers since the global router: a restart has
+# to know both.
+source.write_text('''module dut(input clk, input rst, input en, input [15:0] a, input [15:0] b, output reg [16:0] y, output reg [79:0] h);
   reg [15:0] ra, rb;
+  reg go;
   always @(posedge clk) begin
-    ra <= a; rb <= b;
-    y <= ra + rb;
+    go <= en ^ a[0];
+    if (rst) begin ra <= 0; rb <= 0; y <= 0; end
+    else begin ra <= a; rb <= b; y <= ra + rb; end
+    h <= {80{go}} & {5{ra}};
   end
 endmodule
 ''')
@@ -55,6 +60,10 @@ def measurements(r):
     return [s for s in r['recipe'] if s.startswith('pass.tmap.record.')]
 
 
+def critical_slack(r):
+    return [float(s.split('=')[1]) for s in r['recipe'] if s.startswith('detail_router.detour-slack-ps=')]
+
+
 synth = w / 'synth'
 FILES = ['route/routed.def', 'route/stats.json', 'route/post_hold.json', 'route/worst_path.txt', 'route/worst_path_timing.tsv',
          'place/qor.json', 'place/pcrs_clock.json', 'place/tree_shapes_routed.tsv']
@@ -78,6 +87,8 @@ ref = run(full, 'full')
 ref_files = files()
 assert len(measurements(ref)) == 1 and re.search(r'\.ports=[1-9]', measurements(ref)[0]), measurements(ref)
 assert 'route/routed.def' in ref_files and 'route/post_hold.json' in ref_files, sorted(ref_files)
+sized = json.loads((synth / 'route/post_size.json').read_text())['rounds']
+assert len(critical_slack(ref)) == 1 and 1 < critical_slack(ref)[0] < 50, critical_slack(ref)  # 1% of the delay, about that of the 3.6 ns
 for e in ['200-detail_router.route', '210-detail_router.timing', '220-detail_router.post_size', '230-detail_router.hold_repair',
           '260-physical_cache.store']:
     assert (w / 'steps' / e / 'entry/entry.json').exists(), e
@@ -93,6 +104,7 @@ for step in ['physical_cache.store', 'detail_router.hold_repair', 'detail_router
     assert qor(again) == qor(ref), step
     assert names(again) == names(ref), (step, names(ref)[-6:], names(again)[-6:])
     assert measurements(again) == measurements(ref), (step, measurements(ref), measurements(again))
+    assert critical_slack(again) == critical_slack(ref), step
     assert any(f'restarted at {step}' in r for r in again['recipe']), again['recipe']
 
 # --only through `lhd step`: the hold repair alone (the retired LHD_HOLD_PRE_DEF: its entry holds the routed DEF before it)
@@ -104,6 +116,41 @@ assert (w / 'steps/210-detail_router.timing/entry/routed.def').exists()
 # R5: synth.dr.seed is read by detail_router.route: refused after it, accepted by it (not run here)
 changed = run([lhd, 'step', 'detail_router.timing', '--workdir', str(w), '--set', 'synth.dr.seed=7'], 'r5', code=14)
 assert 'synth.dr.seed=7' in changed['error']['message'] and 'detail_router.route' in changed['error']['message'], changed['error']
+
+# The hold repair with a tolerance in proportion to the clock, and chains that share the setup slack of a path.
+run([lhd, 'synth', '--workdir', str(w), '--from', 'detail_router.hold_repair', '--set', 'synth.dr.hold_setup_tolerance_percent=0.25',
+     '--set', 'synth.dr.hold_path_setup=true'], 'hold')
+assert any(r.get('kept') for r in json.loads((synth / 'route/post_hold.json').read_text())['rounds'])
+
+# The sizing after it by trials on the timer: no change helps a path with time to spare, whatever the estimates say.
+run([lhd, 'synth', '--workdir', str(w), '--from', 'detail_router.post_size', '--set', 'synth.dr.post_size_trials=1000'], 'trials')
+trials = json.loads((synth / 'route/post_size.json').read_text())['rounds']
+assert sized[0]['cells'] > 0 and trials[0]['cells'] == 0, (sized, trials)
+
+
+# The prices of the router and its shorter search are off by default. Each acts alone.
+def routed(option):
+    run([lhd, 'synth', '--workdir', str(w), '--from', 'detail_router.route', '--until', 'detail_router.route', '--set', f'synth.dr.{option}'],
+        option.split('=')[0])
+    stats = json.loads((synth / 'route/stats.json').read_text())
+    assert stats['nets_failed'] == 0, (option, stats)
+    return stats
+
+
+plain = ref_files['route/stats.json']
+assert 'fill_price_updates' not in plain and 'nets_with_drive' not in plain, plain
+assert routed('fill_cost=1')['fill_price_updates'] > 0
+assert routed('drive_cost=true')['nets_with_drive'] > 0
+assert routed('short_search=true')['expansions'] < plain['expansions'] / 2
+routed('space_frac=0.02')
+
+# `lhd route` takes the same settings for the placed frame and its global route.
+alone = root / 'alone'
+settings = {'gcell_hints': synth / 'route/gcell.hints', 'gcell_bind': 'true', 'gcell_repair': 'true', 'fill_cost': 1, 'space_frac': 0.02, 'short_search': 'true'}
+run([lhd, 'route', f'def:{synth}/place/out.def', f'lef:{data}/tech.lef', f'lef:{data}/cells.lef', '--workdir', str(alone)]
+    + [arg for key, value in settings.items() for arg in ('--set', f'route.{key}={value}')], 'alone')
+stats = json.loads((alone / 'route/stats.json').read_text())
+assert stats['fill_price_updates'] > 0 and stats['nets_failed'] == 0, stats
 
 # Every cell has a site before the guides and the first wire. With sites_first=false each takes one when a net first needs it.
 assert ref_files['route/stats.json'].get('settle_cells', 0) == 0, ref_files['route/stats.json']

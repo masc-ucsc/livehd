@@ -35,6 +35,11 @@ settings = [
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
+    # The tree the fallback is judged on here: the choices that are on by default now are tested in lhd_route_defaults_smoke.
+    "synth.clock.tree.bypass_buffers=false",
+    "synth.clock.tree.window_split=false",
+    "synth.clock.tree.fast_trunk=false",
+    "synth.clock.tree.cells=",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.backsynth.replay=off",
@@ -61,8 +66,10 @@ def run(label, after, *args, limit=8, rtl=source):
     arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.532" if label == "plan" else "0.55",)
     data = "\n".join(f"set_input_delay {arrival} -clock clk [get_ports {{d0 d1}}]" for arrival in arrivals)
     sdc.write_text(constraints.replace("DATA_DELAY", data))
+    if label == "plan":
+        args = (*args, "--set", "synth.clock.fallback.hold_percent=0.6")
     if wide:
-        args = (*args, "--set", "synth.clock.fallback.hold_ps=5")
+        args = (*args, "--set", "synth.clock.fallback.hold_percent=0.17")
     cmd = [
         compiler,
         "synth",
@@ -227,7 +234,7 @@ def check_words():
         word = trials["word"]
         assert word["physical_hit"] == warm and trials["keep"]["physical_hit"]
         assert trials["bypass"]["reject"] == ["hold"] and trials["ungated"]["reject"] == ["arrival"]
-        assert word["setup_ps"] > trials["keep"]["setup_ps"] and word["hold_ps"] >= report["hold_ps"]
+        assert word["setup_ps"] > trials["keep"]["setup_ps"] and word["hold_ps"] >= word["hold_reserve_ps"]
         name = report["far_word"]["register"]
         assert set(word["bypass_bits"]) == {f"{name}[{bit}]" for bit in range(16)}
         check_loads(folder / "word", word)
@@ -249,7 +256,7 @@ def check_preview():
             assert report["selected"] == "word" and "bypass" not in trials
             assert report["pass_budget"]["skipped"] == [{"mode": "bypass", "preview": False, "passes": 1}]
         else:
-            assert report["selected"] == "bypass" and trials["bypass"]["hold_ps"] >= report["hold_ps"]
+            assert report["selected"] == "bypass" and trials["bypass"]["hold_ps"] >= trials["bypass"]["hold_reserve_ps"]
             assert trials["bypass"]["setup_ps"] > trials["word"]["setup_ps"]
             assert trials["word"]["physical_hit"] and not trials["bypass"]["physical_hit"]
 
@@ -287,10 +294,10 @@ def check_bits():
     # Giving PCRS more room to balance the siblings can let a half word
     # outperform the word. Recheck every alternative under the same bound.
     folder, report, trials = run("both", "false", "--set", "synth.clock.fallback.split_optional=true", "--set", "synth.clock.fallback.split_bits=true",
-                                 "--set", "synth.clock.tree.skew_period_fraction=0.07")
+                                 "--set", "synth.clock.tree.skew_period_fraction=0.065")
     assert report["selected"] == "bits"
     assert trials["bits"]["setup_ps"] > trials["word"]["setup_ps"] > trials["keep"]["setup_ps"]
-    assert trials["bits"]["hold_ps"] >= report["hold_ps"]
+    assert trials["bits"]["hold_ps"] >= trials["bits"]["hold_reserve_ps"]
     assert trials["bypass"]["reject"] == ["hold"] and trials["ungated"]["reject"] == ["arrival"]
     check_loads(folder / "bits", trials["bits"], single=False)
 

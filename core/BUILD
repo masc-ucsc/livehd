@@ -41,7 +41,7 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-exports_files(["integer_limits.hpp", "sim_llvm_object.hpp", "sim_llvm_target.hpp", "sim_native_abi.hpp"])
+exports_files(["critical_path.hpp", "integer_limits.hpp", "sim_llvm_object.hpp", "sim_llvm_target.hpp", "sim_native_abi.hpp"])
 
 cc_library(
     name = "integer_limits",
@@ -300,16 +300,20 @@ cc_test(
 #   - bus_name_test:    the bus-expansion naming standard (`x[i]`, `m[i][j]`) and
 #                       its parser, which semdiff / LEC state pairing use to
 #                       regroup per-bit cells into a bus
+#   - critical_path_test: the critical path delay and the delays given as shares of it
 #   - file_name_test:   livehd::shorten_file_name (links :file_name, not :core)
 #   - interned_name_test: livehd::Name and Pin_label, names held once that read like strings
+#   - shared_list_smoke: livehd::Shared_list, a vector that its copies share until one changes it
 cc_test(
     name = "core_unit_test",
     srcs = [
         "tests/bench_test.cpp",
         "tests/bus_name_test.cpp",
+        "tests/critical_path_test.cpp",
         "tests/debug_env_smoke.cpp",
         "tests/file_name_test.cpp",
         "tests/interned_name_test.cpp",
+        "tests/shared_list_smoke.cpp",
         "tests/source_path_test.cpp",
         "tests/util_smoke.cpp",
         "tests/worker_pool_test.cpp",

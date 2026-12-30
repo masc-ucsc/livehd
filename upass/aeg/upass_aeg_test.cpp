@@ -256,7 +256,7 @@ TEST(TreeAegRules, AllowAndExcludePartitionTheRegistry) {
     EXPECT_TRUE(listed.contains(reg.rule(id).name)) << "rule '" << reg.rule(id).name << "' is neither allowed nor excluded";
   }
   EXPECT_EQ(listed.size(), reg.size());
-  EXPECT_EQ(upass::aeg::allowed_rules().size(), 55U);
+  EXPECT_EQ(upass::aeg::allowed_rules().size(), 56U);
   EXPECT_EQ(upass::aeg::excluded_rules().size(), 101U);
 }
 
@@ -1003,6 +1003,22 @@ TEST(TreeAegRulesOn, PlusMinusChainCancelsAsAMultiset) {
   auto k = kids(*t.ln, e);
   std::sort(k.begin() + 1, k.end());
   EXPECT_EQ(k, (std::vector<std::string>{"%e", "x", "y"}));
+}
+
+TEST(TreeAegRulesOn, SharedOffsetsCancelWithoutLosingTheirOtherReaders) {
+  Tree t;
+  t.in("x");
+  t.op(N::Lnast_ntype_plus, "%a", {"x", "7"});
+  t.op(N::Lnast_ntype_plus, "%b", {"x", "3"});
+  auto a = t.store("high", "%a");
+  auto b = t.store("low", "%b");
+  t.op(N::Lnast_ntype_minus, "%d", {"%a", "%b"});
+  auto difference = t.store("width", "%d");
+  const auto st = t.run();
+  EXPECT_GT(applied(st, "sum_cancel_offset"), 0U);
+  EXPECT_EQ(rhs(*t.ln, difference), "4");
+  EXPECT_EQ(rhs(*t.ln, a), "%a");
+  EXPECT_EQ(rhs(*t.ln, b), "%b");
 }
 
 TEST(TreeAegRulesOn, WideSumIsRefused) {

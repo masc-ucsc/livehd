@@ -20,7 +20,7 @@ synth::Io_mapper make_mapper(const std::map<std::string, std::string>& values) {
   string("delay", options.delay);
   string("area_flow", options.area_flow);
   string("large_flow", options.large_flow);
-  string("reg_margin", options.reg_margin);
+  string("reg_margin_percent", options.reg_margin_percent);
   string("boundary_drive", options.boundary_drive);
   const auto integer = [&](const char* key, auto& target) {
     if (auto it = values.find(key); it != values.end()) {
@@ -44,7 +44,7 @@ synth::Io_mapper make_mapper(const std::map<std::string, std::string>& values) {
   result.refine = [shared_options](hhds::GraphLibrary& library, const std::string& top) {
     auto refine_options = *shared_options;
     refine_options.io_boundary_timing = true;
-    refine_options.reg_margin = "0";  // recorded mapping budgets already include it
+    refine_options.reg_margin_percent = "0";  // recorded mapping budgets already include it
     Mapper driver(refine_options);
     std::map<std::string, float> budgets;
     if (refine_options.io_feedback) {

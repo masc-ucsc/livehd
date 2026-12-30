@@ -21,20 +21,25 @@ std::set<std::vector<std::pair<double, double>>> places(const std::vector<p::Con
   }
   return out;
 }
-TEST(TieGroups, OnlyNeighboursOnOneBlockShare) {
+TEST(TieGroups, OnlyNeighboursOnOneBlockOrInTheCoreShare) {
   const std::vector<p::Constant_input> inputs{
-      { "", 0,  0},
-      {"a", 1,  1},
-      {"b", 1,  1},
-      {"a", 1,  2},
+      {"", 0, 0, "", false},
+      {"a", 1, 1},
+      {"b", 1, 1},
+      {"a", 1, 2},
+      {"", 1, 3},
       {"a", 1, 11},
-      { "", 0,  0}
+      {"", 0, 0, "", false},
+      {"", 9, 1},
+      {"", 1, 11}
   };
   EXPECT_EQ(p::share_tie_cells(inputs, 10, 8), (Groups{
                                                    {0},
-                                                   {5},
+                                                   {6},
+                                                   {7, 4},
+                                                   {8},
                                                    {1, 3},
-                                                   {4},
+                                                   {5},
                                                    {2}
   }));
 }

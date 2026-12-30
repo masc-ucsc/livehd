@@ -9,6 +9,8 @@ exports_files(["test_library.hpp"], visibility = ["//pass/place:__pkg__"])
 filegroup(
     name = "target_sources",
     srcs = [
+        "arrival_schedule.cpp",
+        "arrival_schedule.hpp",
         "bind_graph.cpp",
         "bind_graph.hpp",
         "cell_types.cpp",
@@ -21,6 +23,8 @@ filegroup(
         "logic_depth.hpp",
         "netlist.cpp",
         "netlist.hpp",
+        "pi_response.cpp",
+        "pi_response.hpp",
         "report.cpp",
         "report.hpp",
         "wire_check.cpp",
@@ -71,10 +75,12 @@ cc_library(
 cc_library(
     name = "fast_timing",
     srcs = [
+        "arrival_schedule.cpp",
         "cell_types.cpp",
         "engine.cpp",
         "logic_depth.cpp",
         "netlist.cpp",
+        "pi_response.cpp",
         "sdc.cpp",
         "sdc_resolve.cpp",
         "sdc_tcl.cpp",
@@ -83,10 +89,12 @@ cc_library(
         "wire.cpp",
     ],
     hdrs = [
+        "arrival_schedule.hpp",
         "cell_types.hpp",
         "engine.hpp",
         "logic_depth.hpp",
         "netlist.hpp",
+        "pi_response.hpp",
         "sdc.hpp",
         "si.hpp",
         "wire.hpp",
@@ -162,8 +170,10 @@ cc_test(
     name = "fast_timing_test",
     size = "small",
     srcs = [
+        "arrival_schedule_test.cpp",
         "cell_types_test.cpp",
         "engine_test.cpp",
+        "pi_response_test.cpp",
         "sdc_test.cpp",
         "si_test.cpp",
         "test_library.hpp",
@@ -238,6 +248,41 @@ cc_binary(
     deps = [":fast_timing"],
 )
 
+# The planned buffer trees of an unplaced netlist, as attributes of the graph.
+cc_library(
+    name = "tree_plan",
+    srcs = ["tree_plan.cpp"],
+    hdrs = ["tree_plan.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":bind_graph",
+        ":fast_timing",
+        "//graph",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
+    name = "tree_plan_test",
+    size = "small",
+    srcs = [
+        "test_library.hpp",
+        "tree_plan_test.cpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":timing_report",
+        ":tree_plan",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # lhd synth's timing.json from the fast engine, synth.timing.engine=fast: the mapped hierarchy bound in place
 # (bind_hier, no flattened copy) and evaluated once; a placed design goes through the Physical_ranker (pin labels).
 cc_library(
@@ -259,6 +304,7 @@ cc_library(
         ":placed_wire",
         ":critical_targets",
         ":fast_timing",
+        ":tree_plan",
         "//core",
         "//graph",
         "//inou/lefdef:inou_lefdef",

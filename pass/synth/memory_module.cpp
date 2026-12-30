@@ -765,6 +765,10 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   }
 
   const bool generated = lower && direct && observed.empty() && direct(name, inner, mem);
+  if (generated && !reset_input_name.empty()) {
+    // Until the generated gates replace this body it says what the module reads, and that includes the reset.
+    input_pins.at(reset_input_name).connect_sink(gu::setup_sink_by_name(inner, "reset"));
+  }
   std::optional<Scratch::Key> key;
   bool reused = false;
   fs::path dir;

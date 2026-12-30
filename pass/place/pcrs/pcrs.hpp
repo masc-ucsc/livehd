@@ -16,7 +16,10 @@
 
 namespace livehd::liberty {
 struct Cell_library;
+namespace timing {
+struct Library;
 }
+}  // namespace livehd::liberty
 
 // pass.pcrs: power, clock, reset and scan-chain networks. Only reset exists so far.
 //
@@ -59,6 +62,7 @@ struct Options {
   const Stage_ties* stage_ties = nullptr;
   std::string_view route_layers;  // synth.route.layers: minted cells need pins at or below its top (routing::Row_pin_access)
   Urgent urgent;
+  const liberty::timing::Library* models = nullptr;  // borrowed for this call, for per-pin loads and output slew
 };
 
 // How deep one clock domain's tree is. `domain` names the (reset root, root clock) pair, `sinks` is
@@ -170,6 +174,7 @@ struct Place_call {
   const Stage_ties* stage_ties = nullptr;
   std::string_view route_layers;  // synth.route.layers (Options::route_layers)
   Urgent urgent{};                // loads known to be urgent: every tree is grouped again
+  const liberty::timing::Library* models = nullptr;
 };
 Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call);
 

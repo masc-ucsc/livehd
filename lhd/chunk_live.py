@@ -1067,7 +1067,7 @@ class LivePlacement:
                         'explore': 'kind=macro|density|interfaces ids=[...] iterations=N objective=hpwl|wns keep=false; interfaces accepts spread, bus_order and nets; wait=true blocks until measured',
                         'overview': 'accepted, selected, best matched-stage assembled metrics and control delta',
                         'replan': 'local socket: replace floorplan editing intent with guidance={topology:[...],geometry:[...]}; optional budget, empty guidance clears edits',
-                        'pcrs': 'local socket: build the clock tree on the current assembled finals, with optional clock_port, fanout, leaf_steps, layers, max_slew_ps and balance',
+                        'pcrs': 'local socket: build the clock tree on the current assembled finals, with optional clock_port, fanout, leaf_steps, layers, max_slew_percent and balance',
                         'assemble': 'verified manifest of all current local finals, optional revision=HASH',
                         'next': 'objective=hpwl|wns|density',
                         'history': 'query=TEXT limit=N offset=N',

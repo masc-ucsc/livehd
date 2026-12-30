@@ -57,7 +57,9 @@ period, buffers, log = synth("work")
 assert none == 0 and buffers > 200, (none, buffers)
 for step in ("repeaters: ", "narrower trees: "):
     assert step in log and step not in quiet, (step, log[-2000:])
-assert any(map(int, re.findall(r"narrower trees: .* got (\d+) buffer", log))), log[-2000:]
+# The trees that the mapping planned are narrow already. They are built beside the buffers of the outputs.
+built = re.search(r"synth\.fanout\.realized .*\bbuffers=(\d+) .*\boutputs=(\d+) .* estimated: ", log)
+assert built and int(built[1]) > int(built[2]) > 0, log[-2000:]
 assert period < 0.85 * plain, (period, plain)  # an access of the memory takes most of it
 
 lhd("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells")
@@ -69,9 +71,31 @@ source.write_text(text.replace("p <= ^x;", "p <= ^x[62:0];"))
 edited, again, _ = synth("work")
 assert again > 200 and edited < 1.1 * period, (again, buffers, edited, period)
 
-# A placement plans the repeaters from the positions of the cells. But the outputs of this memory are beyond a limit of the library with
-# their loads, so they get buffers before it.
+# With early realization explicitly selected for placement, the outputs of
+# this memory exceed a library limit and receive buffers before placement.
 lefs = ",".join(f"tech/lhdfake2n/base/wireframe{kind}.lef" for kind in (".tech", ""))
-_, log = lhd(*synth_args("placed", "synth.place=true", f"synth.lef={lefs}", "synth.rcx_rules="), "--until", "pass.abc")
+place = ("synth.place=true", f"synth.lef={lefs}", "synth.rcx_rules=")
+_, log = lhd(*synth_args("placed", *place, "synth.place.virtual_data_buffers.realize=true"), "--until", "pass.bsyn")
 assert any(map(int, re.findall(r"narrower trees: .* got (\d+) buffer", log))) and "repeaters: " not in log, log[-2000:]
+# Automatic placement leaves both types of buffers to the physical plan.
+data, log = lhd(*synth_args("deferred", *place), "--until", "pass.bsyn")
+assert "narrower trees: " not in log and "repeaters: " not in log, log[-2000:]
+assert not any(s.startswith("synth.fanout.realized") for s in data["recipe"]), data["recipe"]
+# A search without virtual trees would time the wide nets of this design as direct ones. They get trees for it, and the placement of a
+# routed run takes these away for its own.
+source.write_text("""module bank(input clk, input [2:0] s, input [31:0] d, output reg [31:0] q);
+  reg [2:0] t;
+  reg [31:0] r;
+  reg [255:0] m;
+  integer i;
+  always @(posedge clk) begin
+    t <= s; r <= d;
+    for (i = 0; i < 8; i = i + 1)
+      m[32*i +: 32] <= (t[0] ^ t[1]) & t[2] ? {m[32*i +: 31], r[i]} ^ {32{r[31-i]}} : m[32*((i+5)%8) +: 32] + r;
+    q <= m[31:0] ^ m[255:224];
+  end
+endmodule
+""")
+_, log = lhd(*synth_args("direct", *place, "synth.route=true", "synth.backsynth.virtual_buffers=false"), "--until", "pass.bsyn")
+assert any(map(int, re.findall(r"narrower trees: .* got (\d+) buffer", log))), log[-2000:]
 print("PASS", plain, period, edited, buffers, again)

@@ -4,7 +4,9 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/interned_name.hpp"
@@ -31,8 +33,14 @@ struct Sink_waveform {
   Name clock;
   double period_ps;
   std::vector<float> arrivals;
+  // The high and the low pulse at each corner, where they are measured: the width beyond the limit of the cell. Infinite without a limit,
+  // minus infinite when no pulse is left, and not a number when the pulse cannot be checked.
+  std::vector<float> pulse_slack_ps{};
 };
 using Sink_arrivals = std::map<Pin_label, Sink_waveform>;
+// What an edit does to the clock pulses of the tree that it starts from: "missing_pulse_check" when a pulse loses its check, "pulse_width"
+// when one falls below its limit or gets further below it, else empty. What the tree lacks already is no reason to refuse the edit.
+std::string_view pulse_regression(const Sink_arrivals& before, const Sink_arrivals& after);
 // Vertex zero is a fixed clock or a port. For setup, 'to' is capture;
 // for hold it is launch. A positive difference increases the respective slack.
 struct Leaf_slack_edge {
@@ -79,6 +87,7 @@ struct Leaf_wait {
 struct Leaf_parts {
   std::map<uint64_t, uint64_t> part;
   size_t splits = 0;
+  std::set<uint64_t> launches;  // split_launches: the pins that launch such a path, also those of a leaf without other pins
 };
 Leaf_parts split_leaves(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, Leaf_wait>& leaves, double most_wait_ps);
 // The other way to help a path that limits the period: the pins of `leaves` that launch one get a leaf of their own. Without the load of the
@@ -86,15 +95,16 @@ Leaf_parts split_leaves(const std::vector<Leaf_pin>& pins, const std::map<uint64
 // on a launched path does not limit the period. `part` is that of split_leaves.
 Leaf_parts split_launches(const std::vector<Leaf_pin>& pins, const std::map<uint64_t, double>& leaves);
 // Whether a tree with such delays is worth keeping. A built tree misses its plan by a few ps, on the hold side too: the worst setup slack
-// must gain more than the worst hold slack loses. When both stay, the sum over the setup endpoints decides. Only failing slack counts.
+// must gain more than the worst hold slack loses. When both stay, the sum over the setup endpoints decides. Only failing slack counts, and
+// less than 0.1% of the critical path delay `path_ps` is no difference.
 struct Tree_slack {
   double setup, hold, setup_tns;
 };
-bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after);
-// What to ask for on top of a wait of `wait_ps` after a tree that kept back `missing_ps` of it: up to 15 ps, or up to `most_share` of the
-// wait. Each stage of a chain can lose some of the delay it was planned with, so that a long wait may lack more than a short one. What a
-// tree gave too much stays.
-double wait_correction_ps(double missing_ps, double wait_ps, double most_share);
+bool leaf_delays_pay(const Tree_slack& before, const Tree_slack& after, double path_ps);
+// What to ask for on top of a wait of `wait_ps` after a tree that kept back `missing_ps` of it: up to 3% of the critical path delay
+// `path_ps`, or up to `most_share` of the wait. Each stage of a chain can lose some of the delay it was planned with, so that a long wait
+// may lack more than a short one. What a tree gave too much stays.
+double wait_correction_ps(double missing_ps, double wait_ps, double most_share, double path_ps);
 struct Clock_bound_violation {
   std::string pin;
   double reference_ps, trial_ps, limit_ps, excess_ps;

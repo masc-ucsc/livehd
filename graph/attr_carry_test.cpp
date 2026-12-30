@@ -58,6 +58,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::native_comb_boundary).set(la::native_comb_boundary_t::value_type{});
   src.attr(la::user_cell).set(la::user_cell_t::value_type{});
   src.attr(la::timed_buffers).set(la::timed_buffers_t::value_type{});
+  src.attr(la::trees_planned).set(la::trees_planned_t::value_type{});
   src.attr(la::wire_span).set({1.5F, 2.5F});
   src.attr(la::place).set(Ann_place{1.0F, 2.0F, 3.0F, 4.0F});
   src.attr(la::coloring_info).set(std::string{"info_blob"});
@@ -94,7 +95,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::held_outputs).set(std::string{"3:h 4:s "});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 50, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 51, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -112,6 +113,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_TRUE(dst.attr(la::native_comb_boundary).has());
   EXPECT_TRUE(dst.attr(la::user_cell).has());
   EXPECT_TRUE(dst.attr(la::timed_buffers).has());
+  EXPECT_TRUE(dst.attr(la::trees_planned).has());
   EXPECT_FLOAT_EQ(dst.attr(la::wire_span).get().front_um, 1.5F);
   EXPECT_FLOAT_EQ(dst.attr(la::wire_span).get().behind_um, 2.5F);
   EXPECT_TRUE(dst.attr(la::place).has());
@@ -177,7 +179,13 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   src.attr(la::declared_port_range).set(la::declared_port_range_t::value_type{.min = 0, .max = 4});
   src.attr(la::drive_port).set(7U);
   src.attr(la::pad_port).set(8U);
-  static_assert(kPinTagsStamped == 17, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  src.attr(la::planned_tree)
+      .set({
+          {},
+          {.root = 2, .width = 4, .spare_ps = 1.5F}
+  });
+  src.attr(la::tree_direct).set();
+  static_assert(kPinTagsStamped == 19, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_pin_attrs(src, dst);
 
@@ -198,6 +206,9 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::declared_port_range).get().max, 4);
   EXPECT_EQ(dst.attr(la::drive_port).get(), 7U);
   EXPECT_EQ(dst.attr(la::pad_port).get(), 8U);
+  ASSERT_EQ(dst.attr(la::planned_tree).get().size(), 2U);
+  EXPECT_EQ(dst.attr(la::planned_tree).get()[1].width, 4);
+  EXPECT_TRUE(dst.attr(la::tree_direct).has());
 }
 
 // HHDS aliases the sink and driver attribute slots at a port ID. Rewiring

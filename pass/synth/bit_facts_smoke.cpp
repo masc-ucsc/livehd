@@ -244,7 +244,7 @@ TEST(ColorBoundary, WordSelectAmountsAreCopiedIntoTheReadingColor) {
     gu::set_ubits(out, bits);
     return out;
   };
-  const auto index = colored(cell(*g, Ntype_op::Xor, 2, {d, constant(*g, 1)}), 1);
+  const auto index = colored(cell(*g, Ntype_op::Xor, 2, {d, constant(*g, 3)}), 1);
   const auto scaled = colored(shift(Ntype_op::SHL, 5, index, constant(*g, 3)), 1);
   const auto amount = colored(cell(*g, Ntype_op::Sum, 6, {scaled, constant(*g, 8)}), 1);
   const auto one = colored(shift(Ntype_op::SRA, 8, d, amount), 2);
@@ -294,10 +294,36 @@ TEST(ColorBoundary, AShiftKnowsTheConstantBitsOfAnAmountFromAnotherColor) {
   out.connect_sink(g->get_output_pin("o"));
 
   const auto by = [&] { return gu::get_driver_of_sink_name(out.get_master_node(), "b"); };
-  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_bits, 3U);
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_bits, 4U);  // the low three, and the 1 that `^ 5` puts above the lane
   EXPECT_NE(by(), amount);
   EXPECT_EQ(gu::color_of(by().get_master_node()), 2);
-  EXPECT_EQ(text(bf::known_bits(by(), 8)), "?????000");
+  EXPECT_EQ(text(bf::known_bits(by(), 8)), "??1??000");
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_values, 0U);
+}
+
+// The inverse of a write mask is made in one color and gates the old contents in another. It is one, and as a Not negative, where
+// the mask cannot be set; the reader has to see that, or it keeps a gate per bit for a hold that never ends.
+TEST(ColorBoundary, TheInverseOfAMaskIsKnownInTheColorThatReadsIt) {
+  auto g = make_graph("lgdb_color_inverse");
+  const auto colored = [](const hhds::Pin_class& p, int color) {
+    gu::set_color(p.get_master_node(), color);
+    return p;
+  };
+  const auto mask = colored(cell(*g, Ntype_op::Mult, 7, {g->get_input_pin("c"), constant(*g, 0x44)}), 1);
+  const auto inverse = colored(cell(*g, Ntype_op::Not, 8, {mask}, "a"), 1);
+  gu::set_sbits(inverse, 8);
+  const auto held = colored(cell(*g, Ntype_op::And, 8, {g->get_input_pin("d"), inverse}), 2);
+  held.connect_sink(g->get_output_pin("o"));
+
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_bits, 6U);
+  hhds::Pin_class by;
+  for (const auto& in : gu::inp_drivers_of(held.get_master_node(), "as")) {
+    by = in == g->get_input_pin("d") ? by : in;
+  }
+  ASSERT_FALSE(by.is_invalid());
+  EXPECT_NE(by, inverse);
+  EXPECT_EQ(gu::color_of(by.get_master_node()), 2);
+  EXPECT_EQ(text(bf::known_bits(by, 8)), "1?111?11");
   EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).constant_values, 0U);
 }
 

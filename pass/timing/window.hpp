@@ -8,6 +8,9 @@
 // applies it again under the policy of its own run. No dependency: any layer may include it.
 namespace livehd::timing {
 
+inline constexpr double kDefaultWindowPercent = 15;
+inline constexpr double kDefaultMaxCellPercent = 15;
+
 // `budget` is the finite positive timing budget of a setup relation and `relation_worst` the worst slack under it.
 // A slack is inside a window of `window_percent` when it is at most the limit.
 [[nodiscard]] inline double window_limit(double budget, double relation_worst, double window_percent) {

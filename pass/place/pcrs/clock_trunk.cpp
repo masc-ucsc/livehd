@@ -47,6 +47,9 @@ public:
     }
     half /= 2;
     count(model.source);
+    for (const auto& size : model.source_sizes) {
+      count(size.driver);
+    }
   }
 
   std::optional<Trunk> run() {
@@ -230,19 +233,27 @@ private:
     return stages;
   }
 
-  // The plan that is best behind the source.
+  // The plan that is best behind the source, and the best of the cells that can be the source.
   std::optional<Trunk> finish(const Arm& bare, std::vector<Plan> stages) {
-    const auto& source = model.source;
     std::optional<uint32_t> best;
+    std::optional<size_t> size;
     double least = none;
     const auto offer = [&](const Plan& plan, bool must_fit) {
       const double load = plan.cap + model.source_ff;
-      const auto [delay, slew] = clock_drive(source, load, plan.wire_ps);
-      const bool fits = (source.max_load_ff <= 0 || load <= source.max_load_ff) && (!source.max_fanout || plan.inputs <= source.max_fanout)
-                        && (source.max_slew_ps <= 0 || slew <= source.max_slew_ps) && slew <= plan.max_slew;
-      if (const double cost = plan.cost + bare.weight * delay + slew_ps(bare, slew); (fits || !must_fit) && cost < least) {
-        least = cost;
-        best = plan.part;
+      const auto behind = [&](const Clock_driver& source, double price, std::optional<size_t> other) {
+        const auto [delay, slew] = clock_drive(source, load, plan.wire_ps);
+        const bool fits = (source.max_load_ff <= 0 || load <= source.max_load_ff) && (source.max_slew_ps <= 0 || slew <= source.max_slew_ps)
+                          && slew <= plan.max_slew && (!source.max_fanout || plan.inputs <= source.max_fanout);
+        if (const double cost = plan.cost + bare.weight * delay + slew_ps(bare, slew) + price; (fits || !must_fit) && cost < least) {
+          least = cost;
+          best = plan.part;
+          size = other;
+        }
+      };
+      behind(model.source, 0, {});
+      for (size_t k = 0; k < model.source_sizes.size(); ++k) {
+        const auto& other = model.source_sizes[k];
+        behind(other.driver, other.price_ps + model.area_price * (other.driver.area_um2 - model.source.area_um2), k);
       }
     };
     keep(stages);
@@ -255,11 +266,15 @@ private:
       }
     }
     if (!best) {  // the planner repairs a source that is too weak for every one of them
-      for (const auto& plan : stages) {
-        offer(plan, false);
-      }
+      std::ranges::for_each(stages, [&](const Plan& plan) { offer(plan, false); });
     }
-    return best ? std::optional(build(*best)) : std::nullopt;
+    if (!best) {
+      return {};
+    }
+    auto trunk = build(*best);
+    trunk.source_size = size;
+    trunk.cost = least;
+    return trunk;
   }
 
   Trunk build(uint32_t root) const {

@@ -2360,7 +2360,7 @@ _OPT_NUMERICS = select({
         "//lhd",
         "//tech/lhdfake2n:sized",
     ],
-) for suffix, group in [("", "auto"), ("_fixed", "4.5")]]
+) for suffix, group in [("", "auto"), ("_fixed", "2.25")]]
 
 [sh_test(
     name = "clock_corners" + suffix,
@@ -2454,6 +2454,17 @@ sh_test(
         "//tech/lhdfake2n:sized",
     ],
 ) for suffix, group in [("", "replay"), ("_branches", "branches")]]
+
+sh_test(
+    name = "clock_gate_sizes",
+    size = "small",
+    srcs = ["clock_gate_sizes.py"],
+    data = [
+        "clock_fixture.py",
+        "//lhd",
+        "//tech/lhdfake2n:sized",
+    ],
+)
 
 sh_test(
     name = "clock_fixed_flops",
@@ -2684,8 +2695,8 @@ sh_test(
     ],
 )
 
-# Constant bits across instance boundaries (pass.specialize's per-bit join on the mapper's copy): fewer gates than with it off,
-# proven equivalent to the source by the graph-native LEC.
+# Constant bits across instance boundaries (synth.state_sweep): fewer gates than with it off, proven equivalent to the source
+# by the graph-native LEC.
 sh_test(
     name = "lhd_synth_const_bits_test",
     size = "small",
@@ -2712,12 +2723,12 @@ sh_test(
     ],
 )
 
-    for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_compile"]
+    for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_reset", "memory_compile"]
 ]
 
 test_suite(
     name = "lhd_state_sweep_test",
-    tests = [":lhd_state_sweep_test_" + part for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_compile"]],
+    tests = [":lhd_state_sweep_test_" + part for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_reset", "memory_compile"]],
 )
 # pass.abc.large_flow: a region mapped by the size tier's default flow (large_ge) keeps its
 # latches like the built-in flow, so derived-clock and async-reset registers map to DFF cells instead of native flops.
@@ -3876,6 +3887,34 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_arrival_credit_smoke",
+    size = "small",
+    srcs = ["lhd_arrival_credit_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
+sh_test(
+    name = "lhd_retime_smoke",
+    size = "small",
+    srcs = ["lhd_retime_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//tech/lhdfake2n:sized", "//lhd"],
+)
+
+sh_test(
+    name = "lhd_sizing_kept_smoke",
+    size = "small",
+    srcs = ["lhd_sizing_kept_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
+sh_test(
+    name = "lhd_sizing_schedule_smoke",
+    size = "small",
+    srcs = ["lhd_sizing_schedule_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//tech/lhdfake2n:sized", "//lhd"],
+)
+
+sh_test(
     name = "lhd_late_realization_smoke",
     size = "small",
     timeout = "moderate",
@@ -3969,6 +4008,28 @@ sh_test(
     ],
 )
 
+# synth.fanout.max in the routed layout, with each of the options that take the buffer trees away from the global route.
+sh_test(
+    name = "lhd_fanout_delivery_smoke",
+    size = "small",
+    srcs = ["lhd_fanout_delivery_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
+# The defaults in the option tables of the placer document.
+sh_test(
+    name = "lhd_placer_doc_smoke",
+    size = "small",
+    srcs = ["lhd_placer_doc_smoke.py"],
+    data = [
+        "//:docs/placer.html",
+        "//lhd",
+    ],
+)
+
 # The sizing steps after the global route on dies with few free sites, with two-row registers and beside an estimated memory.
 sh_test(
     name = "lhd_placed_sizing_room_smoke",
@@ -3976,6 +4037,30 @@ sh_test(
     srcs = ["lhd_placed_sizing_room_smoke.py"],
     data = [
         "//tech/lhdfake2n:sized",
+        "//lhd",
+    ],
+)
+
+# The defaults that work on the clock tree and on the strengths after the global route: each alone changed, and where a run has nothing
+# for them.
+sh_test(
+    name = "lhd_route_defaults_smoke",
+    size = "small",
+    srcs = ["lhd_route_defaults_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:sized",
+        "//lhd",
+    ],
+)
+
+# Two fixed memories leave less room outside their margins than the logic needs: the global route opens the margins, and the later
+# steps keep them open.
+sh_test(
+    name = "lhd_open_margins_smoke",
+    size = "small",
+    srcs = ["lhd_open_margins_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
         "//lhd",
     ],
 )
@@ -4004,6 +4089,29 @@ sh_test(
     ],
 )
 
+[sh_test(
+    name = "lhd_place_difficulties_smoke" + suffix,
+    args = [group],
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_place_difficulties_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+) for suffix, group in [("", "core"), ("_route", "route"), ("_memories", "memories")]]
+
+sh_test(
+    name = "lhd_area_retry",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_area_retry.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
 sh_test(
     name = "lhd_place_learn_smoke",
     size = "small",
@@ -4025,7 +4133,7 @@ sh_test(
         "//tech/lhdfake2n:base",
         "//lhd",
     ],
-) for suffix, mode in [("", "replan"), ("_reuse", "local")]]
+) for suffix, mode in [("", "replan"), ("_reuse", "local"), ("_auto", "auto")]]
 
 [sh_test(
     name = "lhd_route_legal_verdict_smoke" + suffix,
@@ -4089,6 +4197,15 @@ sh_test(
     name = "lhd_unplaced_wire_smoke",
     size = "small",
     srcs = ["lhd_unplaced_wire_smoke.py"],
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
+# The options of the timer (default arcs, effective load, clock credit) reach the synthesis report, its cache and placement.
+sh_test(
+    name = "lhd_timing_model_smoke",
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_timing_model_smoke.py"],
     data = ["//tech/lhdfake2n:base", "//lhd"],
 )
 
@@ -4755,6 +4872,19 @@ sh_test(
     data = _FLOW_DATA + [
         "unknown_choice.prp",
         "unknown_choice.sv",
+        "//tech/lhdfake2n:base",
+    ],
+    env = {"MAPPER": mapper},
+) for suffix, mapper in _MAPPERS]
+
+# Writes to arrays at run-time indexes select each entry on its own (pass/synth/array_writes.cpp): the area of each module of
+# array_write.sv, and the graph LEC and lgcheck on its netlist.
+[sh_test(
+    name = "lhd_array_write_test" + suffix,
+    size = "small",
+    srcs = ["lhd_array_write_test.sh"],
+    data = _FLOW_DATA + [
+        "array_write.sv",
         "//tech/lhdfake2n:base",
     ],
     env = {"MAPPER": mapper},

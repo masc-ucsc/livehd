@@ -26,9 +26,9 @@
 //
 // Memories are clock boundaries with zero internal delay: each consumed read-data bit is a start point (an
 // input port cell named `<memory>:out_<pid>[<bit>]`) and each runtime data/address/enable bit it samples is an
-// endpoint (an output port cell `<memory>:in_<pid>[<bit>]`) in the domain of the clock of that memory port. The names
-// are the placement labels of the memory macro pins, so placed RC binds to them. They are no ports of the design: a
-// constraint on all inputs or outputs leaves them alone.
+// endpoint (an output port cell `<memory>:in_<pid>[<bit>]`) in the domain of the clock of that memory port. A start
+// launches with the latency of that clock. The names are the placement labels of the memory macro pins, so placed RC
+// binds to them. They are no ports of the design: a constraint on all inputs or outputs leaves them alone.
 //
 // What is not, is counted and listed: cells with no Liberty model, instances that are not flat, logic that
 // was not mapped (the sink behind it is left undriven), sinks driven by a constant.
@@ -152,8 +152,8 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
 
 // The names of a bound graph for the constraint reader: instances by their name in the graph, nets by the name
 // of the pin that drives them (the name the Verilog writer gives the wire: the pin's own name, or the name of
-// its instance). The names are views into the graph, which must stay alive and unchanged; the net names are
-// gathered the first time a net is asked for, so a constraint file without nets costs nothing.
+// its instance). The graph must stay alive and unchanged. Build each index
+// on first lookup so port-only constraints need neither on a timing rebind.
 class Bound_names final : public Design_names {
 public:
   explicit Bound_names(const Bound_graph& bound);
@@ -163,10 +163,12 @@ public:
   void nets(const std::function<void(std::string_view, uint32_t)>& visit) const override;
 
 private:
+  void gather_cells() const;
   void gather_nets() const;
   [[nodiscard]] std::string_view cell_name(uint32_t cell) const { return bound_.name(cell); }
   const Bound_graph& bound_;
-  absl::flat_hash_map<std::string_view, uint32_t> cells_;
+  mutable bool cells_ready_ = false;
+  mutable absl::flat_hash_map<std::string_view, uint32_t> cells_;
   mutable bool nets_ready_ = false;
   mutable absl::flat_hash_map<std::string, uint32_t> nets_;
 };

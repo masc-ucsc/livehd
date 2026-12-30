@@ -45,8 +45,12 @@ bool near_spare(const auto& now, const auto& last, double window, double inverte
   const auto limit = [&](double spare) { return std::max(inverter_ps, window * spare); };
   return within(last, now, limit) && within(now, last, [&](double spare) { return kEasier * limit(spare); });
 }
+// How far a time may move, in inverter delays.
+int64_t slack_of(double window, double target, double inverter_ps) {
+  return std::max<int64_t>(1, inverter_ps > 0 ? std::llround(window * target / inverter_ps) : 0);
+}
 bool near_request(const auto& now, const auto& last, double window, double inverter_ps) {
-  const auto slack = std::max<int64_t>(1, inverter_ps > 0 ? std::llround(window * last.target / inverter_ps) : 0);
+  const auto slack = slack_of(window, last.target, inverter_ps);
   const auto share = static_cast<float>(window);
   return near(now.target, last.target, share / 2) && near(now.price, last.price, 2 * share) && near_late(now.late, last.late, slack)
          && near_due(now.due, last.due, slack);
@@ -54,7 +58,7 @@ bool near_request(const auto& now, const auto& last, double window, double inver
 }  // namespace
 
 Cone_record::Cone_record(std::string file, std::string_view identity) : file_(std::move(file)) {
-  identity_ = std::format("requests7 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
+  identity_ = std::format("requests8 {:016x} {:016x}", kBsynSrcSalt, hash_util::fnv1a64(identity));
   const auto text = file_.empty() ? std::nullopt : file_utils::read_file(file_);
   const auto end = text ? text->find('\n') : std::string::npos;
   if (end == std::string::npos) {
@@ -161,7 +165,7 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
   auto rest = std::make_shared<synth::Cone_plan>(*next->rest);
   keep(rest->regions);
   for (auto& group : rest->groups) {
-    Group request{.members = {}, .target = group.target, .price = group.price, .spare = group.spare, .late = {}, .due = {}};
+    Group request{.members = {}, .target = group.target, .price = group.price, .spare = group.spare, .late = {}, .due = {}, .registers = group.registers};
     std::map<synth::Source_pin, std::pair<std::string, std::string>> ports;
     for (const auto& [region, place] : first_) {
       if (place.definition == group.definition && std::ranges::contains(group.colors, place.color)) {
@@ -193,7 +197,8 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
     };
     if (old != last.groups.end() && old->spare == request.spare
         && std::ranges::none_of(request.members, [&](const auto& region) { return edits_.changed().contains(region); })
-        && near_request(request, *old, window, inverter_ps) && std::ranges::all_of(old->late, still_bound)) {
+        && near_request(request, *old, window, inverter_ps) && near_due(request.registers, old->registers, slack_of(window, old->target, inverter_ps))
+        && std::ranges::all_of(old->late, still_bound)) {
       ++settled_.kept;
       request = *old;
       group.target = old->target;
@@ -207,6 +212,7 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::settle(std::string_view nam
       };
       by_pin(old->late, group.late);
       by_pin(old->due, group.due);
+      group.registers = old->registers;
     }
     now.groups.push_back(std::move(request));
   }
@@ -358,7 +364,8 @@ std::shared_ptr<const synth::Cone_plan> Cone_record::repeat(std::string_view nam
                             .price = old.price,
                             .spare = old.spare,
                             .late = {},
-                            .due = {}};
+                            .due = {},
+                            .registers = old.registers};
     for (const auto& member : old.members) {
       if (const auto& place = mapped.places.at(member); place.definition == group.definition) {
         group.colors.push_back(place.color);
@@ -477,6 +484,7 @@ std::string Cone_record::print(const Run& run) {
       const auto port = [&](const Port& p) { out << std::quoted(std::get<0>(p)) << ' ' << std::quoted(std::get<1>(p)) << ' ' << std::get<2>(p); };
       times(group.late, port);
       times(group.due, port);
+      times(group.registers, [&](const std::string& bit) { out << std::quoted(bit); });
       out << '\n';
     }
   }
@@ -526,8 +534,13 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       const auto numbered = [](std::string_view value, std::string_view prefix) {
         return value.starts_with(prefix) && value.find_first_not_of("0123456789", prefix.size()) == std::string_view::npos;
       };
-      if ((!lead.rest.empty() && lead.rest != "reachable" && lead.rest != "slower" && lead.rest != "joined")
-          || (!lead.cover.empty() && !numbered(lead.cover, "cones_due"))) {
+      const auto known = [](std::string_view value) {
+        if (value.ends_with(kMixed)) {
+          value.remove_suffix(kMixed.size());
+        }
+        return value == "reachable" || value == "slower" || value == "joined";
+      };
+      if ((!lead.rest.empty() && !known(lead.rest)) || (!lead.cover.empty() && !numbered(lead.cover, "cones_due"))) {
         return {};
       }
       const auto aims = [&](timing::fast::Clock_periods& periods) {
@@ -573,6 +586,7 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
       in >> group.target >> group.price >> group.spare;
       times(group.late, port);
       times(group.due, port);
+      times(group.registers, bit);
     } else {
       return {};
     }

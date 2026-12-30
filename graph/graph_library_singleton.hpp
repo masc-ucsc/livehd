@@ -41,7 +41,10 @@ public:
   // A caller sharing this path with other threads must synchronize their use.
   class Scoped_instance {
   public:
-    explicit Scoped_instance(std::string_view path);
+    // A producer such as the compile cache may publish the directory
+    // between reserving the path and the first instance() call.
+    enum class Load { now, on_first_use };
+    explicit Scoped_instance(std::string_view path, Load load = Load::now);
     ~Scoped_instance();
     Scoped_instance(const Scoped_instance&) = delete;
     Scoped_instance& operator=(const Scoped_instance&) = delete;

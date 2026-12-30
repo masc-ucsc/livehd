@@ -35,6 +35,7 @@ struct Calibration {
   Colors prior, observed;
   std::unordered_map<std::string, std::string> owners;
   std::set<std::string> escapes, stressed;
+  std::set<std::string> roomy;  // colors that get the extra room whatever was measured (synth.place.spread)
   unsigned padded = 0;
   unsigned failed_nets = 0, blocked_ports = 0;
   bool planned_pins = false;
@@ -56,6 +57,7 @@ struct Calibration {
   void begin();
   void observe(const physical::Floorplan& frame, const gcell::Hints& grid, const std::filesystem::path& feedback = {});
   double spread(const std::string& name) const;
+  bool wants_room(const std::string& name) const;  // a site on each side, within the budget of the placement
   std::optional<double> seed(double lo, double hi, bool detailed) const;
   std::optional<double> neighbor(double best, double lo, double hi, double tolerance, bool detailed) const;
 };

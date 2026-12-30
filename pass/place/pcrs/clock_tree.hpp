@@ -18,10 +18,14 @@
 #include "pass/liberty/timing_model.hpp"
 
 namespace livehd::pcrs {
-struct Clock_drive_unavailable : std::invalid_argument {
-  using std::invalid_argument::invalid_argument;
+// The base of what a tree is refused with. A search that made its own request goes on without that tree.
+struct Clock_unbuildable {};
+// No driver gives a leaf the step that its pins ask for, or they ask for more than one.
+struct Clock_drive_unavailable : std::invalid_argument, Clock_unbuildable {
+  explicit Clock_drive_unavailable(const std::string& what, std::vector<uint64_t> asked = {}) : std::invalid_argument(what), pins(std::move(asked)) {}
+  std::vector<uint64_t> pins;  // Clock_sink::graph_pin of all pins that ask in all leaves without such a driver
 };
-struct Clock_infeasible : std::runtime_error {
+struct Clock_infeasible : std::runtime_error, Clock_unbuildable {
   using std::runtime_error::runtime_error;
 };
 // A discrete gate fork (pins that must share one leaf) that no legal leaf driver reaches at its pins' positions.
@@ -92,9 +96,17 @@ struct Clock_source {
   Clock_driver driver;
   std::vector<Clock_sink> direct{};  // Existing phase-sensitive loads retained at the source.
   std::string chunk{};               // Empty for an external clock.
+  // The cells that can take the place of the driver. A fast trunk chooses one of them, or the driver, together with its stages: for its
+  // area, and for a price in ps at a clock pin of weight 1, because its input is also a load of the net in front of it.
+  struct Size {
+    Clock_driver driver;
+    double price_ps = 0;
+  };
+  std::vector<Size> sizes{};
 };
 
-// A part of the core where the middle of the narrowest clock buffer cannot stand: a macro with its margins, in micrometres.
+// A part of the core where the middle of the narrowest clock buffer cannot stand, in micrometres: a macro, with its margins where they
+// take no buffers.
 struct Clock_obstacle {
   double xl, yl, xh, yh;
   bool operator==(const Clock_obstacle&) const = default;
@@ -163,6 +175,10 @@ struct Clock_limits {
   // With `outward`: choose the stages of the trunk together, for the least sum of the arrivals (clock_trunk.hpp). False: a stage stands
   // only where the limits of a driver or the reach of a wire ask for one.
   bool fast_trunk = false;
+  // With `fast_trunk`: a source drives the pins of its only leaf itself where that costs less than a buffer in front of them.
+  bool bare_leaf = false;
+  // How much sooner the clock has to arrive with a buffer beside the source, ps, for `source_buffer` and `source_root_um` to add it.
+  double least_gain_ps = 0;
 };
 
 // Shortest positive delay of a legal clock buffer driving one copy of its own input at zero wire length.
@@ -190,6 +206,7 @@ struct Clock_tree {
   std::vector<std::pair<std::string, size_t>> chunk_entries;
   size_t border_moves = 0, wire_repeaters = 0;
   double source_wire_um = 0, source_load_ff = 0, source_far_slew_ps = 0;
+  std::optional<size_t> source_size{};  // which of Clock_source::sizes took the place of the driver
   size_t source_repeaters = 0;
   bool source_pair_available = false;
   bool used_previous_leaf_regions = false;
@@ -214,6 +231,9 @@ struct Clock_tree {
   bool outward = false;  // the trunk grew from the source (Clock_limits::outward)
   // Discrete gate forks cut by position under Clock_limits::cut_forks: "fork (pins, span)", in plan order.
   std::vector<std::string> cut_forks{};
+  // The sinks, when the source drives their only leaf without a buffer (Clock_limits::bare_leaf). Nothing else is in the tree then. A leaf
+  // that has to wait keeps its buffer.
+  std::vector<size_t> source_pins{};
 };
 
 // A session belongs to one immutable technology/driver library. Source changes

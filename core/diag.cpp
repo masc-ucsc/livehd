@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <set>
 #include <shared_mutex>
 #include <stdexcept>
 
@@ -348,8 +349,14 @@ void Sink::open_json_file() {
   if (json_fp_ != nullptr || json_out_ != Json::file) {
     return;
   }
-  // Truncate once per process so each run starts with a fresh error file.
-  json_fp_ = std::fopen(json_path_.c_str(), "w");
+  // A step can clear the sink and reopen the same destination. Only the first open of a run discards an older run's diagnostics.
+  static std::mutex paths_mutex;
+  static std::set<std::string> opened;
+  const std::lock_guard lock(paths_mutex);
+  json_fp_ = std::fopen(json_path_.c_str(), opened.contains(json_path_) ? "a" : "w");
+  if (json_fp_) {
+    opened.insert(json_path_);
+  }
 }
 
 void Sink::write_json(const std::string& line) {

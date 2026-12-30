@@ -229,10 +229,16 @@ bool read_options(const Eprp_var& var, Options& options) {
     return false;
   }
   in.number("delay", "0", mapping.delay_ps, "a non-negative budget in ps; 0 = none");
-  mapping.reg_margin = var.get_stage("reg_margin", "auto");
-  if (mapping.reg_margin != "auto") {
+  mapping.reg_margin_percent = var.get_stage("reg_margin_percent", "auto");
+  if (mapping.reg_margin_percent != "auto") {
+    auto& text = mapping.reg_margin_percent;
+    if (text.ends_with('%')) {
+      text.pop_back();
+    }
     double margin = 0;
-    in.number("reg_margin", "auto", margin, "`auto` (the mapped DFF's clk->Q + setup) or a non-negative number of ps");
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), margin);
+    in.check("reg_margin_percent", text, "auto or a nonnegative percentage of the delay budget",
+             error == std::errc{} && end == text.data() + text.size() && std::isfinite(margin) && margin >= 0);
   }
   using Flatten = livehd::partition::Flatten_mode;
   const auto flatten = in.text("flatten", "auto", "auto|true|false", [](auto& v) { return one_of(v, {"auto", "true", "false"}); });
@@ -302,7 +308,7 @@ std::string mapping_report(const livehd::synth::Mapped_design& design, const Tma
   flag("drop_init", options.drop_init);
   flag("derived_clock", options.derived_clock);
   text("memory", options.memory);
-  text("reg_margin", options.reg_margin);
+  text("reg_margin_percent", options.reg_margin_percent);
   number("cut_limit", options.cut_limit);
   number("wire_cost", options.wire_cost);
   w.EndObject();
@@ -469,8 +475,8 @@ void Pass_bsyn::setup() {
                        "(default false; the synth.flat_sweep spelling)",
                        "false");
   m.add_label_optional("boundary_bits",
-                       "no constant and no unread bit crosses a color, and a word select's index arithmetic is copied into the color that "
-                       "reads it (the synth.boundary_bits spelling)",
+                       "no constant, no second copy of a signal and no unread bit crosses a color, and a word select's index arithmetic is "
+                       "copied into the color that reads it (the synth.boundary_bits spelling)",
                        "true");
   m.add_label_optional("clock_gate",
                        "true|false: infer clock gates and collapse existing ones on the private copy (default false; the "
@@ -479,11 +485,11 @@ void Pass_bsyn::setup() {
   m.add_label_optional("clock_gate_min_bits", "minimum total register bits sharing an inferred clock gate (synth.clock.gate_min_bits)", "4");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
   m.add_label_optional("clock_data_input", "keep terms driven by this top input on the data enable during gate inference", "");
-  m.add_label_optional("delay", "timing budget in ps (0: none), minus reg_margin for regions with registers. Untimed mapping reports logic levels, not ps",
+  m.add_label_optional("delay", "timing budget in ps (0: none), minus reg_margin_percent for regions with registers. Untimed mapping reports logic levels, not ps",
                        "0");
-  m.add_label_optional("reg_margin",
+  m.add_label_optional("reg_margin_percent",
                        "register overhead subtracted from delay for a flop-bearing region: auto = mapped DFF clk->Q + "
-                       "setup, a number = ps, 0 = none",
+                       "setup, a number = percent of the region delay budget, 0 = none",
                        "auto");
   m.add_label_optional("max_fanout", "readers a net may have before it gets a buffer tree (0 disables)", "16");
   m.add_label_optional("fanout_trees",

@@ -123,7 +123,7 @@ endmodule
 """)
 bank = route_wireframe(
     "bank", "bank", "wireframe_dual",
-    "synth.memory=sram", "synth.memory.um2_per_bit=0.012096",
+    "synth.memory=sram", "synth.memory.inverters_per_bit=0.75",
     "synth.place.iterations=20", "synth.place.macro.arrangement_search=false",
 )  # fmt: skip
 assert bank["hard_macro_area_um2"] > 0

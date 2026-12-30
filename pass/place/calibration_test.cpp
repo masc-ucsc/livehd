@@ -114,6 +114,23 @@ TEST(Calibration, IsolatedAndWidespreadSymptoms) {
   EXPECT_GT(c.observed.at("core").spread, .05);
 }
 
+TEST(Calibration, NamedColorsGetRoomWithoutAMeasurement) {
+  Calibration c;
+  c.owners = {
+      {"u",  "core"},
+      {"v", "other"}
+  };
+  c.escapes = {"v"};
+  EXPECT_FALSE(c.wants_room("u"));
+  EXPECT_TRUE(c.wants_room("v"));
+  EXPECT_EQ(c.spread("u"), 0);
+  c.roomy = {"core"};
+  EXPECT_TRUE(c.wants_room("u"));
+  EXPECT_FALSE(c.wants_room("w"));
+  EXPECT_EQ(c.spread("u"), 1);
+  EXPECT_EQ(c.spread("v"), 0);
+}
+
 TEST(Calibration, BoundaryFailuresAreNotCellPressure) {
   Calibration c;
   physical::Floorplan frame;

@@ -60,6 +60,7 @@ TEST(SteinerReplay, DumpedNets) {
     area = number(in);
     limits.cells = cells;
     limits.area = area;
+    limits.tie_ps = number(in);
     in >> word;  // driver
     const auto driver = read_drive(in);
     in >> word;  // drives

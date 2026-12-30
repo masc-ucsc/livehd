@@ -35,6 +35,7 @@ struct Trunk_model {
   Clock_driver source{};
   double source_ff = 0;
   size_t source_inputs = 0;
+  std::span<const Clock_source::Size> source_sizes{};  // the cells that can take its place, each at its price and that of the area it adds
 };
 struct Trunk_stage {
   size_t driver = 0, place = 0;  // the place is one of the ways
@@ -45,12 +46,14 @@ struct Trunk {
   std::vector<Trunk_stage> stages{};
   std::vector<size_t> pins{}, roots{};  // the pins and stages that the source drives itself
   std::vector<size_t> sizes{};          // of each pin
+  std::optional<size_t> source_size{};  // the one that takes the place of the source
+  double cost = 0;                      // the sum below
 };
-// The stages of a trunk on the given ways. Their number, places and drivers and the sizes of the pins are chosen together, for the least
-// sum of all arrivals times their weights, and of the area at its price. Where ways meet, a branch, or several of them together, get a stage
-// of their own when the leaves behind the other ones gain more than they lose. The wires count with their Elmore delay (L. van Ginneken,
-// ISCAS 1990), the drivers at their reference transition, and every input with what the transition at the farthest one of its net adds to
-// that. Nothing when no legal trunk reaches all the pins. A source that is too weak for any stage beside it still gets one, and the caller
-// has to help it.
+// The stages of a trunk on the given ways. Their number, places and drivers and the sizes of the pins and of the source are chosen
+// together, for the least sum of all arrivals times their weights, and of the area at its price. Where ways meet, a branch, or several of
+// them together, get a stage of their own when the leaves behind the other ones gain more than they lose. The wires count with their Elmore
+// delay (L. van Ginneken, ISCAS 1990), the drivers at their reference transition, and every input with what the transition at the farthest
+// one of its net adds to that. Nothing when no legal trunk reaches all the pins. A source that is too weak for any stage beside it still
+// gets one, and the caller has to help it.
 std::optional<Trunk> plan_trunk(std::span<const Clock_place> ways, std::span<const Trunk_pin> pins, const Trunk_model& model);
 }  // namespace livehd::pcrs

@@ -16,7 +16,7 @@ def placement(data_fanout=16, hold=1):
     follows the gate delays, which are a few ps here."""
     return (
         "synth.backsynth.virtual_buffers=true",
-        f"synth.clock.fallback.hold_ps={hold}",
+        f"synth.clock.fallback.hold_percent={hold}",
         "synth.place.utilization=0.30",
         "synth.place.legroute.plan.dense=false",
         "synth.wire_spread=none",
@@ -37,11 +37,11 @@ def cell(text, name):
     raise ValueError(f"unbalanced Liberty cell {name}")
 
 
-def library(root, buffer="BUF_X1", gate="CG_X1"):
+def library(root, buffer="BUF_X1", gate="CG_X1", more=()):
     """Write root/clock.lib and root/clock.lef. Returns the Liberty file, the
     technology LEF and the cell LEF. A strong buffer next to a weak clock gate
-    makes private copies of the gate worth their area."""
-    names = ["TIE0", "TIE1", "INV_X1", buffer, "NAND2_X1", "FD_X1", gate]
+    makes private copies of the gate worth their area. `more` names other cells."""
+    names = ["TIE0", "TIE1", "INV_X1", buffer, "NAND2_X1", "FD_X1", gate, *more]
     text = (TECH / "cells.lib").read_text()
     lib, lef = root / "clock.lib", root / "clock.lef"
     lib.write_text(text[: text.index("cell(")] + "".join(cell(text, n) for n in names) + "}\n")

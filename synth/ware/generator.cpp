@@ -2290,7 +2290,7 @@ void Generator::extract(synth::Prepared_design& design) const {
     if (recipe == Plan::kLogic) {
       return {};
     }
-    return synth::Direct_ware{recipe, std::move(instance), n.attr(attrs::synth_policy).has()};
+    return synth::Direct_ware{.recipe = recipe, .instance = std::move(instance), .source = n.attr(attrs::synth_policy).has(), .asked = !pin.empty()};
   };
   auto children = synth::build_ware_modules(graphs, {}, accept);
   design.resolve_graphs.insert(design.resolve_graphs.end(), children.begin(), children.end());

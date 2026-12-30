@@ -494,12 +494,12 @@ TEST(PowerGridExport, ChannelSkipRetainsConnectionsAndCrossGridGapRejectsIslands
   const auto protected_grid = make_power_grid(t, routed, reserved);
   EXPECT_EQ(protected_grid.nets, routed.nets);
   EXPECT_EQ(protected_grid.special_nets, output.special_nets);
-  routed.nets.front().wires.front().paths.front().steps = {
+  routed.nets.front().wires.edit().front().paths.front().steps = {
       ph::Route_point{3075, 2800, {}},
       ph::Route_point{3075, 3400, {}}
   };
   EXPECT_EQ(reserve_power_grid_channels(t, routed, unreserved).channels.size(), 1);
-  routed.nets.front().wires.front().paths.front().steps = {
+  routed.nets.front().wires.edit().front().paths.front().steps = {
       ph::Route_point{3100, 2800, {}},
       ph::Route_point{3100, 3400, {}}
   };
@@ -552,12 +552,12 @@ TEST(PowerGridExport, RetainedSignalMustClearGeneratedSupplyMetal) {
   EXPECT_EQ(input.nets, original);
   EXPECT_THROW(reserve_power_grid_channels(tech, input, profile(tech)), std::invalid_argument);
   // Clear of the rail geometrically, but still inside its spacing keepout.
-  input.nets.front().wires.front().paths.front().steps = {
+  input.nets.front().wires.edit().front().paths.front().steps = {
       physical::Route_point{3000, 2725, {}},
       physical::Route_point{3000, 2750, {}}
   };
   EXPECT_THROW(make_power_grid(tech, input, profile(tech)), std::invalid_argument);
-  input.nets.front().wires.front().paths.front().steps = {
+  input.nets.front().wires.edit().front().paths.front().steps = {
       physical::Route_point{3000, 2800, {}},
       physical::Route_point{3000, 2850, {}}
   };

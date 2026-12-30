@@ -546,13 +546,12 @@ bool gui_timing_feedback(const Timing_feedback& fb, gui::Timing_query& q, const 
       return;
     }
     std::unordered_map<std::string, double> worst;
-    const auto record = [&](std::string_view label, double slack, bool clock) {
-      const auto at = label.rfind(':');
-      if (clock || !std::isfinite(slack) || at == label.npos) {
+    const auto record = [&](const Pin_label& label, double slack, bool clock) {
+      if (clock || !std::isfinite(slack) || label.bare()) {
         return;
       }
       const double value = slack * fb.time_unit_ps;
-      auto [it, inserted] = worst.emplace(label.substr(0, at), value);
+      auto [it, inserted] = worst.emplace(label.instance().str(), value);
       if (!inserted) {
         it->second = std::min(it->second, value);
       }
@@ -1083,8 +1082,13 @@ namespace {
 // The GP origin box (lower-left corners) of node i whose body must stay inside `area` (DBU), within the core.
 static std::optional<dp::PositionBox> origin_box(const dp::Design& d, size_t i, const std::array<double, 4>& area) {
   const auto& l = d.layout;
-  const dp::PositionBox b{std::max(double(l.xl), area[0]), std::max(double(l.yl), area[1]), std::min(double(l.xh), area[2]) - d.node_size_x[i],
-                          std::min(double(l.yh), area[3]) - d.node_size_y[i]};
+  // The body must fit the home and the padded body must fit the core.
+  // Apply both tests before picking a window of a stepped home.
+  const bool movable = i < static_cast<size_t>(d.num_movable);
+  const double hx = movable && !d.node_halo_x.empty() ? d.node_halo_x[i] : 0;
+  const double hy = movable && !d.node_halo_y.empty() ? d.node_halo_y[i] : 0;
+  const dp::PositionBox b{std::max(l.xl + hx, area[0]), std::max(l.yl + hy, area[1]), std::min(l.xh - hx, area[2]) - d.node_size_x[i],
+                          std::min(l.yh - hy, area[3]) - d.node_size_y[i]};
   if (b.xh < b.xl || b.yh < b.yl) {
     return std::nullopt;
   }
@@ -1159,72 +1163,82 @@ static std::vector<std::string_view> resolve_chunk_membership(const View& v, con
     return it->second;
   };
   std::vector<size_t> unassigned;
+  std::vector<bool> uncolored(v.cells.size());
   for (size_t i = 0; i < v.cells.size(); ++i) {
     if (d.placement_mask(i) != dp::PlacementMask::none) {
       continue;
     }
     const auto& c = v.cells[i];
     if (i < d.node_macro.size() && d.node_macro[i]) {
+      if (homes.obstacles.contains(c.name.view())) {
+        continue;  // It was there before the walls. It keeps to no home and gives none to its neighbors.
+      }
       owner[i] = homes.member(true, c.name.view());
     } else {
       if (!c.node.is_invalid() && gu::Color_group::has(c.node)) {
         owner[i] = color_home(gu::Color_group::text(c.node));
       }
-      // A generated tie can acquire a default placement block when the
-      // netlist is rebuilt. Keep the original tie group across this change.
-      if (owner[i].empty() && v.constant_masters.contains(c.macro) && (c.name.starts_with("__place_tiehi_") || c.name.starts_with("__place_tielo_"))) {
-        owner[i] = color_home("__ties");
-      }
-      if (owner[i].empty()) {
+      if (owner[i].empty() && !generated_tie(c.name.view())) {
         owner[i] = color_home(c.block.view());
       }
     }
     if (owner[i].empty() && &homes == v.chunk_homes.get()) {
       if (const auto it = v.inferred_chunk_owners.find(c.name); it != v.inferred_chunk_owners.end()) {
-        owner[i] = homes.regions.find(it->second)->first;
+        if (!it->second.empty()) {
+          owner[i] = homes.regions.find(it->second)->first;
+        }
+        continue;
       }
     }
     if (owner[i].empty()) {
       unassigned.push_back(i);
+      uncolored[i] = true;
     }
   }
-  auto missing = unassigned.size();
-  if (!missing) {
-    return owner;
-  }
-  // Buffers and replicated ties inserted after the cut may have no color.
-  // Walk outwards from assigned cells, visiting each net once. This resolves
-  // whole chains without making membership depend on the current GP iterate.
-  if (d.flat_node2pin_start.size() > v.cells.size() && !d.flat_net2pin_start.empty()) {
-    std::vector<int> queue;
-    queue.reserve(v.cells.size());
-    for (size_t i = 0; i < v.cells.size(); ++i) {
-      if (!owner[i].empty()) {
-        queue.push_back(i);
+  // Cells that were inserted after the cut (buffers, the clock tree) may have no color, and the group of the generated ties
+  // is only an area. Those connected to each other form a group here. It belongs to the home of the cells around it. When
+  // they are in several homes, or one of them is in none (a port, a macro that was there before the walls), the group
+  // belongs to none either: it carries wires across a wall. The answer does not depend on the current GP iterate.
+  std::vector<bool> wiring(v.cells.size());
+  if (!unassigned.empty() && d.flat_node2pin_start.size() > v.cells.size() && !d.flat_net2pin_start.empty()) {
+    std::vector<bool> visited(d.flat_net2pin_start.size() - 1), grouped(v.cells.size());
+    for (const size_t first : unassigned) {
+      if (grouped[first]) {
+        continue;
       }
-    }
-    std::vector<bool> visited(d.flat_net2pin_start.size() - 1);
-    for (size_t k = 0; k < queue.size() && missing; ++k) {
-      const auto i = queue[k];
-      for (int p = d.flat_node2pin_start[i]; p < d.flat_node2pin_start[i + 1]; ++p) {
-        const int n = d.pin2net[d.flat_node2pin[p]];
-        if (visited[n] || (!d.net_mask.empty() && !d.net_mask[n])) {
-          continue;
-        }
-        visited[n] = true;
-        for (int q = d.flat_net2pin_start[n]; q < d.flat_net2pin_start[n + 1]; ++q) {
-          const auto j = size_t(d.pin2node[d.flat_net2pin[q]]);
-          if (j < owner.size() && owner[j].empty() && d.placement_mask(j) == dp::PlacementMask::none) {
-            owner[j] = owner[i];
-            queue.push_back(j);
-            --missing;
+      std::vector<size_t> group{first};
+      std::string_view home;
+      bool outside = false;
+      grouped[first] = true;
+      for (size_t k = 0; k < group.size(); ++k) {
+        for (int p = d.flat_node2pin_start[group[k]]; p < d.flat_node2pin_start[group[k] + 1]; ++p) {
+          const int n = d.pin2net[d.flat_node2pin[p]];
+          if (visited[n] || (!d.net_mask.empty() && !d.net_mask[n])) {
+            continue;
+          }
+          visited[n] = true;
+          for (int q = d.flat_net2pin_start[n]; q < d.flat_net2pin_start[n + 1]; ++q) {
+            const auto j = size_t(d.pin2node[d.flat_net2pin[q]]);
+            if (j >= owner.size() || (owner[j].empty() && !uncolored[j])) {
+              outside = true;
+            } else if (!owner[j].empty()) {
+              outside |= !home.empty() && home != owner[j];
+              home = owner[j];
+            } else if (!grouped[j]) {
+              grouped[j] = true;
+              group.push_back(j);
+            }
           }
         }
+      }
+      for (const size_t i : group) {
+        owner[i] = outside ? std::string_view{} : home;
+        wiring[i] = outside;
       }
     }
   }
   for (const size_t i : unassigned) {
-    if (owner[i].empty()) {
+    if (owner[i].empty() && !wiring[i]) {
       // Disconnected cells need a home that can accommodate the entire body.
       double best = INFINITY;
       for (const auto& [home, regions] : homes.regions) {

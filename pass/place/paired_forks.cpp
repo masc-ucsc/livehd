@@ -273,7 +273,7 @@ gcell::Buffer_assignments detail::deferred_forks(const Result& state, const Opti
       plan.topology.root.resize(direct);
       std::iota(plan.topology.root.begin(), plan.topology.root.end(), 0);
       for (unsigned lane = 0; lane < 2; ++lane) {
-        auto name = std::format("__gr_fork_{}_{}", i, lane);
+        auto name = std::format("{}{}_{}", gcell::kFork_prefix, i, lane);
         while (!used.emplace(name).second) {
           name += "_";
         }
@@ -471,7 +471,7 @@ unsigned pack_virtual_forks(Repair_result& result, const Options& options, const
       auto check = options;
       auto& route = check.legroute_options;
       route.keep_edge_capacity = true;
-      route.retained_tile_width = trial.buffer_plan->tile_w;
+      route.follow(*trial.buffer_plan);
       route.retained_guides.reset();
       route.buffer_drive = {};
       Legroute_plan_report report;

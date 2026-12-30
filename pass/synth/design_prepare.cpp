@@ -450,7 +450,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
         sweep::refine_unknown(*root);
         specialize::refold_private_body(root, specialize::Refold_cost::synth, "synth.flat_sweep");
         for (int round = 0; round < 16; ++round) {
-          const auto stats = sweep::sweep_state(*root, {.observe_markers = false, .fold_zero_memories = true});
+          const auto stats = sweep::sweep_state(*root, {.observe_markers = false, .fold_memories = true});
           if (!stats.changed()) {
             break;
           }
@@ -494,7 +494,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   }
   // The shared global pass again (pass.specialize, the per-bit join every flow runs on its private copy), now that a
   // synthesis-only step exposed new constants. Stateful definitions are refined in place: this is the mapper's own
-  // copy and every instance is in it. LHD_NO_CONST_BITS skips it (the A/B of lhd_synth_const_bits_test).
+  // copy and every instance is in it. LHD_NO_CONST_BITS skips it, to compare the results.
   const auto cross_instance_bits = [&](std::string_view when) {
     if (livehd::debug::env<"LHD_NO_CONST_BITS">() != nullptr) {
       return true;
@@ -502,7 +502,8 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     if (budget != nullptr && !budget->check("const-bits")) {
       return false;
     }
-    const int refined = specialize::specialize_constants(result->definitions, {.inherit_colors = true, .state_free_only = true, .stateful_in_place = true});
+    const int refined
+        = specialize::specialize_constants(result->definitions, {.inherit_colors = true, .state_free_only = true, .stateful_in_place = true, .max_splits = 16});
     if (refined > 0) {
       livehd::diag::stat(from_pass, "const-bits", "progress")
           .msg("{}: {}: {} more definition copy(ies) from constants across instance boundaries", from_pass, when, refined)
@@ -513,12 +514,13 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   if (state.state_sweep && !state.flat_sweep) {
     // The constant and unobserved state only the whole design proves (router rings), found on a flat analysis copy
     // and folded into per-instance-signature copies, so the hierarchy is kept (synth.flat_sweep does it by flattening).
-    if (const auto flat = fold_flat_state(result->definitions, state.top, budget); flat && flat->folded_bits + flat->memories_dropped > 0) {
+    if (const auto flat = fold_flat_state(result->definitions, state.top, budget);
+        flat && flat->folded_bits + flat->memory_columns + flat->memories_dropped > 0) {
       livehd::diag::stat(from_pass, "flat-state", "progress")
           .msg(
-              "{}: whole-design state proof folded {} state bit(s) and {} memory(ies) in {} definition(s) ({} instance "
-              "copy(ies))",
-              from_pass, flat->folded_bits, flat->memories_dropped, flat->graphs_folded, flat->copies)
+              "{}: whole-design state proof folded {} state bit(s), {} memory column(s) and {} memory(ies) in {} definition(s) ({} "
+              "instance copy(ies))",
+              from_pass, flat->folded_bits, flat->memory_columns, flat->memories_dropped, flat->graphs_folded, flat->copies)
           .emit();
     }
     if (budget != nullptr && budget->refused) {

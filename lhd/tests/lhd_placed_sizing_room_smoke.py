@@ -67,24 +67,26 @@ def die(edge):
     return f"synth.place.die=0,0,{edge},{edge}"
 
 
-def small(name, *options):
+def small(name, *options, load=.12):
     """Not every driver finds the sites to grow. Those that do stay."""
-    limits = run(name, "synth.route=true", "synth.clock.tree=true", "synth.place.meet_limits=50", *options)["meet_limits"]
+    limits = run(name, "synth.route=true", "synth.clock.tree=true", "synth.place.meet_limits=50", *options, load=load)["meet_limits"]
     assert limits["accepted"] and 0 < limits["returned"] < limits["upsized"], (name, limits)
     assert limits["violations_after"] <= limits["violations_before"], (name, limits)
 
 
 def late_clock():
-    small("late_clock", die(6), "synth.clock.tree.after_gr=true")
+    small("late_clock", die(5.62), "synth.clock.tree.after_gr=true", load=.16)
 
 
 def real_buffers():
-    small("real_buffers", die(6.4), "synth.place.virtual_buffers=false")
+    # Leave fewer free sites than the requested growth.
+    small("real_buffers", die(6.05), "synth.place.virtual_buffers=false")
 
 
 def tall_registers():
     """The sites of such a register do not count twice."""
-    limits = run("tall_registers", "synth.route=true", "synth.clock.tree=true", "synth.place.meet_limits=50", design=plain, liberty=weak,
+    # Hold the initial register strengths fixed for the row accounting check.
+    limits = run("tall_registers", "synth.route=true", "synth.clock.tree=true", "synth.place.meet_limits=50", "synth.timing.local_sizing=false", die(8), design=plain, liberty=weak,
                  rows="wireframe_dual.lef", period=.25, load=.022)["meet_limits"]
     assert limits["accepted"] and limits["registers"] > 0 and limits["returned"] == 0, limits
 

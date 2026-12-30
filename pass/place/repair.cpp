@@ -18,6 +18,7 @@
 #include <map>
 #include <numeric>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,6 +26,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
+#include "buffer_rounds.hpp"
 #include "chunk_legalize.hpp"
 #include "clock_model.hpp"
 #include "core/debug_env.hpp"
@@ -36,8 +38,11 @@
 #include "memory_proxy.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/liberty/timing_model.hpp"
 #include "pass/partition/flatten.hpp"
 #include "pass/route/route_tech.hpp"
+#include "pass/timing/window.hpp"
+#include "path_mover.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -932,6 +937,42 @@ void change_master(Node n, const Buffer& from, const Buffer& to) {
     p.connect_driver(out);
   }
 }
+void change_master(Node n, std::span<const std::string> inputs, const std::string& output, const std::shared_ptr<hhds::GraphIO>& to) {
+  std::vector<std::pair<std::string, Pin>> drivers;
+  for (const auto& p : n.inp_pins_snapshot()) {
+    for (const auto& d : p.get_driver_pins()) {
+      const auto name = std::ranges::find(inputs, p.get_pin_name());
+      if (name == inputs.end()) {
+        throw std::runtime_error(std::format("cell {} has a connection at a pin {} that {} lacks", n.get_name(), p.get_pin_name(), to->get_name()));
+      }
+      drivers.emplace_back(*name, d);
+    }
+  }
+  const auto old = n.get_driver_pin(output);
+  const auto roles = gu::signal_roles_of(old);
+  const auto targets = sinks(old);
+  for (auto p : targets) {
+    p.del_sink(old);
+  }
+  // The port numbers of the two masters can differ, so nothing stays of the pins.
+  for (auto p : n.inp_pins_snapshot()) {
+    gu::drop_drivers(p);
+    p.del_pin();
+  }
+  for (auto p : n.out_pins_snapshot()) {
+    p.del_pin();
+  }
+  n.set_subnode(to);
+  for (const auto& [name, driver] : drivers) {
+    n.create_sink_pin(name).connect_driver(driver);
+  }
+  auto out = n.create_driver_pin(output);
+  gu::set_bits(out, 1);
+  gu::add_signal_roles(out, roles);
+  for (auto p : targets) {
+    p.connect_driver(out);
+  }
+}
 Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const Node_index& nodes, bool driver) {
   const auto bit = [](const std::string& text, const std::string& prefix) -> std::optional<unsigned> {
     if (!text.starts_with(prefix + "[") || text.back() != ']') {
@@ -1392,7 +1433,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
         root_model.max_cap_ff = drive.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9;
         root_model.max_fanout = drive.max_fanout ? static_cast<unsigned>(std::clamp(*drive.max_fanout, 1.0, double(std::max<size_t>(2, locations.size()))))
                                                  : static_cast<unsigned>(std::max<size_t>(2, locations.size()));
-        if (edit.reason == "split") {  // a register drives no more sinks of a split net than a buffer does
+        if (edit.reason == "split" || edit.reason == "wide") {  // a register drives no more sinks of a split net than a buffer does
           root_model.max_fanout = std::min<unsigned>(root_model.max_fanout, static_cast<unsigned>(fanout_cap));
         }
         root_model.max_distance_dbu = wire_limit(estimate, r, c) * tech.dbu;
@@ -1408,6 +1449,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     // connection or an extra root buffer is faster.
     root_model.max_distance_dbu = std::numeric_limits<double>::infinity();
     Buffer_limits limits;
+    limits.tie_ps = 2e-3 * timing.critical_path_ps();
     if (options.growth_budget) {
       if (!shared->growth_size) {
         shared->growth_size = physical_size(graph, tech, nullptr, {}, &options.growth_budget->constants);
@@ -1631,14 +1673,14 @@ std::vector<std::string_view> retention_failures(const Timing_feedback& before, 
   // that gives up a little hold slack to remove a large setup violation is not a regression: refusing it on the last picosecond
   // kept a net 1.2 mm long with 284 loads unbuffered (litepci: 7 ns of setup for a hold loss in the noise), and whether the
   // refusal happened depended on the placement to the picosecond. The setup gain has to be at least four times the hold loss
-  // and the loss at most kHoldTradePs. A hold that was clean and becomes violating is still refused.
-  constexpr double kHoldTradePs = 50;
+  // and the loss at most this share of the critical path delay. A hold that was clean and becomes violating is still refused.
+  constexpr double kHoldTrade = .05;
   if (!(!before.hold_wns || (after.hold_wns && std::min(0.0, *after.hold_wns) + epsilon >= std::min(0.0, *before.hold_wns)))) {
     bool traded = false;
     if (before.hold_wns && *before.hold_wns < 0 && after.hold_wns && before.wns && *before.wns < 0 && after.wns && *after.wns > *before.wns + epsilon
         && not_worse(before.tns, after.tns)) {
       const double loss = std::min(0.0, *before.hold_wns) - std::min(0.0, *after.hold_wns);
-      traded = loss <= kHoldTradePs && (*after.wns - *before.wns) >= 4 * loss;
+      traded = loss * before.time_unit_ps <= kHoldTrade * before.critical_path_ps() && (*after.wns - *before.wns) >= 4 * loss;
     }
     if (!traded) {
       failures.emplace_back("hold_wns");
@@ -1968,15 +2010,15 @@ static bool fits_repair_home(const Clock_chunk_homes& homes, Node node, const An
   std::string_view owner;
   if (!node.is_invalid()) {
     if (macro) {
+      if (homes.obstacles.contains(node.get_name())) {
+        return true;
+      }
       owner = homes.member(true, node.get_name());
     } else {
       if (gu::Color_group::has(node)) {
         owner = homes.member(false, gu::Color_group::text(node));
       }
-      if (owner.empty() && (node.get_name().starts_with("__place_tiehi_") || node.get_name().starts_with("__place_tielo_"))) {
-        owner = homes.member(false, "__ties");
-      }
-      if (owner.empty()) {
+      if (owner.empty() && !generated_tie(node.get_name())) {
         owner = homes.member(false, gu::Placement_block::text(node));
       }
     }
@@ -1990,6 +2032,43 @@ static bool fits_repair_home(const Clock_chunk_homes& homes, Node node, const An
   return std::ranges::any_of(homes.regions, [&](const auto& entry) {
     return chunk_contains(entry.second, body(from)) && chunk_contains(entry.second, body(to));
   });
+}
+
+static bool fits_repair_home(const Clock_chunk_homes& homes, Node node, const physical::Component& cell, const Result& placed, const Options& options,
+                             int64_t x, int64_t y) {
+  const auto& master = options.technology().lef.macros.at(cell.macro);
+  const bool swap = physical::swaps_axes(cell.place.orientation);
+  auto from = cell.place;
+  from.width = std::llround((swap ? master.height : master.width) * placed.floorplan.dbu);
+  from.height = std::llround((swap ? master.width : master.height) * placed.floorplan.dbu);
+  auto to = from;
+  to.x = x;
+  to.y = y;
+  return fits_repair_home(homes, node, from, to, physical::hard_macro(master));
+}
+
+// With walls in the core, the plan proposes only moves on the side of the wall where the cell is. The others would be
+// dropped, and the tile would stay full. `placed` and `options` must outlive `route`.
+static void keep_moves_home(const Result& placed, const Options& options, Legroute_options& route) {
+  auto homes = std::make_shared<const Clock_chunk_homes>(route.repair_moves ? repair_plan(placed, options) : nullptr);
+  if (homes->regions.size() < 2) {
+    return;
+  }
+  const auto& cells = placed.floorplan.components;
+  absl::flat_hash_map<std::string_view, size_t> index;
+  for (size_t c = 0; c < cells.size(); ++c) {
+    index.emplace(cells[c].name.view(), c);
+  }
+  auto nodes = std::make_shared<std::vector<Node>>(cells.size());
+  for (auto node : placed.graph->body().nodes()) {
+    if (const auto it = index.find(node.get_name()); it != index.end()) {
+      (*nodes)[it->second] = node;
+    }
+  }
+  route.move_allowed = [&placed, &options, homes, nodes](size_t c, int64_t x, int64_t y) {
+    // What comes after the cells of the frame is only planned.
+    return c >= nodes->size() || fits_repair_home(*homes, (*nodes)[c], placed.floorplan.components[c], placed, options, x, y);
+  };
 }
 
 // Both the clocked plan and the realized frame can overfill a tile. Use
@@ -2027,18 +2106,8 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
       if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
         throw std::logic_error("global-route repair proposed moving a fixed cell");
       }
-      if (!homes.regions.empty()) {
-        const auto& master = options.technology().lef.macros.at(cell.macro);
-        const bool swap = physical::swaps_axes(location.orientation);
-        auto from = location;
-        from.width = std::llround((swap ? master.height : master.width) * next.floorplan.dbu);
-        from.height = std::llround((swap ? master.width : master.height) * next.floorplan.dbu);
-        auto to = from;
-        to.x = move.x;
-        to.y = move.y;
-        if (!fits_repair_home(homes, nodes.at(cell.name.view()), from, to, physical::hard_macro(master))) {
-          continue;
-        }
+      if (!homes.regions.empty() && !fits_repair_home(homes, nodes.at(cell.name.view()), cell, next, options, move.x, move.y)) {
+        continue;
       }
       location.x = move.x;
       location.y = move.y;
@@ -2082,7 +2151,9 @@ gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, con
   guides.legroute_options.repair_reach = options.legroute_repair_reach;
   guides.legroute_options.extend_repair = options.channel_refine;
   guides.legroute_options.fund_deferred_tree = true;
+  keep_moves_home(placed, options, guides.legroute_options);
   auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
+  guides.legroute_options.open_margins = hints.open_margins;
   spread_congested_tiles(placed, guides, report, [&](const Result& next, Legroute_plan_report& trial) {
     auto candidate = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
     return [&hints, next_hints = std::move(candidate)]() mutable { hints = std::move(next_hints); };
@@ -2097,13 +2168,20 @@ Legroute_plan_report realized_frame_plan(Result& placed, const Options& options,
   check.legroute_options.repair_moves = can_move ? options.legroute_repair_moves : 0;
   check.legroute_options.repair_reach = options.legroute_repair_reach;
   check.legroute_options.extend_repair = options.channel_refine;
+  keep_moves_home(placed, options, check.legroute_options);
   const auto with_memories = technology_of_memories(placed, options);
   const auto& tech = with_memories ? *with_memories : options.technology().lef;
+  check.legroute_options.open_margins |= placed.buffer_plan && placed.buffer_plan->open_margins;
   auto report = frame_verdict_plan(placed.floorplan, check, tech);
+  check.legroute_options.open_margins = report.open_margins;
   moves = spread_congested_tiles(placed, check, report, [&](const Result& next, Legroute_plan_report& trial) {
     trial = frame_verdict_plan(next.floorplan, check, tech);
     return [] {};
   });
+  if (report.open_margins && placed.buffer_plan && !placed.buffer_plan->open_margins) {
+    placed.buffer_plan = std::make_shared<gcell::Hints>(*placed.buffer_plan);
+    placed.buffer_plan->open_margins = true;
+  }
   return report;
 }
 
@@ -2210,6 +2288,26 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
         pins->input_ff.emplace(std::pair{Name(cell.name), Name(cell.inputs[i])}, cell.input_capacitance_ff[i]);
       }
     }
+    // Include sequential sink pins too. Their load can differ substantially
+    // from the minimum buffer input used for an uncharacterized endpoint.
+    const auto models = options.technology().clock_library();
+    for (const auto& [master, model] : models->cells) {
+      for (const auto& [name, pin] : model.pins) {
+        if (pin.direction == "input") {
+          const auto ff = std::max(pin.capacitance_ff[0].value_or(0), pin.capacitance_ff[1].value_or(0));
+          if (ff > 0) {
+            pins->input_ff[{Name(master), Name(name)}] = ff;
+          }
+        } else if (pin.direction == "output") {
+          if (const auto ff = plan_load_limit_ff(pin); ff && *ff > 0) {
+            pins->output_max_ff[{Name(master), Name(name)}] = *ff;
+          }
+          if (pin.max_transition_ps && *pin.max_transition_ps > 0) {
+            pins->output_max_ps[{Name(master), Name(name)}] = *pin.max_transition_ps;
+          }
+        }
+      }
+    }
     drive.pins = std::move(pins);
     if (options.pair_virtual_buffers) {
       add_fork_drives(options, drive);
@@ -2220,8 +2318,13 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
         continue;
       }
       const auto& macro = tech.macros.at(name);
-      drive.strengths.push_back({name, cell.input_capacitance_ff.front(), cell.intrinsic_ps, cell.resistance_ohm, macro.width * macro.height,
-                                 cell.max_capacitance_ff.value_or(0), unsigned(std::clamp(cell.max_fanout.value_or(cap), 1., double(cap)))});
+      const auto output = std::pair{Name(name), Name(cell.output)};
+      const auto found = drive.pins->output_max_ff.find(output);
+      const double limit = found == drive.pins->output_max_ff.end() ? cell.max_capacitance_ff.value_or(0) : found->second;
+      const auto transition = drive.pins->output_max_ps.find(output);
+      const double slew = transition == drive.pins->output_max_ps.end() ? cell.max_transition_ps.value_or(0) : transition->second;
+      drive.strengths.push_back({name, cell.input_capacitance_ff.front(), cell.intrinsic_ps, cell.resistance_ohm, macro.width * macro.height, limit,
+                                 unsigned(std::clamp(cell.max_fanout.value_or(cap), 1., double(cap))), slew});
     }
     std::ranges::sort(drive.strengths, {}, &Legroute_options::Buffer_drive::Strength::area);
   }
@@ -2573,6 +2676,8 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     }
     remove.push_back(node);
   }
+  // The order of the hash table above changes from run to run, and the last buffer at a root gives the tree its master.
+  std::sort(remove.begin(), remove.end(), [](Node a, Node b) { return a.get_debug_nid() < b.get_debug_nid(); });
   if (options.virtual_buffers) {
     // One virtual node per tree root, recorded before the bypass rewires the loads onto it.
     for (auto node : remove) {
@@ -2589,7 +2694,6 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       }
     }
   }
-  std::sort(remove.begin(), remove.end(), [](Node a, Node b) { return a.get_debug_nid() < b.get_debug_nid(); });
   for (auto node : remove) {
     const auto* cell = buffer(node, cells);
     const auto driver = input(node, *cell);
@@ -3355,130 +3459,275 @@ static std::vector<const Buffer*> strengths(const Buffer& from, const Inventory&
   return result;
 }
 
-// Use the RC of the split nets, including the actual pin loads. Select only
-// adjacent stages here. One transaction checks all their changed input loads,
-// clock margins and routing capacity before publishing the physical frame.
-static void size_realized_trees(Repair_result& result, const Options& options, const Evaluate& evaluate, const Inventory& cells, const Apply_index& index,
-                                const std::vector<Realized_tree>& trees, const std::set<std::string>& protected_names, Virtual_expansion& stats) {
-  const auto& placed = result.placed;
-  const auto& before = *result.timing;
-  if (!before.has_pins() || before.ranking_only || options.mutation_policy().no_sizing || !placed.buffer_plan || placed.buffer_plan->empty()) {
-    return;
+// Screen the local choices on the actual split nets. Keep interacting
+// critical edits together. The frame check measures all edits together
+// on their final geometry, including electrically screened leaf removals.
+class Tree_trials {
+  livehd::timing::Whatif* timer;
+  const Result& placed;
+  const Wire_rc wire;
+  Virtual_expansion& stats;
+  const double area;  // of the design
+  size_t base = 0;
+  double worst = 0, total = 0;
+
+public:
+  Tree_trials(const Options& options, const Result& state, Virtual_expansion& counts, double design_area)
+      : timer(options.local_sizing ? options.whatif : nullptr)
+      , placed(state)
+      , wire(options.signal_wire(options.technology().lef))
+      , stats(counts)
+      , area(design_area) {
+    if (timer) {
+      base = timer->mark();
+      worst = timer->wns();
+      total = timer->tns();
+    }
   }
-  const auto& tech = options.technology().lef;
-  const auto limits = owner_limits(options, *placed.graph);
-  std::map<std::string, const Buffer*> sizes;
-  std::set<std::string> bypass;  // only newly inserted identity leaves
-  std::map<std::string, std::vector<const Buffer*>> ladders;
-  std::optional<std::map<std::string, double>> widths;
-  for (const auto& tree : trees) {
-    const auto owner = Pin_label(tree.driver).instance().str();
-    unsigned cap = options.virtual_buffer_fanout;
-    if (options.virtual_buffer_route_fanout) {
-      cap = std::min(cap, options.virtual_buffer_route_fanout);
+  Tree_trials(const Tree_trials&) = delete;
+  ~Tree_trials() { finish(); }
+  void finish() {
+    if (timer) {
+      timer->rollback(base);
+      timer = nullptr;
     }
-    if (limits && limits->contains(owner)) {
-      cap = std::min(cap, limits->at(owner));
+  }
+  bool active() const { return timer != nullptr; }
+
+  // Another master for a cell, none: the one it has, and the wires of the output that takes over the loads of some leaves, none: they stay.
+  // These loads leave the nets they were on, so a removed leaf drives nothing from then on.
+  void change(const std::string& cell, const std::string& master, const std::string& driver, std::span<const std::string> loads) {
+    if (!master.empty()) {
+      timer->resize(cell, master);
     }
-    const auto stage = [&](const std::string& name, const std::vector<Buffer_tree::Load>& loads, bool root) {
-      const auto found = index.nodes.find(name);
-      if (found == index.nodes.end() || !can_size(found->second, options) || protected_names.contains(name)) {
-        return;
+    if (!loads.empty()) {
+      std::vector<std::pair<std::string, std::pair<double, double>>> points;
+      for (const auto& pin : loads) {
+        points.emplace_back(pin, placed.pin_locations.at(pin));
       }
-      const auto* from = combinational(found->second, cells);
-      if (!from || from->resistance_ohm <= 0) {
-        return;
-      }
-      const auto driver = physical_label(output(found->second, *from));
-      const auto* pin = before.find_label(driver);
-      if (!pin || !pin->load_ff || pin->clock) {
-        return;
-      }
-      if (root && std::ranges::any_of(from->inputs, [&](const auto& input_name) {
-            const auto drivers = found->second.get_sink_pin(input_name).get_driver_pins();
-            return drivers.size() != 1 || gu::bits_of(drivers.front()) != 1;
-          })) {
-        return;
-      }
-      const auto& macro = tech.macros.at(from->name);
-      auto [at, fresh] = ladders.try_emplace(from->name);
-      if (fresh) {
-        at->second = strengths(*from, cells, options);
-      }
-      const auto fits = [&](const Buffer& cell, double ff, size_t count) {
-        if (count > cap || (cell.max_fanout && count > *cell.max_fanout) || (cell.max_capacitance_ff && ff > *cell.max_capacitance_ff)) {
-          return false;
-        }
-        const double slew = 2.2e-3 * cell.resistance_ohm * ff;
-        if (cell.max_transition_ps && slew > *cell.max_transition_ps) {
-          return false;
-        }
-        const auto& to = tech.macros.at(cell.name);
-        if (root && to.width > macro.width) {
-          if (!widths) {
-            widths = gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
-          }
-          return widths->contains(name) && std::llround(to.width * tech.dbu) <= widths->at(name);
-        }
-        return true;
-      };
-      const Buffer* selected = from;
-      double ff = *pin->load_ff;
-      size_t count = loads.size();
-      // A leaf can move up only with all the other loads of its parent.
-      for (const auto& load : loads) {
-        if (!load.buffer) {
-          continue;
-        }
-        const auto& branch = tree.tree.buffers.at(load.index);
-        if (branch.loads.empty() || count - 1 + branch.loads.size() > cap || std::ranges::any_of(branch.loads, [](const auto& edge) { return edge.buffer; })) {
-          continue;
-        }
-        const auto& child = tree.buffers.at(load.index);
-        const auto node = index.nodes.at(child);
-        const auto* buf = buffer(node, cells);
-        if (!buf || keep_structure(node) || buf->input_capacitance_ff.empty()) {
-          continue;
-        }
-        const auto* out = before.find_label(physical_label(output(node, *buf)));
-        if (!out || !out->load_ff || out->clock) {
-          continue;
-        }
-        const double merged = std::max(0., ff - buf->input_capacitance_ff.front()) + *out->load_ff;
-        const auto fanout = count - 1 + branch.loads.size();
-        for (const auto* to : at->second) {
-          if (to->area > selected->area + buf->area || !fits(*to, merged, fanout)
-              || drive_cost(*to, merged) > drive_cost(*selected, ff) + drive_cost(*buf, *out->load_ff)) {
-            continue;
-          }
-          bypass.insert(child);
-          sizes.erase(child);
-          selected = to;
-          ff = merged;
-          count = fanout;
-          break;
+      points.emplace_back(driver, placed.pin_locations.at(driver));
+      timer->set_net(steiner_rc(driver, points, wire, placed.floorplan.dbu));
+    }
+  }
+  // Changes that were accepted before, all at once. They stay when no more gets lost with them than the check of the whole lets go.
+  bool repeat(const std::function<void()>& changes) {
+    const auto mark = timer->mark();
+    ++stats.stage_trials;
+    {
+      const livehd::timing::Whatif::Group group(*timer);
+      changes();
+    }
+    const auto wns = timer->wns(), tns = timer->tns();
+    const auto noise = Setup_noise(timer->clock_period(), std::min(0., total));
+    if (!(wns >= worst - noise.wns && tns >= total - noise.tns)) {
+      timer->rollback(mark);
+      return false;
+    }
+    worst = wns;
+    total = tns;
+    return true;
+  }
+
+  // `joins`: the driver takes over the loads of some leaves. `loads` are all its loads then. `added`: the area of the stages after less before.
+  // `defer_setup`: its slack is far from the worst one.
+  bool accept(const std::string& driver, Node node, const Buffer& from, const Buffer& to, bool joins, const std::vector<std::string>& loads, double added,
+              bool defer_setup) {
+    if (!timer) {
+      return true;
+    }
+    const auto mark = timer->mark();
+    ++stats.stage_trials;
+    std::vector<std::string> pins = loads;
+    pins.push_back(driver);
+    // A strength change loads the preceding drivers, even on a side input.
+    // Include those pins in the guard, never in the joined output RC tree.
+    const auto outputs = pins.size();
+    if (&from != &to) {
+      for (const auto& input_name : from.inputs) {
+        const auto input = node.get_sink_pin(input_name);
+        pins.push_back(physical_label(input));
+        for (auto source : input.get_driver_pins()) {
+          pins.push_back(physical_label(source));
         }
       }
-      if (selected == from && (pin->violations || drive_stress(*from, *pin, before.time_unit_ps) > 1 || !fits(*from, ff, count))) {
-        for (const auto* to : at->second) {
-          if (to->resistance_ohm < from->resistance_ohm && fits(*to, ff, count)) {
-            selected = to;
-            break;
-          }
+      std::ranges::sort(pins.begin() + outputs, pins.end());
+      pins.erase(std::unique(pins.begin() + outputs, pins.end()), pins.end());
+    }
+    const auto electrical = timer->electrical(pins);
+    // Reading an endpoint's hold slack here runs a full early walk after
+    // every edit. Check all endpoints together on the extracted frame
+    // below, including paths through logic beyond these immediate loads.
+    const auto undo = [&] {
+      timer->rollback(mark);
+      return false;
+    };
+    try {
+      const livehd::timing::Whatif::Group group(*timer);
+      change(std::string(node.get_name()), &from != &to ? to.name : "", driver, joins ? std::span(loads) : std::span<const std::string>{});
+    } catch (const std::invalid_argument&) {
+      return undo();
+    } catch (const std::domain_error&) {
+      return undo();
+    }
+    const auto after = timer->electrical(pins);
+    if (after.first > electrical.first || after.second > electrical.second + 1e-6) {
+      return undo();
+    }
+    if (defer_setup && joins && &from == &to) {
+      // The driver and its input load stay unchanged. Only its output
+      // tree changes. Avoid walking every downstream clock path for
+      // each off-critical leaf. Publish only after the full frame check.
+      timer->rollback(mark);
+      ++stats.deferred_setup;
+      ++stats.stage_kept;
+      return true;
+    }
+    const auto wns = timer->wns(), tns = timer->tns();
+    if (!(wns >= worst && tns >= total)) {
+      return undo();
+    }
+    // Growth has to take off at least as large a share of the longest delay, or of the missing setup time, as it adds to the area.
+    const double delay = timer->clock_period() - worst;
+    const double gain = std::max(delay > 0 ? (wns - worst) / delay : 0., total < 0 ? (tns - total) / -total : 0.);
+    if (after >= electrical && ((!joins && added >= 0 && gain <= 0) || gain * area < added)) {
+      return undo();
+    }
+    worst = wns;
+    total = tns;
+    ++stats.stage_kept;
+    return true;
+  }
+};
+
+// The loads of a stage that takes over those of the `retired` leaves behind it. Empty: a repeater is no plain buffer.
+static std::vector<std::string> joint_loads(const Realized_tree& tree, const std::vector<Buffer_tree::Load>& loads, const std::set<size_t>& retired,
+                                            const Apply_index& index, const Inventory& cells) {
+  std::vector<std::string> joint;
+  for (const auto& load : loads) {
+    if (!load.buffer) {
+      joint.push_back(tree.sinks.at(load.index));
+    } else if (retired.contains(load.index)) {
+      for (const auto& edge : tree.tree.buffers.at(load.index).loads) {
+        joint.push_back(tree.sinks.at(edge.index));
+      }
+    } else {
+      const auto& child = tree.buffers.at(load.index);
+      const auto* cell = buffer(index.nodes.at(child), cells);
+      if (!cell) {
+        return {};
+      }
+      joint.push_back(physical::connection_label(child, cell->inputs.front()));
+    }
+  }
+  return joint;
+}
+
+// A batch of changes to the realized trees, built and timed.
+struct Tree_batch {
+  std::optional<Result> trial;  // none: it can't be built
+  std::optional<Timing_feedback> score;
+  std::string refusal;           // empty: it is as good as the frame before
+  std::string worse;             // why single pins speak against it all the same
+  std::set<std::string> blamed;  // the changed cells behind them
+};
+
+// Which changes can have made a pin worse: those of the cells that drive a net on the way to it or load one. The nets are those of the frame
+// before the batch, where a removed leaf still has its own.
+class Tree_blame {
+  const std::vector<physical::Rc_net>& nets;
+  const Timing_feedback& timing;  // of that frame
+  const Apply_index& index;
+  const std::map<std::string, const Buffer*>& sizes;
+  const std::set<std::string>& bypass;
+  std::set<std::string>& blamed;
+  std::unordered_map<Pin_label, size_t> net_of;
+  std::unordered_map<Name, std::vector<size_t>, Name::Identity_hash> inputs;  // the nets a cell loads
+  std::set<std::string, std::less<>> through;                                 // the masters without state, with any number of outputs
+  std::vector<bool> seen;
+
+  void net(size_t i) {
+    if (nets[i].driver.bare()) {
+      return;  // a port switches as early with any load
+    }
+    for (const auto& node : nets[i].nodes) {
+      if (const auto& cell = node.pin.instance().str(); sizes.contains(cell) || bypass.contains(cell)) {
+        blamed.insert(cell);
+      }
+    }
+  }
+
+public:
+  Tree_blame(const Result& placed, const Timing_feedback& timed, const Options& options, const Apply_index& graph,
+             const std::map<std::string, const Buffer*>& resized, const std::set<std::string>& removed, std::set<std::string>& found)
+      : nets(placed.parasitics->nets), timing(timed), index(graph), sizes(resized), bypass(removed), blamed(found), seen(nets.size()) {
+    for (size_t i = 0; i < nets.size(); ++i) {
+      for (const auto& node : nets[i].nodes) {
+        if (!node.pin.empty() && net_of.emplace(node.pin, i).second && node.pin != nets[i].driver) {
+          inputs[node.pin.instance()].push_back(i);
         }
       }
-      if (selected != from) {
-        sizes[name] = selected;
+    }
+    const auto& library = options.technology().cells;
+    for (const auto& cell : library.combinational) {
+      through.insert(cell.name);
+    }
+    for (const auto& drive : library.drives) {
+      if (!drive.sequential) {
+        through.insert(drive.name);
+      }
+    }
+  }
+  // At the pin alone. The limits of an output also depend on the slews at the inputs of its cell.
+  void at(const Pin_label& pin, bool electrical) {
+    const auto it = net_of.find(pin);
+    if (it == net_of.end()) {
+      return;
+    }
+    net(it->second);
+    if (electrical && nets[it->second].driver == pin && !pin.bare()) {
+      if (const auto loaded = inputs.find(pin.instance()); loaded != inputs.end()) {
+        std::ranges::for_each(loaded->second, [&](size_t i) { net(i); });
+      }
+    }
+  }
+  // Back to the launches. Several captures share most of their logic: each net counts once.
+  void behind(const Pin_label& capture) {
+    std::vector<size_t> todo;
+    const auto visit = [&](size_t i) {
+      if (!seen[i]) {
+        seen[i] = true;
+        todo.push_back(i);
       }
     };
-    for (size_t i = 0; i < tree.buffers.size(); ++i) {
-      stage(tree.buffers[i], tree.tree.buffers[i].loads, false);
+    if (const auto it = net_of.find(capture); it != net_of.end()) {
+      visit(it->second);
     }
-    stage(owner, tree.tree.root, true);
+    while (!todo.empty()) {
+      const auto i = todo.back();
+      todo.pop_back();
+      net(i);
+      const auto& driver = nets[i].driver;
+      if (const auto* pin = timing.find_label(driver); pin && pin->clock) {
+        continue;  // logic can read a clock, but its tree is no part of the path
+      }
+      const auto cell = driver.bare() ? index.nodes.end() : index.nodes.find(driver.instance().str());
+      const auto io = cell == index.nodes.end() ? nullptr : cell->second.get_subnode_io();
+      const auto loaded = inputs.find(driver.instance());
+      if (io && loaded != inputs.end() && through.contains(io->get_name())) {
+        std::ranges::for_each(loaded->second, visit);
+      }
+    }
   }
-  if (sizes.empty() && bypass.empty()) {
-    return;
-  }
+};
+
+// The wires of a batch are the same estimates as those of the buffer plans, so it is judged by the rule for their revisions.
+static Tree_batch time_tree_batch(const Repair_result& result, const Options& options, const Evaluate& evaluate, const Inventory& cells,
+                                  const Apply_index& index, const std::map<std::string, const Buffer*>& sizes, const std::set<std::string>& bypass) {
+  Tree_batch batch;
+  const auto& placed = result.placed;
+  const auto& before = *result.timing;
+  const auto& tech = options.technology().lef;
+  batch.refusal = "contacts";
   auto trial = placed;
   trial.fp_library = std::make_shared<hhds::GraphLibrary>();
   trial.graph = copy_with_callees(*trial.fp_library, *placed.graph);
@@ -3521,7 +3770,7 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     return true;
   });
   if (contacts.size() != bypass.size()) {
-    return;
+    return batch;
   }
   for (auto& net : frame.nets) {
     std::vector<physical::Connection> added;
@@ -3543,55 +3792,105 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
   for (auto& c : frame.components) {
     if (const auto it = sizes.find(c.name.str()); it != sizes.end()) {
       auto node = nodes.at(it->first);
-      auto resized = c.place;
-      resized.width = std::llround(tech.macros.at(it->second->name).width * tech.dbu);
-      if (!fits_repair_home(homes, node, c.place, resized)) {
-        return;  // This batch can include a leaf bypass that requires the larger driver.
+      auto resized = with_master(c, it->second->name, tech, frame, false);
+      if (!fits_repair_home(homes, node, c.place, resized.place)) {
+        batch.refusal = "home";
+        batch.blamed.insert(it->first);
+        return batch;  // It can include a leaf bypass that requires the larger driver.
       }
       change_master(node, *combinational(node, cells), *it->second);
-      c.macro = it->second->name;
-      c.place = resized;
+      c = std::move(resized);
       node.attr(attrs::place).set(c.place);
     }
   }
   if (!growth_admissible(*trial.graph, options)) {
-    return;
+    batch.refusal = "growth_limit";
+    return batch;
   }
   sync_signal_terminal_nets(frame);
   refresh_changed_parasitics(trial, placed.floorplan, options);
   auto score = evaluate(trial);
-  auto refused = timing_refusals(before, score);
+  // What a pin may lose without a say, as shares of the period. A hold slack that fails already is repaired in any case, so it may lose more.
+  constexpr double kPinPart = .01, kFailingHoldPart = .1;
+  const double period = before.clock_period > 0 ? before.clock_period : before.delay;
+  auto refused = size_refusals(before, score);
   if (!bypass.empty()) {
-    std::erase(refused, "no_improvement");
+    std::erase(refused, "no_improvement");  // a stage less is also a wire less
   }
-  if (!refused.empty() || score.violations > before.violations || score.electrical_excess > before.electrical_excess + 1e-6
-      || (before.hold_wns && (!score.hold_wns || *score.hold_wns < std::min(0., *before.hold_wns)))) {
-    return;
+  const bool wns_loss = std::ranges::contains(refused, "setup_wns"), setup_loss = wns_loss || std::ranges::contains(refused, "setup_tns");
+  // WNS can fall while TNS improves. Freezing every negative pin in that
+  // case can exclude every tree, even those on much faster paths. A TNS
+  // regression alone still needs the whole failing band. The retry must
+  // independently pass both checks on the new wires.
+  const double setup_floor = wns_loss ? *before.wns : 0.;
+  const bool delay_loss = std::ranges::contains(refused, "max_delay"), hold_loss = std::ranges::contains(refused, "hold_wns");
+  const double worst_hold = std::min(0., before.hold_wns.value_or(0));
+  bool hold_pin = false, electrical_pin = false;
+  std::optional<Tree_blame> blame;
+  std::vector<Pin_label> suspects;  // a loss of setup or a limit there says nothing about where it comes from
+  std::ofstream trace;
+  if (livehd::debug::env<"LHD_REPAIR_TRACE">()) {
+    trace.open(options.output_dir + "/tree_refusals.tsv", std::ios::app);
   }
-  bool legal = true;
   score.for_each_pin([&](const auto& label, const auto& pin) {
     const auto* prior = before.find_label(label);
-    if (prior && (pin.violations > prior->violations || pin.electrical_excess > prior->electrical_excess + 1e-6)) {
-      legal = false;
+    if (!prior) {
+      return;
+    }
+    const double hold_floor = prior->hold_slack.value_or(0) < 0 ? *prior->hold_slack - kFailingHoldPart * period : -kPinPart * period;
+    const bool hold = prior->hold_slack && (!pin.hold_slack || *pin.hold_slack < hold_floor || (hold_loss && *pin.hold_slack < worst_hold));
+    const bool electrical = pin.violations > prior->violations || pin.electrical_excess > prior->electrical_excess + 1e-6;
+    hold_pin |= hold;
+    electrical_pin |= electrical;
+    const bool late = delay_loss && pin.arrival && *pin.arrival > before.delay + 1e-6 && (!prior->arrival || *pin.arrival > *prior->arrival);
+    if (hold || late || electrical || (setup_loss && prior->slack && (!pin.slack || (*pin.slack < *prior->slack && *pin.slack < setup_floor)))) {
+      if (!blame) {
+        blame.emplace(placed, before, options, index, sizes, bypass, batch.blamed);
+      }
+      blame->at(label, electrical);
+      // Both minimum checks and maximum delay are measured at endpoints. A changed branch several
+      // gates upstream is invisible there.
+      if (hold || late) {
+        blame->behind(label);
+      } else {
+        suspects.emplace_back(label);
+      }
+      if (trace.is_open()) {
+        trace << Pin_label(label).str() << '\t' << hold << '\t' << electrical << '\t' << prior->hold_slack.value_or(0) << '\t' << pin.hold_slack.value_or(0)
+              << '\t' << prior->slack.value_or(0) << '\t' << pin.slack.value_or(0) << '\t' << late << '\n';
+      }
     }
   });
-  if (!legal) {
-    return;
+  batch.refusal = refused.empty() ? "" : refused.front();
+  batch.worse = hold_pin ? "hold_pin" : electrical_pin ? "electrical_pin" : "";
+  if (batch.blamed.empty() && !(batch.refusal.empty() && batch.worse.empty())) {
+    // A setup loss can show at an endpoint alone, as at a port, and a slew at a side input of its path makes one as well.
+    std::ranges::for_each(suspects, [&](const auto& pin) { blame->behind(pin); });
   }
+  batch.trial = std::move(trial);
+  batch.score = std::move(score);
+  return batch;
+}
+
+// The frame with the batch, when its wires still find their tracks.
+static bool take_tree_batch(Repair_result& result, Tree_batch& batch, const Options& options, const std::vector<Realized_tree>& trees,
+                            const std::map<std::string, const Buffer*>& sizes, const std::set<std::string>& bypass, Virtual_expansion& stats) {
   auto check = options;
   auto& route = check.legroute_options;
   route.keep_edge_capacity = true;
-  route.retained_tile_width = placed.buffer_plan->tile_w;
+  route.follow(*result.placed.buffer_plan);
   route.retained_guides.reset();
   route.buffer_drive = {};
   Legroute_plan_report report;
-  auto hints = global_route_hints(frame, check, &report, score);
+  auto hints = global_route_hints(batch.trial->floorplan, check, &report, *batch.score);
   if (legroute_failure(report, false, "real").failed) {
-    return;
+    stats.size_verdict += "route_capacity";
+    return false;
   }
-  trial.buffer_plan = std::make_shared<gcell::Hints>(std::move(hints));
-  result.placed = std::move(trial);
-  result.timing = std::move(score);
+  stats.size_verdict += "accepted";
+  batch.trial->buffer_plan = std::make_shared<gcell::Hints>(std::move(hints));
+  result.placed = std::move(*batch.trial);
+  result.timing = std::move(*batch.score);
   stats.buffers -= bypass.size();
   stats.bypassed = bypass.size();
   stats.resized = sizes.size();
@@ -3602,6 +3901,403 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     }
   }
   stats.expanded = result.realized_roots.size();
+  return true;
+}
+
+// Use the RC of the split nets, including the actual pin loads. Select only
+// adjacent stages here. One transaction checks all their changed input loads,
+// clock margins and routing capacity before publishing the physical frame.
+// `verdicts` gets what became of each tree. Those of an earlier plan for this frame are in `stats`.
+static void size_realized_trees(Repair_result& result, const Options& options, const Evaluate& evaluate, const Inventory& cells, const Apply_index& index,
+                                const std::vector<Realized_tree>& trees, const std::set<std::string>& protected_names, Virtual_expansion& stats,
+                                Tree_choices& verdicts) {
+  constexpr unsigned kTreeChecks = 4;  // timed batches, each without the trees that spoiled the one before
+  const auto& placed = result.placed;
+  const auto& before = *result.timing;
+  if (!before.has_pins() || before.ranking_only || options.mutation_policy().no_sizing || !placed.buffer_plan || placed.buffer_plan->empty()) {
+    return;
+  }
+  const auto& tech = options.technology().lef;
+  const auto band = timing::window_limit(before.clock_period, before.wns.value_or(0), options.timing_window_percent);
+  const auto limits = owner_limits(options, *placed.graph);
+  std::map<std::string, const Buffer*> sizes;
+  std::set<std::string> bypass;  // only newly inserted identity leaves
+  std::map<std::string, std::vector<const Buffer*>> ladders;
+  const Clock_chunk_homes homes(repair_plan(placed, options));
+  // The new cells have no sites yet, so the density check of the global route tells where a wider one finds them. A narrower or removed one
+  // gives none back: it can return when its tree spoils the batch. Without local sizing only free sites on the row count, and only for a driver.
+  const auto with_memories = technology_of_memories(placed, options);
+  const auto& all_masters = with_memories ? *with_memories : tech;
+  auto room = options.local_sizing ? frame_site_room(placed.floorplan, options, all_masters) : std::optional<Site_room>{};
+  const auto widths = options.local_sizing ? std::map<std::string, double>{} : gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
+  // Those of several rows have their sites by now.
+  const auto exchange = late_multirow_exchange(all_masters, placed.floorplan, options);
+  std::unordered_map<std::string_view, const physical::Component*> components;
+  for (const auto& c : placed.floorplan.components) {
+    components.emplace(c.name.view(), &c);
+  }
+  const auto wider
+      = [&](const std::string& cell, const std::string& master) { return tech.macros.at(master).width > tech.macros.at(components.at(cell)->macro).width; };
+  const auto keeps_corner = [&](const std::string& cell, const std::string& master) {
+    return exchange.allows(size_t(components.at(cell) - placed.floorplan.components.data()), master);
+  };
+  const auto has_sites = [&](const std::string& cell, const std::string& master, bool root) {
+    if (!keeps_corner(cell, master)) {
+      return false;
+    }
+    if (!wider(cell, master)) {
+      return true;
+    }
+    const auto& was = *components.at(cell);
+    const auto now = with_master(was, master, tech, placed.floorplan, false);
+    if (options.local_sizing) {
+      return room && room->fits(was, now);
+    }
+    const auto limit = widths.find(cell);
+    return !root || (limit != widths.end() && now.place.width <= limit->second);
+  };
+  const auto take_sites = [&](const std::string& cell, const std::string& master, bool back = false) {
+    if (room && wider(cell, master)) {
+      const auto& was = *components.at(cell);
+      const auto now = with_master(was, master, tech, placed.floorplan, false);
+      room->change(back ? now : was, back ? was : now);
+    }
+  };
+  Tree_trials trials(options, placed, stats, before.area);
+  // A tree that an earlier plan had as well keeps its verdict while its slacks stand. All these verdicts together must not cost time.
+  constexpr double kSmallPart = .01;  // of the period
+  std::vector<std::vector<double>> margins;
+  std::set<std::string_view> kept;
+  if (trials.active()) {
+    const auto slack = [&](const std::string& pin) {
+      const auto* timed = before.find_label(pin);
+      return timed ? timed->slack.value_or(std::numeric_limits<double>::infinity()) : std::numeric_limits<double>::infinity();
+    };
+    for (const auto& tree : trees) {
+      auto& slacks = margins.emplace_back(1, slack(tree.driver));
+      std::ranges::transform(tree.sinks, std::back_inserter(slacks), slack);
+    }
+  }
+  if (trials.active() && stats.choices && stats.choices->plan) {
+    const auto changed = changed_trees(stats.choices->plan->buffers, placed.buffer_plan->buffers);
+    const auto stands = [&](double a, double b) { return a == b || std::abs(a - b) <= kSmallPart * before.clock_period; };
+    std::vector<std::pair<const Realized_tree*, const Tree_choices::Tree*>> same;
+    for (size_t t = 0; t < trees.size(); ++t) {
+      const auto& tree = trees[t];
+      const auto old = changed.contains(tree.driver) ? stats.choices->trees.end() : stats.choices->trees.find(tree.driver);
+      if (old == stats.choices->trees.end() || !std::ranges::equal(old->second.margins, margins[t], stands)) {
+        continue;
+      }
+      const auto cell_of = [&](size_t stage) { return stage < tree.buffers.size() ? tree.buffers[stage] : Pin_label(tree.driver).instance().str(); };
+      if (!std::ranges::all_of(old->second.masters,
+                               [&](const auto& size) { return has_sites(cell_of(size.first), size.second, size.first == tree.buffers.size()); })) {
+        continue;
+      }
+      same.emplace_back(&tree, &old->second);
+      kept.insert(tree.driver);
+      for (const auto i : old->second.retired) {
+        bypass.insert(tree.buffers.at(i));
+      }
+      for (const auto& [stage, master] : old->second.masters) {
+        sizes[cell_of(stage)] = &cells.at(master);
+        take_sites(cell_of(stage), master);
+      }
+    }
+    const auto repeat = [&] {
+      for (const auto& [tree, old] : same) {
+        for (size_t stage = 0; stage <= tree->buffers.size(); ++stage) {
+          const bool root = stage == tree->buffers.size();
+          const auto cell = root ? Pin_label(tree->driver).instance().str() : tree->buffers[stage];
+          const auto& loads = root ? tree->tree.root : tree->tree.buffers[stage].loads;
+          const auto size = old->masters.find(stage);
+          const bool joins = std::ranges::any_of(loads, [&](const auto& load) { return load.buffer && old->retired.contains(load.index); });
+          if (joins || size != old->masters.end()) {
+            trials.change(cell, size == old->masters.end() ? "" : size->second,
+                          root ? tree->driver : physical_label(output(index.nodes.at(cell), *buffer(index.nodes.at(cell), cells))),
+                          joins ? joint_loads(*tree, loads, old->retired, index, cells) : std::vector<std::string>{});
+          }
+        }
+      }
+    };
+    if (!sizes.empty() || !bypass.empty()) {
+      if (!trials.repeat(repeat)) {
+        for (const auto& [cell, master] : sizes) {
+          take_sites(cell, master->name, true);
+        }
+        kept.clear();
+        sizes.clear();
+        bypass.clear();
+      }
+    }
+  }
+  stats.trees_kept = static_cast<unsigned>(kept.size());
+  stats.leaf_candidates += static_cast<unsigned>(bypass.size());
+  for (const auto& tree : trees) {
+    if (kept.contains(tree.driver)) {
+      continue;
+    }
+    const auto owner = Pin_label(tree.driver).instance().str();
+    unsigned cap = options.virtual_buffer_fanout;
+    if (options.virtual_buffer_route_fanout) {
+      cap = std::min(cap, options.virtual_buffer_route_fanout);
+    }
+    if (limits && limits->contains(owner)) {
+      cap = std::min(cap, limits->at(owner));
+    }
+    const auto stage = [&](const std::string& name, const std::vector<Buffer_tree::Load>& loads, bool root) {
+      const auto found = index.nodes.find(name);
+      if (found == index.nodes.end() || !can_size(found->second, options) || protected_names.contains(name)) {
+        return;
+      }
+      const auto* from = combinational(found->second, cells);
+      // A register or a multi-output cell can absorb a nearby leaf without
+      // changing master. Price only this output, never a sibling's limits.
+      Buffer fixed_drive;
+      if (!from && root && trials.active() && index.output_drives) {
+        const auto io = found->second.get_subnode_io();
+        if (io) {
+          const auto it = index.output_drives->find({std::string(io->get_name()), Pin_label(tree.driver).pin().str()});
+          if (it != index.output_drives->end() && (it->second.sequential || io->get_output_pin_decls().size() > 1)) {
+            const auto& drive = it->second;
+            fixed_drive.name = drive.name;
+            fixed_drive.output = drive.output;
+            fixed_drive.max_capacitance_ff = drive.max_capacitance_ff;
+            fixed_drive.max_transition_ps = drive.max_transition_ps;
+            fixed_drive.max_fanout = drive.max_fanout;
+            fixed_drive.intrinsic_ps = drive.intrinsic_ps;
+            fixed_drive.resistance_ohm = drive.resistance_ohm;
+            from = &fixed_drive;
+          }
+        }
+      }
+      if (!from || from->resistance_ohm <= 0) {
+        return;
+      }
+      const auto driver = root ? tree.driver : physical_label(output(found->second, *from));
+      const auto* pin = before.find_label(driver);
+      if (!pin || !pin->load_ff || pin->clock) {
+        return;
+      }
+      if (root && std::ranges::any_of(from->inputs, [&](const auto& input_name) {
+            const auto drivers = found->second.get_sink_pin(input_name).get_driver_pins();
+            return drivers.size() != 1 || gu::bits_of(drivers.front()) != 1;
+          })) {
+        return;
+      }
+      const auto& macro = tech.macros.at(from->name);
+      auto& ladder = ladders[from->name];
+      if (from != &fixed_drive && ladder.empty()) {
+        ladder = strengths(*from, cells, options);
+      }
+      const auto choices = from == &fixed_drive ? std::span(&from, 1) : std::span(ladder);
+      const auto& pose = *components.at(name);
+      double widest = macro.width, too_wide = std::numeric_limits<double>::infinity();  // that finds sites, and that does not
+      const auto fits = [&](const Buffer& cell, double ff, size_t count) {
+        if (count > cap || (cell.max_fanout && count > *cell.max_fanout) || (cell.max_capacitance_ff && ff > *cell.max_capacitance_ff)) {
+          return false;
+        }
+        const double slew = 2.2e-3 * cell.resistance_ohm * ff;
+        if (cell.max_transition_ps && slew > *cell.max_transition_ps) {
+          return false;
+        }
+        if (&cell == from) {
+          return true;
+        }
+        const auto resized = with_master(pose, cell.name, tech, placed.floorplan, false);
+        if (!keeps_corner(name, cell.name) || (!homes.regions.empty() && !fits_repair_home(homes, found->second, pose.place, resized.place))) {
+          return false;
+        }
+        const double width = tech.macros.at(cell.name).width;
+        if (width > widest && width < too_wide) {
+          (has_sites(name, cell.name, root) ? widest : too_wide) = width;
+        }
+        return width <= widest;
+      };
+      const bool critical = options.local_sizing && before.wns && before.clock_period > 0 && pin->slack && *pin->slack <= band
+                            && options.timing_window_percent > 0 && options.timing_max_cell_percent > 0;
+      const Buffer* selected = from;
+      double ff = *pin->load_ff;
+      size_t count = loads.size();
+      std::set<size_t> retired;
+      double saved = 0;  // the area of these leaves
+      // A leaf can move up only with all the other loads of its parent.
+      for (const auto& load : loads) {
+        if (!load.buffer) {
+          continue;
+        }
+        const auto& branch = tree.tree.buffers.at(load.index);
+        if (branch.loads.empty() || count - 1 + branch.loads.size() > cap || std::ranges::any_of(branch.loads, [](const auto& edge) { return edge.buffer; })) {
+          continue;
+        }
+        const auto& child = tree.buffers.at(load.index);
+        const auto node = index.nodes.at(child);
+        const auto* buf = buffer(node, cells);
+        if (!buf || keep_structure(node) || buf->input_capacitance_ff.empty()) {
+          continue;
+        }
+        const auto* out = before.find_label(physical_label(output(node, *buf)));
+        if (!out || !out->load_ff || out->clock) {
+          continue;
+        }
+        const double merged = std::max(0., ff - buf->input_capacitance_ff.front()) + *out->load_ff;
+        const auto fanout = count - 1 + branch.loads.size();
+        const auto retained = options.local_sizing && sizes.contains(child) ? sizes.at(child) : buf;
+        const auto delay = drive_cost(*selected, ff) + drive_cost(*retained, *out->load_ff);
+        const Buffer* best = nullptr;
+        for (const auto* to : choices) {
+          if (!fits(*to, merged, fanout) || drive_cost(*to, merged) > delay
+              || (to->area > selected->area + retained->area && (!critical || drive_cost(*to, merged) >= delay))) {
+            continue;
+          }
+          if (!best || drive_cost(*to, merged) < drive_cost(*best, merged)) {
+            best = to;
+          }
+          if (!critical) {
+            break;
+          }
+        }
+        if (best) {
+          saved += retained->area;
+          retired.insert(load.index);
+          selected = best;
+          ff = merged;
+          count = fanout;
+        }
+      }
+      // A legal stage on a limiting path can still be too slow. The
+      // measured batch below charges its extra load to the parent.
+      if (critical) {
+        for (const auto* to : choices) {
+          if (drive_cost(*to, ff) < drive_cost(*selected, ff) && fits(*to, ff, count)) {
+            selected = to;
+          }
+        }
+      }
+      if (selected == from && (pin->violations || drive_stress(*from, *pin, before.time_unit_ps) > 1 || !fits(*from, ff, count))) {
+        for (const auto* to : choices) {
+          if (to->resistance_ohm < from->resistance_ohm && fits(*to, ff, count)) {
+            selected = to;
+            break;
+          }
+        }
+      }
+      if (trials.active() && (!retired.empty() || selected != from)) {
+        stats.leaf_candidates += retired.size();
+        const auto joint = joint_loads(tree, loads, retired, index, cells);
+        if (joint.empty()) {
+          return;
+        }
+        const bool defer_setup = before.wns && before.clock_period > 0 && pin->slack && *pin->slack > std::max({0., band, *before.wns});
+        if (!trials.accept(driver, found->second, *from, *selected, !retired.empty(), joint, selected->area - from->area - saved, defer_setup)) {
+          if (retired.empty() || selected == from || !fits(*from, ff, count)
+              || !trials.accept(driver, found->second, *from, *from, true, joint, -saved, defer_setup)) {
+            return;
+          }
+          selected = from;
+        }
+      }
+      for (const auto i : retired) {
+        const auto& child = tree.buffers.at(i);
+        bypass.insert(child);
+        sizes.erase(child);
+      }
+      if (selected != from) {
+        sizes[name] = selected;
+        take_sites(name, selected->name);
+      }
+    };
+    for (size_t i = 0; i < tree.buffers.size(); ++i) {
+      stage(tree.buffers[i], tree.tree.buffers[i].loads, false);
+    }
+    stage(owner, tree.tree.root, true);
+  }
+  trials.finish();
+  if (sizes.empty() && bypass.empty()) {
+    stats.size_verdict = "no_candidates";
+    return;
+  }
+  // The last batch that is as good as the frame, with its changes. A smaller one without the trees that spoiled some pin comes after it.
+  struct Passing {
+    Tree_batch batch;
+    std::map<std::string, const Buffer*> sizes;
+    std::set<std::string> bypass;
+  };
+  std::optional<Passing> passing;
+  stats.size_verdict.clear();
+  for (unsigned checks = 1;; ++checks) {
+    auto batch = time_tree_batch(result, options, evaluate, cells, index, sizes, bypass);
+    const auto blamed = std::exchange(batch.blamed, {});
+    auto why = batch.refusal.empty() ? batch.worse : batch.refusal;
+    bool last = checks == kTreeChecks;
+    if (batch.refusal.empty()) {
+      // Fewer changes spare single pins. That is not worth the setup gain of the others.
+      const auto lost = passing ? size_refusals(*passing->batch.score, *batch.score) : std::vector<std::string_view>{};
+      if (const auto setup = std::ranges::find_if(lost, [](auto reason) { return reason.starts_with("setup"); }); setup != lost.end()) {
+        why = *setup;
+        last = true;
+      } else {
+        passing.emplace(std::move(batch), sizes, bypass);
+      }
+    }
+    if (why.empty()) {
+      break;
+    }
+    // The exact geometry can expose a bad load on a preceding stage or
+    // a hold failure beyond the local check. Freeze that entire tree,
+    // including any driver change on which a bypass depended. Recheck
+    // only if the surviving proposal is both nonempty and different.
+    const auto previous = sizes.size() + bypass.size();
+    std::vector<const Realized_tree*> changed, dropped;
+    for (const auto& tree : trees) {
+      const auto owns = [&](const auto& cells_of) {
+        return cells_of.contains(Pin_label(tree.driver).instance()) || std::ranges::any_of(tree.buffers, [&](const auto& b) { return cells_of.contains(b); });
+      };
+      if (owns(sizes) || owns(bypass)) {
+        changed.push_back(&tree);
+        if (owns(blamed)) {
+          dropped.push_back(&tree);
+        }
+      }
+    }
+    // Nothing passed yet, and the blame tells none of them from the others: the later half goes. What gains nothing gains no more that way.
+    if (!passing && why != "no_improvement" && (dropped.empty() || dropped.size() == changed.size())) {
+      dropped.assign(changed.begin() + (changed.size() + 1) / 2, changed.end());
+    }
+    for (const auto* tree : dropped) {
+      sizes.erase(Pin_label(tree->driver).instance());
+      for (const auto& b : tree->buffers) {
+        sizes.erase(b);
+        bypass.erase(b);
+      }
+    }
+    stats.size_verdict += why;
+    if (last || (sizes.empty() && bypass.empty()) || sizes.size() + bypass.size() == previous) {
+      if (passing) {
+        stats.size_verdict += " | ";
+      }
+      break;
+    }
+    stats.size_verdict += " | retry ";
+  }
+  const auto plan = placed.buffer_plan;
+  if (!passing || !take_tree_batch(result, passing->batch, options, trees, passing->sizes, passing->bypass, stats) || margins.empty()) {
+    return;
+  }
+  verdicts.plan = plan;
+  for (size_t t = 0; t < trees.size(); ++t) {
+    auto& tree = verdicts.trees[trees[t].driver];
+    // Small moves of a slack from plan to plan add up: it is compared with the one that a tree was tried at.
+    tree.margins = kept.contains(trees[t].driver) ? stats.choices->trees.at(trees[t].driver).margins : std::move(margins[t]);
+    for (size_t stage = 0; stage <= trees[t].buffers.size(); ++stage) {
+      const auto cell = stage < trees[t].buffers.size() ? trees[t].buffers[stage] : Pin_label(trees[t].driver).instance().str();
+      if (const auto size = passing->sizes.find(cell); size != passing->sizes.end()) {
+        tree.masters.emplace(stage, size->second->name);
+      }
+      if (passing->bypass.contains(cell)) {
+        tree.retired.insert(stage);
+      }
+    }
+  }
 }
 
 static Repair_result expand_buffer_plans(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats,
@@ -3612,7 +4308,8 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
   auto& st = stats ? *stats : local;
   result.placed = std::move(initial);
   if (!options.virtual_buffers
-      || (!options.plan_global_buffers && !options.virtual_repeater_model && (!options.virtual_buffer_trees || options.virtual_buffer_trees->empty()))
+      || (!options.plan_global_buffers && !options.virtual_repeater_model && !options.virtual_buffer_route_fanout
+          && (!options.virtual_buffer_trees || options.virtual_buffer_trees->empty()))
       || !options.buffer_repair_allowed() || !result.placed.graph || !result.placed.parasitics) {
     return result;
   }
@@ -3638,11 +4335,11 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     }
   }
   // Pin capacitances for the electrical estimate below; the tree itself does not depend on the timer's slack or slew.
-  auto score = shared_only ? *fallback_timing : evaluate(result.placed);
-  std::map<std::pair<std::string, std::string>, liberty::Output_drive> state_drives;
+  auto score = shared_only ? *fallback_timing : st.choices ? *st.choices->frame : evaluate(result.placed);
+  std::map<std::pair<std::string, std::string>, liberty::Output_drive> output_drives;
   for (const auto& drive : options.technology().cells.drives) {
-    if (drive.sequential) {
-      state_drives.emplace(std::pair{drive.name, drive.output}, drive);
+    if (drive.sequential || options.local_sizing) {
+      output_drives.emplace(std::pair{drive.name, drive.output}, drive);
     }
   }
   Node_index nodes;
@@ -3671,8 +4368,8 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
       max_slew = cell->max_transition_ps;
       resistance = cell->resistance_ohm;
     } else if (const auto io = found->second.get_subnode_io()) {
-      const auto drive = state_drives.find({std::string(io->get_name()), net.driver.substr(colon + 1)});
-      if (drive == state_drives.end()) {
+      const auto drive = output_drives.find({std::string(io->get_name()), net.driver.substr(colon + 1)});
+      if (drive == output_drives.end() || !drive->second.sequential) {
         return false;
       }
       max_cap = drive->second.max_capacitance_ff;
@@ -3733,6 +4430,18 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
                           shared_only && !assignment.forks.empty() ? "shared_fork" : "global_buffer", 1});
     }
   } else {
+    // PCRS built the reset trees, under a limit of their own.
+    std::unordered_set<std::string> resets;
+    if (options.virtual_buffer_route_fanout && !protect_reset) {
+      const auto networks = fanout_networks(result.placed.floorplan, result.placed, options);
+      for (size_t i = 0; i < networks.reset.size(); ++i) {
+        if (networks.reset[i]) {
+          for (const auto& pin : result.placed.floorplan.nets[i].connections) {
+            resets.insert(physical::connection_label(pin));
+          }
+        }
+      }
+    }
     for (const auto& net : result.placed.parasitics->nets) {
       const auto colon = net.driver.rfind(':');
       const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
@@ -3740,6 +4449,9 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
       auto route_fanout = options.virtual_buffer_route_fanout;
       if (fanout < options.virtual_buffer_fanout) {
         route_fanout = route_fanout ? std::min(fanout, route_fanout) : fanout;
+      }
+      if (resets.contains(net.driver)) {
+        route_fanout = std::max(route_fanout, options.reset_fanout);
       }
       const auto tree = roots.find(net.driver);
       if (tree == roots.end()) {
@@ -3811,11 +4523,20 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     throw std::runtime_error("cannot clone the placement for virtual buffer expansion");
   }
   Apply_index index(*graph, result.placed);
+  if (options.local_sizing) {
+    index.output_drives.emplace(std::move(output_drives));
+  }
+  // The trees that synthesis left to this step are no timing growth.
   std::optional<Options> realization_options;
-  if (options.realizing_buffers && options.growth_budget) {
+  if ((options.realizing_buffers || options.virtual_buffer_route_fanout) && options.growth_budget) {
     realization_options = options;
     realization_options->growth_budget = std::make_shared<Growth_budget>(*options.growth_budget);
     realization_options->growth_budget->electrical = true;
+  }
+  std::optional<Physical_size> before_trees;
+  if (options.virtual_buffer_route_fanout && !options.realizing_buffers && options.growth_budget) {
+    before_trees = physical_size(*graph, tech, nullptr, {}, &options.growth_budget->constants);
+    index.growth_size = before_trees;
   }
   std::ofstream refusals;
   if (options.realizing_buffers) {
@@ -3871,6 +4592,10 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     result.timing = std::move(score);
     return result;
   }
+  if (before_trees) {
+    st.added_cells = static_cast<int64_t>(index.growth_size->cells) - static_cast<int64_t>(before_trees->cells);
+    st.added_um2 = index.growth_size->area_um2 - before_trees->area_um2;
+  }
   if (options.realizing_buffers) {
     install_realized_trees(result.placed, options, cells, index, realized);
     result.placed.graph = std::move(graph);
@@ -3879,8 +4604,10 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
     if (shared_only) {
       result.timing = std::move(score);  // measured fallback with the original direct loads
     } else {
+      score = {};  // the trees are planned: the next timing does not need the old one beside it
       result.timing = evaluate(result.placed);
     }
+    bool timed_pairs = false;
     if (options.pair_virtual_buffers) {
       std::set<std::string> branches;
       for (const auto& tree : realized) {
@@ -3890,7 +4617,11 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
       }
       unsigned merged_new = 0;
       std::string reason;
-      st.paired_buffers = pack_virtual_forks(result, realization_options ? *realization_options : options, evaluate, branches, protected_names, &merged_new,
+      const Evaluate time_pairs = [&](const Result& frame) {
+        timed_pairs = true;
+        return evaluate(frame);
+      };
+      st.paired_buffers = pack_virtual_forks(result, realization_options ? *realization_options : options, time_pairs, branches, protected_names, &merged_new,
                                              shared_only ? &reason : nullptr);
       if (!reason.empty()) {
         for (const auto& [driver, tree] : result.placed.buffer_plan->buffers) {
@@ -3902,7 +4633,13 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
       st.buffers -= merged_new;
     }
     if (!shared_only && !st.paired_buffers && options.buffers_after_gr) {
-      size_realized_trees(result, realization_options ? *realization_options : options, evaluate, cells, index, realized, protected_names, st);
+      if (timed_pairs && options.local_sizing && options.whatif) {
+        result.timing = evaluate(result.placed);  // the timer still stands on the frame with the refused pairs
+      }
+      auto choices = std::make_shared<Tree_choices>();
+      choices->frame = st.choices ? st.choices->frame : std::make_shared<const Timing_feedback>(std::move(score));
+      size_realized_trees(result, realization_options ? *realization_options : options, evaluate, cells, index, realized, protected_names, st, *choices);
+      st.choices = std::move(choices);
     }
     return result;
   }
@@ -4126,14 +4863,21 @@ std::map<std::string, double> gcell_resize_widths(const physical::Floorplan& fp,
   }
   const auto& tech = options.technology().lef;
   const auto& site = tech.sites.at(fp.rows.front().site);
-  const auto [hx, hy] = placement_cell_halo(options, site, fp.dbu);
-  const auto rows = unoccupied_rows(tech, fp, 0, hx, hy);
-  std::map<std::pair<int64_t, int64_t>, int64_t> free_ends;
-  for (const auto& r : rows) {
-    for (const auto& [lo, hi] : r.free) {
-      free_ends[{r.y, r.x + lo * r.step}] = r.x + hi * r.step;
+  // Where the free sites from a place on end. A buffer may also grow in the margin of a macro, and any cell once the plan has opened them.
+  const auto free_ends = [&](std::pair<int64_t, int64_t> halo) {
+    std::map<std::pair<int64_t, int64_t>, int64_t> ends;
+    for (const auto& r : unoccupied_rows(tech, fp, 0, halo.first, halo.second)) {
+      for (const auto& [lo, hi] : r.free) {
+        ends[{r.y, r.x + lo * r.step}] = r.x + hi * r.step;
+      }
     }
-  }
+    return ends;
+  };
+  constexpr std::pair<int64_t, int64_t> none{0, 0};
+  const auto halo = grid.open_margins ? none : placement_cell_halo(options, site, fp.dbu);
+  const auto buffer_halo = grid.open_margins ? none : placement_buffer_halo(options, site, fp.dbu);
+  const auto cell_ends = free_ends(halo);
+  const auto buffer_ends = buffer_halo == halo ? cell_ends : free_ends(buffer_halo);
   const auto row_h = std::llround(site.height * fp.dbu);
   for (const auto& c : fp.components) {
     const auto& at = c.place;
@@ -4149,29 +4893,62 @@ std::map<std::string, double> gcell_resize_widths(const physical::Floorplan& fp,
     if (at.x < left || at.y < bottom || at.y + row_h > bottom + grid.tile_h) {
       continue;
     }
-    const auto gap = free_ends.find({at.y, end});
-    const int64_t right = gap == free_ends.end() ? end : gap->second;
+    const auto& ends = gcell::placed_late(c.name.view()) ? buffer_ends : cell_ends;
+    const auto gap = ends.find({at.y, end});
+    const int64_t right = gap == ends.end() ? end : gap->second;
     widths.emplace(c.name.str(), std::min<int64_t>(right, left + grid.tile_w) - at.x);
   }
   return widths;
 }
+// What a batch of sizes at the global route keeps to.
+struct Route_batch {
+  unsigned changes = 0;       // at most
+  Site_room* room = nullptr;  // the free sites, when the cells have none of their own yet. On a legal frame the width limits tell them.
+  const Multirow_exchange* exchange = nullptr;  // the cells of several rows, which have theirs in any case
+  std::function<bool(const Result&, const Timing_feedback&)> routable;
+};
+// Without a clock period only the slacks tell how late a path may be. The longest one can have a later required time than the worst one, so it
+// may grow by what the worst slack gains, as long as no other check loses.
+static bool setup_pays_delay(const Timing_feedback& before, const Timing_feedback& after) {
+  if (!before.wns || !after.wns || !before.tns || !after.tns || *before.wns >= 0 || after.ranking_only || after.pin_count() != before.pin_count()
+      || after.time_unit_ps != before.time_unit_ps) {
+    return false;
+  }
+  const double gain = *after.wns - *before.wns;
+  return std::isfinite(gain) && std::isfinite(*after.tns - *before.tns) && *after.tns >= *before.tns
+         && (!before.hold_wns || (after.hold_wns && *after.hold_wns >= *before.hold_wns)) && after.delay - before.delay <= gain;
+}
 static Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                          const std::function<void(Result&)>& refresh, const Floorplan_library& library,
-                                         const std::map<std::string, double>* width_limits = nullptr, size_t gr_limit = 0) {
-  const bool at_gr = gr_limit != 0;
+                                         const std::map<std::string, double>* width_limits = nullptr, const Route_batch* at_gr = nullptr) {
   if (options.mutation_policy().no_sizing) {
     return {.timing = before};
   }
+  auto* room = at_gr ? at_gr->room : nullptr;
+  const double path_ps = before.critical_path_ps();
   const auto& tech = library.tech;
   const auto& cells = library.cells;
   const auto protected_names = protected_buffers(*state.graph, cells, library.special, true, options.control_ports);
-  const auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives, false, at_gr);
+  auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives, false, at_gr != nullptr);
+  // A drive proxy does not see the extra load on the preceding stage. In
+  // local mode try the critical path first, then the remaining candidates
+  // in electrical and slack order. Keep the tree and its sites virtual.
+  auto* timer = at_gr && options.local_sizing && before.wns ? options.whatif : nullptr;
+  if (timer) {
+    std::set<std::string> path;
+    for (const auto& label : before.path) {
+      path.emplace(label.substr(0, label.rfind(':')));
+    }
+    std::stable_partition(candidates.begin(), candidates.end(), [&](const auto& edit) { return path.contains(edit.node); });
+  }
   const Clock_chunk_homes homes(repair_plan(state, options));
   const auto saved = state.floorplan;
   struct Change {
     Node node;
     const Buffer* from;
     const Buffer* to;
+    physical::Component* component;
+    physical::Component was;
   };
   std::vector<Change> changes;
   std::set<std::string> selected;
@@ -4183,16 +4960,42 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
   for (auto& c : state.floorplan.components) {
     components.emplace(c.name, &c);
   }
-  double footprint_delta = 0;
-  const auto restore = [&] {
-    for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
-      change_master(it->node, *it->to, *it->from);
+  const auto keep_first = [&](size_t count) {
+    for (; changes.size() > count; changes.pop_back()) {
+      auto& change = changes.back();
+      if (room) {
+        room->change(*change.component, change.was);
+      }
+      change_master(change.node, *change.to, *change.from);
+      *change.component = std::move(change.was);
     }
+  };
+  const auto restore = [&] {
+    keep_first(0);
     state.floorplan = saved;
     refresh(state);
   };
+  unsigned trials = 0, crowded = 0;
+  std::optional<size_t> base;
+  double worst = 0, total = 0;
+  if (timer) {
+    base = timer->mark();
+    timer->replan_trees(true);
+    worst = timer->wns();
+    total = timer->tns();
+  }
+  const auto end_trials = [&] {
+    if (base) {
+      timer->rollback(*base);
+      timer->replan_trees(false);
+      base.reset();
+    }
+  };
   try {
     for (const auto& edit : candidates) {
+      if (timer && trials >= 4 * at_gr->changes) {
+        break;
+      }
       if ((edit.kind != "resize" && edit.kind != "gate_resize") || selected.contains(edit.node)) {
         continue;
       }
@@ -4214,15 +5017,20 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
                            && *p.slack > std::max(0., *before.wns) && -gain < .5 * (*p.slack - std::max(0., *before.wns)) * before.time_unit_ps
                            && drive_stress(to, p, before.time_unit_ps) <= 1;
       if (!recover) {
-        if (!p.load_ff || gain < -1e-6 || (std::abs(gain) <= 1e-6 && (at_gr || to.area <= from->area))) {
+        if (!p.load_ff || (!timer && (gain < -1e-6 || (std::abs(gain) <= 1e-6 && (at_gr || to.area <= from->area))))) {
           continue;
         }
         const bool timing
-            = p.slack && (at_gr ? before.wns && (*p.slack - *before.wns) * before.time_unit_ps <= options.legroute_options.crit_window_ps : *p.slack < 0);
+            = p.slack && (at_gr ? before.wns && (*p.slack - *before.wns) * before.time_unit_ps <= options.legroute_options.crit_window * path_ps : *p.slack < 0);
         const bool stressed = drive_stress(*from, p, before.time_unit_ps) > 1 || (from->max_fanout && sinks(output(node, *from)).size() > *from->max_fanout);
         if (!timing && !stressed) {
           continue;
         }
+      }
+      // Speed is worth something only while time is missing.
+      const bool other_gain = recover || (edit.stress > 1 && gain > 0);
+      if (timer && worst >= 0 && !other_gain) {
+        continue;
       }
       const auto found = components.find(edit.node);
       if (found == components.end()) {
@@ -4233,66 +5041,137 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
         continue;
       }
       const auto& master = tech.macros.at(edit.master);
-      auto resized = component->place;
-      resized.width = std::llround(master.width * tech.dbu);
-      resized.height = std::llround(master.height * tech.dbu);
+      if (at_gr && !at_gr->exchange->allows(size_t(component - state.floorplan.components.data()), edit.master)) {
+        ++crowded;
+        continue;
+      }
+      auto resized = with_master(*component, edit.master, tech, state.floorplan, !room);
       if (width_limits) {
         const auto limit = width_limits->find(edit.node);
-        if (limit == width_limits->end() || resized.width > limit->second) {
+        if (limit == width_limits->end() || resized.place.width > limit->second) {
           continue;
         }
       }
-      if (std::abs(master.height * tech.dbu - component->place.height) > 1e-6 || !fits_repair_home(homes, node, component->place, resized)) {
+      if (std::abs(master.height * tech.dbu - component->place.height) > 1e-6 || !fits_repair_home(homes, node, component->place, resized.place)) {
         continue;
       }
+      if (room && !room->fits(*component, resized)) {
+        ++crowded;
+        continue;
+      }
+      if (timer) {
+        const auto mark = timer->mark();
+        ++trials;
+        try {
+          timer->resize(edit.node, edit.master);
+        } catch (const std::invalid_argument&) {
+          timer->rollback(mark);
+          continue;
+        }
+        const auto wns = timer->wns(), tns = timer->tns();
+        // Test each drive on top of those already selected. A neutral
+        // edit must save area or relieve an electrical violation.
+        const bool helps = wns > worst || tns > total || other_gain;
+        if (!(wns >= worst && tns >= total && helps)) {
+          timer->rollback(mark);
+          continue;
+        }
+        worst = wns;
+        total = tns;
+      }
       change_master(node, *from, to);
-      changes.push_back({node, from, &to});
-      component->macro = edit.master;
-      component->place = resized;
+      changes.push_back({node, from, &to, component, *component});
+      if (room) {
+        room->change(*component, resized);
+      }
+      *component = std::move(resized);
       selected.insert(edit.node);
-      footprint_delta += (master.width - tech.macros.at(from->name).width) * master.height;
-      if (at_gr && changes.size() >= gr_limit) {
+      if (at_gr && changes.size() >= at_gr->changes) {
         break;
       }
     }
-    if (!growth_admissible(*state.graph, options)) {
-      const auto proposed = static_cast<unsigned>(changes.size());
-      restore();
-      Floorplan_resize result;
-      result.timing = before;
-      result.proposed = proposed;
+    // Reprice the selected batch with fresh pin locations and all checks.
+    end_trials();
+    Floorplan_resize result;
+    result.timing = before;
+    result.proposed = static_cast<unsigned>(changes.size());
+    result.trials = trials;
+    result.crowded = crowded;
+    if (at_gr && changes.empty()) {
+      result.report = trials ? "no_local_gain" : crowded ? "crowded" : "no_candidate";
       return result;
     }
-    if (at_gr && changes.empty()) {
-      return {.timing = before};
-    }
-    refresh(state);
-    const auto after = evaluate(state);
-    const bool meaningful_gain = before.wns && after.wns && (*after.wns - *before.wns) * before.time_unit_ps >= 1.;
-    const bool keep = !changes.empty() && retain(before, after) && (!at_gr || footprint_delta <= 0 || meaningful_gain);
-    const auto proposed = static_cast<unsigned>(changes.size());
-    if (!keep && !changes.empty()) {
-      restore();
-    }
-    Floorplan_resize result;
-    result.timing = keep ? after : before;
-    result.proposed = proposed;
-    result.accepted = keep ? proposed : 0;
-    if (at_gr) {
-      if (keep) {
-        result.accepted_footprint_delta_um2 = footprint_delta;
-        for (auto& change : changes) {
-          const auto previous_width = tech.macros.at(change.from->name).width;
-          const auto new_width = tech.macros.at(change.to->name).width;
-          result.larger_footprints += new_width > previous_width;
-          result.smaller_footprints += new_width < previous_width;
-          change.node.attr(attrs::place).set(components.at(std::string(change.node.get_name()))->place);
+    // The trials saw no moved pin, no hold check and no track. As long as one of these refuses the batch its later half goes. What only
+    // gains nothing gains no more with fewer changes.
+    for (;; keep_first(changes.size() / 2)) {
+      std::vector<std::string_view> failures;
+      std::optional<Timing_feedback> after;
+      if (!growth_admissible(*state.graph, options)) {
+        failures.emplace_back("growth_limit");
+      } else {
+        refresh(state);
+        after = evaluate(state);
+        const bool longer = at_gr && before.wns && before.clock_period <= 0 && after->delay > before.delay, paid = longer && setup_pays_delay(before, *after);
+        if (!at_gr || !options.local_sizing) {
+          failures = retention_failures(before, *after);
+          if (paid) {
+            std::erase(failures, "max_delay");
+          }
+        } else if (longer && !paid) {
+          failures.emplace_back("max_delay");
+        }
+        if (at_gr && failures.empty()) {
+          failures = size_refusals(before, *after);
+        }
+        if (at_gr && failures.empty() && !at_gr->routable(state, *after)) {
+          failures.emplace_back("global_route");
         }
       }
-      result.report = keep ? "accepted" : "rejected by timing or area";
+      if (at_gr) {
+        if (result.batches++) {
+          result.report += std::format(" | {} changes ", changes.size());
+        }
+        for (const auto reason : failures) {
+          result.report += reason;
+          result.report += ',';
+        }
+        if (failures.empty()) {
+          result.report += "accepted";
+        } else {
+          result.report.pop_back();
+          if (before.wns && after && after->wns) {
+            result.report += std::format(" (WNS {:+.3f} ps)", (*after->wns - *before.wns) * before.time_unit_ps);
+            if (std::ranges::contains(failures, "max_delay")) {
+              result.report += std::format(" (delay {:+.3f} ps)", (after->delay - before.delay) * before.time_unit_ps);
+            }
+          }
+        }
+      }
+      if (failures.empty() && !changes.empty()) {
+        result.timing = std::move(*after);
+        result.accepted = static_cast<unsigned>(changes.size());
+        break;
+      }
+      if (!timer || changes.size() < 2 || std::ranges::equal(failures, std::array{std::string_view("no_improvement")})) {
+        if (!changes.empty()) {
+          restore();
+        }
+        return result;
+      }
+    }
+    if (at_gr) {
+      for (auto& change : changes) {
+        const auto& was = tech.macros.at(change.from->name);
+        const auto& now = tech.macros.at(change.to->name);
+        result.larger_footprints += now.width > was.width;
+        result.smaller_footprints += now.width < was.width;
+        result.accepted_footprint_delta_um2 += (now.width - was.width) * now.height;
+        change.node.attr(attrs::place).set(change.component->place);
+      }
     }
     return result;
   } catch (...) {
+    end_trials();
     if (!changes.empty()) {
       restore();
     }
@@ -4307,7 +5186,16 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
   if (!placed.buffer_plan || !placed.stable_global_route || before.ranking_only || !before.has_pins()) {
     return {.timing = before};
   }
-  const auto widths = gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
+  // On its own sites a cell can use the free ones beside it. Before that the density check of the global route has to leave them. Without local
+  // sizing nothing tells which of the wider cells help, so only free sites on the row count then.
+  std::map<std::string, double> widths;
+  const auto with_memories = technology_of_memories(placed, options);
+  const auto& tech = with_memories ? *with_memories : options.technology().lef;
+  auto room = placed.cells_legal || !options.local_sizing ? std::optional<Site_room>{} : frame_site_room(placed.floorplan, options, tech);
+  const auto exchange = late_multirow_exchange(tech, placed.floorplan, options);
+  if (!room) {
+    widths = gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
+  }
   auto trial = placed;
   trial.fp_library = std::make_shared<hhds::GraphLibrary>();
   trial.graph = copy_with_callees(*trial.fp_library, *placed.graph);
@@ -4316,36 +5204,40 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
   }
   const auto refresh = [&](Result& state) {
     state.parasitics = placed.parasitics;
+    state.pin_locations = placed.pin_locations;
     refresh_changed_parasitics(state, placed.floorplan, options);
   };
+  std::shared_ptr<gcell::Hints> guides;
+  const auto routable = [&](const Result& state, const Timing_feedback& timing) {
+    auto guide_options = options;
+    auto& routing = guide_options.legroute_options;
+    routing.buffer_drive = global_buffer_drive(options, *state.graph, &state.floorplan);
+    routing.retained_guides = placed.buffer_plan;
+    routing.keep_edge_capacity = true;
+    routing.rescue_pops = options.legroute_rescue_pops;
+    // This plan replaces the gate's. With the clock already built it is the one realized, so it funds the starved
+    // trees as the gate's verdict did; with a late clock the plan on the clock-sited frame does.
+    routing.fund_deferred_tree = !options.clock_after_gr;
+    Legroute_plan_report report;
+    guides = std::make_shared<gcell::Hints>(global_route_hints(state.floorplan, guide_options, &report, timing));
+    return !report.unrouted && !report.overflow_tracks && !report.density_full_gcells && !report.pin_full_gcells && !report.hard_pin_full_gcells;
+  };
   const auto library = read_floorplan_library(options, placed.floorplan);
-  auto sized = resize_floorplan(trial, options, before, evaluate, refresh, library, &widths, 32);
-  sized.batches = sized.proposed != 0;
-  if (!sized.accepted && sized.proposed > 4) {
-    const auto first = sized.proposed;
-    sized = resize_floorplan(trial, options, before, evaluate, refresh, library, &widths, 4);
-    sized.batches = 1 + (sized.proposed != 0);
-    sized.proposed += first;
+  Route_batch batch{.changes = 32, .room = room ? &*room : nullptr, .exchange = &exchange, .routable = routable};
+  const auto* limits = room ? nullptr : &widths;
+  auto sized = resize_floorplan(trial, options, before, evaluate, refresh, library, limits, &batch);
+  if (!sized.accepted && !sized.trials && sized.proposed > 4) {  // no timer screened the changes: the few best ones alone
+    const auto first = std::move(sized);
+    batch.changes = 4;
+    sized = resize_floorplan(trial, options, before, evaluate, refresh, library, limits, &batch);
+    sized.report = std::format("{} changes {} | retry {} changes {}", first.proposed, first.report, sized.proposed, sized.report);
+    sized.batches += first.batches;
+    sized.proposed += first.proposed;
   }
-  if (!sized.accepted) {
-    return sized;
+  if (sized.accepted) {
+    trial.buffer_plan = std::move(guides);
+    placed = std::move(trial);
   }
-  auto guide_options = options;
-  auto& routing = guide_options.legroute_options;
-  routing.buffer_drive = global_buffer_drive(options, *trial.graph, &trial.floorplan);
-  routing.retained_guides = placed.buffer_plan;
-  routing.keep_edge_capacity = true;
-  routing.rescue_pops = options.legroute_rescue_pops;
-  // This plan replaces the gate's. With the clock already built it is the one realized, so it funds the starved
-  // trees as the gate's verdict did; with a late clock the plan on the clock-sited frame does.
-  routing.fund_deferred_tree = !options.clock_after_gr;
-  Legroute_plan_report report;
-  auto guides = global_route_hints(trial.floorplan, guide_options, &report, sized.timing);
-  if (report.unrouted || report.overflow_tracks || report.density_full_gcells || report.pin_full_gcells || report.hard_pin_full_gcells) {
-    return {.timing = before, .proposed = sized.proposed, .report = "rejected by global route", .batches = sized.batches};
-  }
-  trial.buffer_plan = std::make_shared<gcell::Hints>(std::move(guides));
-  placed = std::move(trial);
   return sized;
 }
 // Registers that differ in nothing but their strength.
@@ -4356,26 +5248,29 @@ static bool same_register(const liberty::Dff_cell& a, const liberty::Dff_cell& b
   };
   return function(a) == function(b);
 }
-Floorplan_resize size_worst_paths(Result& placed, const Options& options, const Timing_feedback& before, const Evaluate& evaluate) {
+Floorplan_resize size_worst_paths(Result& placed, const Options& options, const Timing_feedback& before, const Evaluate& evaluate, const Check_route& check) {
   Floorplan_resize result;
   result.timing = before;
-  if (!options.path_size_trials || !options.whatif || options.mutation_policy().no_sizing || !before.wns) {
+  if (options.path_size_trials == 0u || !options.whatif || options.mutation_policy().no_sizing || !before.wns) {
     return result;
   }
-  // A cell grows only where the density check of the global route leaves the sites for it.
+  // A cell grows only where the density check of the global route leaves the sites for it. One of several rows needs its own.
   const auto with_memories = technology_of_memories(placed, options);
   const auto& tech = with_memories ? *with_memories : options.technology().lef;
   auto room = frame_site_room(placed.floorplan, options, tech);
   if (!room) {
     return result;
   }
+  const auto exchange = late_multirow_exchange(tech, placed.floorplan, options);
   auto& timer = *options.whatif;
   const double period = timer.clock_period(), window = .05 * (period - timer.wns());
   if (period <= 0 || window <= 0) {
     return result;
   }
   // The paths near the worst one limit the clock next, also when this estimate still gives them slack.
-  const double goal = timer.wns() + window, least = 1e-4 * window;
+  double goal = timer.wns() + window;
+  const double least = 1e-4 * window, least_move = 1e-3 * window;
+  const bool moving = options.path_size_moves && !placed.cells_legal;
   auto trial = placed;
   trial.fp_library = std::make_shared<hhds::GraphLibrary>();
   trial.graph = copy_with_callees(*trial.fp_library, *placed.graph);
@@ -4384,19 +5279,31 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
   }
   const auto library = read_floorplan_library(options, placed.floorplan);
   struct Instance {
+    size_t component = 0;  // its position in the frame
     Node node;
-    physical::Component* component = nullptr;
+    bool sizes = false;
   };
   std::unordered_map<Name, Instance> instances;
-  for (auto& c : trial.floorplan.components) {
-    if (c.place.status == Ann_place::Status::PLACED && !physical::swaps_axes(c.place.orientation)) {
-      instances[c.name].component = &c;
+  for (size_t i = 0; i < trial.floorplan.components.size(); ++i) {
+    if (const auto& c = trial.floorplan.components[i]; c.place.status == Ann_place::Status::PLACED) {
+      instances[c.name].component = i;
     }
   }
+  const auto component = [&](const Instance& cell) -> physical::Component& { return trial.floorplan.components[cell.component]; };
   const auto controls = protected_buffers(*trial.graph, library.cells, library.special, true, options.control_ports);
+  std::unordered_set<Name> gates;  // that can move
   for (auto n : trial.graph->body().nodes()) {
-    if (const auto at = instances.find(n.get_name()); at != instances.end() && can_size(n, options) && !controls.contains(at->first.str())) {
-      at->second.node = n;
+    const auto at = instances.find(n.get_name());
+    if (at == instances.end()) {
+      continue;
+    }
+    at->second.node = n;
+    if (physical::swaps_axes(component(at->second).place.orientation) || controls.contains(at->first.str())) {
+      continue;
+    }
+    at->second.sizes = can_size(n, options);
+    if (moving && !fixed(n) && combinational(n, library.cells)) {
+      gates.insert(at->first);
     }
   }
   // The next stronger and the next weaker cell, by master. Drive resistance orders them: some strengths share one width.
@@ -4456,32 +5363,37 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
     }
     return at->second;
   };
-  const auto install = [&](Instance& cell, const std::string& master) {
-    auto& c = *cell.component;
-    try {
-      if (const auto* from = combinational(cell.node, library.cells)) {
-        change_master(cell.node, *from, library.cells.at(master));
-      } else {
-        change_custom_declaration(cell.node, master);
+  // Another master or another place for a cell, in the netlist, the frame and its gcells.
+  const auto install = [&](Instance& cell, const physical::Component& now) {
+    auto& c = component(cell);
+    if (c.macro != now.macro) {
+      try {
+        if (const auto* from = combinational(cell.node, library.cells)) {
+          change_master(cell.node, *from, library.cells.at(now.macro));
+        } else {
+          change_custom_declaration(cell.node, now.macro);
+        }
+      } catch (const std::invalid_argument&) {
+        return false;  // the netlist declares this register with other pins
+      } catch (const std::runtime_error&) {
+        return false;  // an input of the gate is not one scalar net
       }
-    } catch (const std::invalid_argument&) {
-      return false;  // the netlist declares this register with other pins
-    } catch (const std::runtime_error&) {
-      return false;  // an input of the gate is not one scalar net
     }
-    const auto now = with_master(c, master, tech, placed.cells_legal);
     room->change(c, now);
     c = now;
-    cell.node.attr(attrs::place).set(c.place);
+    if (!cell.node.is_invalid()) {
+      cell.node.attr(attrs::place).set(c.place);
+    }
     return true;
   };
-  const auto fits = [&](const Instance& cell, const std::string& master) {
-    if (room->fits(*cell.component, with_master(*cell.component, master, tech, placed.cells_legal))) {
+  const auto fits = [&](const Instance& cell, const physical::Component& now) {
+    if (exchange.allows(cell.component, now.macro) && room->fits(component(cell), now)) {
       return true;
     }
     ++result.crowded;
     return false;
   };
+  const auto resized = [&](const Instance& cell, const std::string& master) { return with_master(component(cell), master, tech, placed.floorplan, placed.cells_legal); };
   // The pins whose load or slew a change of this cell can spoil: those on its nets.
   const auto around = [](const Node& cell) {
     std::vector<std::string> pins;
@@ -4506,8 +5418,8 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
   // The worst slack first, then how far the endpoints below the goal are from it.
   using Score = std::pair<double, double>;
   const auto score = [&] { return Score{timer.wns(), timer.tns_below(goal)}; };
-  const auto better = [&](const Score& now, const Score& was) {
-    return now.first > was.first + least || (now.first >= was.first - least && now.second > was.second + least);
+  const auto better = [&](const Score& now, const Score& was, double by) {
+    return now.first > was.first + by || (now.first >= was.first - least && now.second > was.second + by);
   };
   const auto resize = [&](const Name& cell, const std::string& master) {
     ++result.trials;
@@ -4518,83 +5430,210 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
       return false;  // the timer knows no such swap
     }
   };
-  struct Move {
+  struct Change {
     Name cell;
-    std::string from, to;
+    physical::Component from, to;
   };
-  std::vector<Move> moves;
+  std::vector<Change> changes;
   const auto base = timer.mark();
   const auto first = score();
   auto best = first;
   std::set<std::string> done;  // endpoints whose path no change helps
-  // The search leaves one trial for each change it finds, so that the limit is exact.
-  for (bool gained = false; result.trials + 1 < options.path_size_trials;) {
+  // A trial can cost a hundred times as much in one design as in another. So without a limit the search ends after a share of what it takes to
+  // time the design as a whole, or when many trials in a row gain nothing.
+  constexpr unsigned kIdleTrials = 150;
+  constexpr uint64_t kWorkPerCell = 1000;  // pins and arcs
+  uint64_t allowed_work = 0;
+  unsigned last_gain = 0;
+  const auto allow = [&] {
+    last_gain = result.trials;
+    allowed_work = timer.work() + kWorkPerCell * placed.floorplan.components.size();
+  };
+  allow();
+  size_t path_end = 0;  // a path that was begun is tried to its end
+  // The search leaves one trial for each change it finds, so that a given limit is exact.
+  const auto ends = [&](size_t found) {
+    return options.path_size_trials ? result.trials + found + 1 >= *options.path_size_trials
+                                    : (result.trials >= last_gain + kIdleTrials && result.trials >= path_end) || timer.work() >= allowed_work;
+  };
+  std::optional<Path_mover> mover;
+  if (moving) {
+    mover.emplace(trial.floorplan, tech, options, library.drives, timer, *room, gates,
+                  [&, homes = Clock_chunk_homes(repair_plan(placed, options))](const physical::Component& c, const Ann_place& to) {
+                    return fits_repair_home(homes, instances.at(c.name).node, c.place, to);
+                  });
+  }
+  const auto rewire = [&](const std::vector<uint32_t>& nets) {
+    const timing::Whatif::Group group(timer);
+    try {
+      for (const auto n : nets) {
+        timer.set_net(mover->wire(n));
+      }
+    } catch (const std::invalid_argument&) {
+      return false;  // the timer does not know a pin of these nets
+    }
+    return true;
+  };
+  // These gates in their new places, all together. Whether they stay.
+  const auto move = [&](std::span<const Path_mover::Shift> shifts) {
+    if (ends(0)) {
+      return false;
+    }
+    const auto nets = mover->nets(shifts);
+    std::vector<std::string> pins;
+    for (const auto n : nets) {
+      for (const auto& pin : trial.floorplan.nets[n].connections) {
+        pins.push_back(physical::connection_label(pin));
+      }
+    }
+    const auto violations = timer.electrical(pins).first;
+    ++result.trials;
+    const auto mark = timer.mark();
+    const auto kept = changes.size();
+    for (const auto& [gate, to] : shifts) {
+      auto& cell = instances.at(gate);
+      const auto from = component(cell);
+      auto now = from;
+      now.place = to;
+      if (fits(cell, now) && install(cell, now)) {
+        changes.push_back({gate, from, now});
+      }
+    }
+    if (changes.size() != kept && rewire(nets)) {
+      if (const auto now = score(); better(now, best, least_move) && timer.electrical(pins).first <= violations) {
+        best = {std::max(best.first, now.first), now.second};
+        last_gain = result.trials;
+        return true;
+      }
+    }
+    timer.rollback(mark);
+    for (; changes.size() > kept; changes.pop_back()) {
+      install(instances.at(changes.back().cell), changes.back().from);
+    }
+    return false;
+  };
+  // Better places for the gates of a path, or for those of a part of it. Whether some of them moved.
+  const auto move_path = [&](const std::vector<std::string>& path) {
+    constexpr unsigned kParts = 6;
+    path_end = result.trials + 2 + kParts;
+    ++result.trials;  // the search for the places
+    const auto shifts = mover->better_places(path, goal, goal + 4 * window, least_move);
+    if (shifts.empty()) {
+      return false;
+    }
+    if (move(shifts)) {
+      return true;
+    }
+    // Some of these places are wrong. Look for the stretch of the path that is right.
+    bool moved = false;
+    std::vector<std::span<const Path_mover::Shift>> parts{shifts};
+    unsigned tried = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+      const auto all = parts[i];
+      if (all.size() < 2) {
+        continue;
+      }
+      for (const auto half : {all.first(all.size() / 2), all.subspan(all.size() / 2)}) {
+        if (tried++ == kParts) {
+          return moved;
+        }
+        if (move(half)) {
+          moved = true;
+        } else {
+          parts.push_back(half);
+        }
+      }
+    }
+    return moved;
+  };
+  // A path takes a few trials to move its gates and many to size them. So all of them get their places first.
+  bool sizing = !moving;
+  for (bool gained = false;;) {
     std::string endpoint;
-    for (const auto& [label, slack] : timer.failing_endpoints(goal)) {
-      if (!done.contains(label)) {
-        endpoint = label;
-        break;
+    if (!ends(0)) {
+      for (const auto& [label, slack] : timer.failing_endpoints(goal)) {
+        if (!done.contains(label)) {
+          endpoint = label;
+          break;
+        }
       }
     }
     if (endpoint.empty()) {
-      if (!gained) {
-        break;
+      if (!gained || ends(0)) {
+        if (sizing) {
+          break;
+        }
+        sizing = true;
+        // Moving gates can lift every path above the original cutoff. Size the paths now closest to limiting the clock.
+        const double slack = timer.wns();
+        goal = slack + .05 * (period - slack);
+        best = score();
+        allow();
       }
       gained = false;
       done.clear();  // the changes for the other paths can help these now
       continue;
     }
     std::vector<std::tuple<double, double, Name, std::string>> found;  // gain of the worst slack, of the total, cell, new master
-    const auto path = timer.setup_path(endpoint);
-    for (size_t i = 1; i < path.size(); ++i) {
+    auto path = timer.setup_path(endpoint);
+    const bool moved = moving && move_path(path);
+    if (moved && sizing) {
+      path = timer.setup_path(endpoint);
+    }
+    path_end = result.trials + path.size();  // two pins and at most two trials for each gate
+    for (size_t i = 1; i < path.size() && sizing; ++i) {
       const auto name = Pin_label(path[i]).instance();
       const auto at = instances.find(name);
-      if (at == instances.end() || at->second.node.is_invalid() || name != Pin_label(path[i - 1]).instance()) {
+      if (at == instances.end() || !at->second.sizes || name != Pin_label(path[i - 1]).instance()) {
         continue;
       }
-      for (const auto& master : neighbors(at->second.component->macro)) {
-        if (result.trials + found.size() + 1 >= options.path_size_trials || !fits(at->second, master)) {
+      for (const auto& master : neighbors(component(at->second).macro)) {
+        if (ends(found.size()) || !fits(at->second, resized(at->second, master))) {
           continue;
         }
         const auto mark = timer.mark();
         if (resize(name, master)) {
-          if (const auto now = score(); better(now, best)) {
+          if (const auto now = score(); better(now, best, least)) {
             found.emplace_back(now.first > best.first + least ? now.first - best.first : 0, now.second - best.second, name, master);
           }
         }
         timer.rollback(mark);
       }
     }
+    path_end = 0;
     std::ranges::sort(found, std::greater<>());
     // Each one again on top of those before it: two cells of one path share their gain.
     std::set<Name> changed;
     for (const auto& [slack, total, name, master] : found) {
       auto& cell = instances.at(name);
-      if (changed.contains(name) || !fits(cell, master)) {
+      const auto next = resized(cell, master);
+      if (changed.contains(name) || !fits(cell, next)) {
         continue;
       }
       const auto pins = around(cell.node);
       const auto violations = timer.electrical(pins).first;
       const auto mark = timer.mark();
-      const auto from = cell.component->macro.str();
-      const bool resized = resize(name, master);
-      const auto now = resized ? score() : best;
-      if (!better(now, best) || timer.electrical(pins).first > violations || !install(cell, master)) {
+      const auto from = component(cell);
+      const auto now = resize(name, master) ? score() : best;
+      if (!better(now, best, least) || timer.electrical(pins).first > violations || !install(cell, next)) {
         timer.rollback(mark);
         continue;
       }
       best = {std::max(best.first, now.first), now.second};
+      last_gain = result.trials;
       changed.insert(name);
-      moves.push_back({name, from, master});
+      changes.push_back({name, from, next});
     }
-    if (changed.empty()) {
+    if (changed.empty() && !moved) {
       done.insert(endpoint);
     } else {
       gained = true;
     }
   }
   timer.rollback(base);
-  result.proposed = static_cast<unsigned>(moves.size());
+  mover.reset();
+  goal = first.first + window;  // compare total slack against the same cutoff as the original frame
+  result.proposed = static_cast<unsigned>(changes.size());
   // The late buffers may have used the whole growth allowance. Sizing adds no cell, so it gets its share of the area on top of theirs.
   double allowed_um2 = std::numeric_limits<double>::infinity();
   if (const auto* budget = options.growth_budget.get()) {
@@ -4604,15 +5643,33 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
     const auto& macro = tech.macros.at(master);
     return macro.width * macro.height;
   };
-  // The trials kept every pin where it was. Time the whole with its real pins, electrical limits and hold, and give up the later half
-  // as long as that refuses it.
-  for (size_t keep = moves.size(); keep != 0; keep /= 2) {
-    for (; moves.size() > keep; moves.pop_back()) {
-      install(instances.at(moves.back().cell), moves.back().from);
+  // The gain counts for all paths near the worst one, also when that one meets the clock.
+  const auto refusals = [&](const Timing_feedback& after) {
+    auto refused = size_refusals(before, after);
+    std::erase(refused, "no_improvement");
+    if (!better(score(), first, least)) {
+      refused.emplace_back("no_improvement");
+    }
+    return refused;
+  };
+  std::vector<physical::Component> spread;  // where the check of the global route found the cells that it moved
+  // The trials left the pins of a resized cell where they were. Time the whole with its real pins, electrical limits and hold, and give up
+  // the later half as long as that or the global route refuses it.
+  for (size_t keep = changes.size(); keep != 0; keep /= 2) {
+    for (const auto& was : spread) {
+      install(instances.at(was.name), was);
+    }
+    spread.clear();
+    for (; changes.size() > keep; changes.pop_back()) {
+      install(instances.at(changes.back().cell), changes.back().from);
     }
     double added_um2 = 0;
-    for (const auto& move : moves) {
-      added_um2 += area(move.to) - area(move.from);
+    std::set<Name> moved;
+    for (const auto& change : changes) {
+      added_um2 += area(change.to.macro) - area(change.from.macro);
+      if (change.from.macro == change.to.macro) {
+        moved.insert(change.cell);
+      }
     }
     if (added_um2 > allowed_um2) {
       continue;
@@ -4622,20 +5679,47 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
     refresh_changed_parasitics(trial, placed.floorplan, options);
     ++result.batches;
     auto after = evaluate(trial);
-    // A hold that fails already may lose a quarter of what the setup gains, as in retention_failures: a wider register moves its clock
-    // pin a little, and the last digit of the hold slack must not refuse the whole.
-    const auto hold = [](const Timing_feedback& timing) { return std::min(0., timing.hold_wns.value_or(0)) * timing.time_unit_ps; };
-    const double lost = hold(before) - hold(after);
-    const auto now = score();
-    if (!better(now, first) || after.violations > before.violations || (before.hold_wns && !after.hold_wns)
-        || (lost > 0 && (hold(before) == 0 || 4 * lost > now.first - first.first))) {
+    auto refused = refusals(after);
+    if (refused.empty() && check && !moved.empty()) {
+      const auto mine = trial.floorplan.components;
+      const auto route = check(trial);
+      if (route.moved) {
+        for (size_t i = 0; i < mine.size(); ++i) {
+          if (mine[i].place != trial.floorplan.components[i].place) {
+            spread.push_back(mine[i]);
+          }
+        }
+      }
+      if (!route.passes) {
+        refused.emplace_back("global_route");
+      } else if (route.moved) {
+        after = evaluate(trial);
+        refused = refusals(after);
+      }
+    }
+    if (!refused.empty()) {
+      result.report = refused.front();
       continue;
     }
+    result.report = "accepted";
     result.timing = std::move(after);
-    result.accepted = static_cast<unsigned>(moves.size());
-    for (const auto& move : moves) {
-      const auto& from = tech.macros.at(move.from);
-      const auto& to = tech.macros.at(move.to);
+    result.accepted = static_cast<unsigned>(changes.size());
+    result.moved = static_cast<unsigned>(moved.size());
+    if (trial.buffer_plan && !moved.empty()) {
+      // The detailed router looks for a late buffer in the gcell that the plan names for it.
+      trial.buffer_plan = std::make_shared<gcell::Hints>(*trial.buffer_plan);
+      for (auto& [driver, tree] : trial.buffer_plan->buffers) {
+        for (size_t i = 0; i < tree.instances.size() && i < tree.topology.branches.size(); ++i) {
+          if (const Name name(tree.instances[i]); moved.contains(name)) {
+            const auto& at = component(instances.at(name)).place;
+            tree.topology.branches[i].tile = trial.buffer_plan->gcell_of(at.x + at.width / 2, at.y + at.height / 2);
+          }
+        }
+      }
+    }
+    for (const auto& change : changes) {
+      const auto& from = tech.macros.at(change.from.macro);
+      const auto& to = tech.macros.at(change.to.macro);
       result.larger_footprints += to.width > from.width;
       result.smaller_footprints += to.width < from.width;
       result.accepted_footprint_delta_um2 += (to.width - from.width) * to.height;

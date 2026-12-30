@@ -29,6 +29,7 @@ TEST(JobManager, ReserveWholeBatchBeforeDispatch) {
   EXPECT_FALSE(manager.owns_slot());
   EXPECT_TRUE(batch(5 * gib).empty());  // no speculative launch for a single slot
   EXPECT_EQ(batch(6 * gib).size(), 2u);
+  EXPECT_EQ(manager.resources().batch_room(6 * gib), 4 * gib);  // from the same measurement
   {
     auto held = manager.try_acquire(Job_class::sim_compile, 1, 2 * gib);
     held.detach();

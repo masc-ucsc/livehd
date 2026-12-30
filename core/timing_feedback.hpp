@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "critical_path.hpp"
 #include "interned_name.hpp"
 
 namespace livehd::physical {
@@ -24,15 +25,14 @@ class Critical_targets;
 // data, never the transport between timing and placement/repair.
 struct Feedback {
   struct Pin_index {
-    std::vector<std::string> labels;  // sorted, unique physical identities
-    size_t find(std::string_view name) const {
+    // Sorted, unique physical identities. Feedbacks of several netlists live at the same time, each with its own index, and
+    // nearly all their pins are the same: a label is two pointers to shared names, never a copy of its text.
+    std::vector<Pin_label> labels;
+    template <class Label>
+    size_t find(const Label& label) const {
+      const std::conditional_t<std::same_as<Label, Pin_label>, const Pin_label&, std::string_view> name = label;
       const auto it = std::lower_bound(labels.begin(), labels.end(), name);
       return it != labels.end() && *it == name ? size_t(it - labels.begin()) : labels.size();
-    }
-    template <std::same_as<Pin_label> L>
-    size_t find(const L& name) const {
-      const auto it = std::lower_bound(labels.begin(), labels.end(), name, [](const std::string& a, const L& b) { return a < b; });
-      return it != labels.end() && name == *it ? size_t(it - labels.begin()) : labels.size();
     }
   };
   struct Rank_pin {
@@ -151,6 +151,18 @@ struct Feedback {
   // breakdown is present. Consumers may use pin slacks to rank net weights.
   bool ranking_only = false;
   std::shared_ptr<const Critical_targets> critical_targets;
+  // The critical path delay (critical_path.hpp) in ps. The end of the worst path knows the clock that captures it, and otherwise it is
+  // the fastest clock. Without a clock it is the longest delay of the design. A ranking has no worst slack: who reads it gives the least
+  // one of its pins.
+  double critical_path_ps(double least_slack = std::numeric_limits<double>::infinity()) const {
+    const auto* end = path.empty() ? nullptr : find_label(path.back());
+    const double period = end && end->period > 0 ? end->period : clock_period;
+    return critical_path_delay(period, wns.value_or(least_slack), delay) * time_unit_ps;
+  }
+  // The worst setup slack is better than it was `before` by at least this share of the critical path delay.
+  bool gained_setup(const Feedback& before, double share) const {
+    return wns && before.wns && (*wns - *before.wns) * before.time_unit_ps >= share * before.critical_path_ps();
+  }
   size_t pin_count() const {
     const auto* table = detailed();
     return table ? table->values.size() - table->excluded_count : 0;
@@ -166,14 +178,19 @@ struct Feedback {
     }
     return nullptr;
   }
-  const Pin& at_pin(std::string_view name) const {
+  template <class Label>
+  const Pin& at_pin(const Label& name) const {
     if (const auto* pin = find_label(name)) {
       return *pin;
     }
     throw std::out_of_range("timing feedback pin not found: " + std::string(name));
   }
-  Pin& at_pin(std::string_view name) { return const_cast<Pin&>(static_cast<const Feedback&>(*this).at_pin(name)); }
-  void erase_pin(std::string_view name) {
+  template <class Label>
+  Pin& at_pin(const Label& name) {
+    return const_cast<Pin&>(static_cast<const Feedback&>(*this).at_pin(name));
+  }
+  template <class Label>
+  void erase_pin(const Label& name) {
     if (auto* rank = std::get_if<Ranking>(&pin_rows)) {
       if (rank->layout) {
         const auto i = rank->layout->find(name);

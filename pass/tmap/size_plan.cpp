@@ -2,6 +2,7 @@
 #include "size_plan.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <iomanip>
@@ -10,6 +11,7 @@
 
 #include "core/file_utils.hpp"
 #include "core/hash_util.hpp"
+#include "pass/timing/window.hpp"
 #include "tmap_salt.hpp"
 
 namespace livehd::tmap {
@@ -30,14 +32,22 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   }
   key = combine64(key, fnv1a64(in.hold_liberty_text));
   key = combine64(key, in.physical_clock_tree);
+  if (const auto model = in.model.key(); !model.empty()) {
+    key = fnv1a64(model, key);
+  }
   key = combine64(key, t.size_explicit_cells);
   key = combine64(key, options.size_output_buffers);
   key = combine64(key, options.meet_limits);
+  key = combine64(key, options.local_logic | (options.arrival_credit << 1));
+  key = combine64(key, static_cast<uint64_t>(options.candidate));
+  key = combine64(key, options.frozen_sweeps | (options.frozen_handoff << 8));
   key = fnv1a64(std::format(" {}", in.limit_margin), key);
   key = combine64(key, options.work.per_pin);
   key = combine64(key, options.work.minimum);
-  key = combine64(key, bool(in.virtual_data_limits));
-  key = fnv1a64(std::format("{} {} {} {} {}", in.io_load_ff, in.time_unit_ps, in.virtual_input_buffer, in.virtual_input_fanout, in.virtual_deadline), key);
+  key = combine64(key, in.virtual_data_limits ? 1 + in.virtual_crossings + 2 * in.virtual_outputs : 0);
+  key = fnv1a64(
+      std::format("{} {} {} {} {}", in.io_load_ff, in.time_unit_ps, in.virtual_input_buffer, in.virtual_input_fanout, static_cast<unsigned>(in.virtual_order)),
+      key);
   key = fnv1a64(std::format(" {} {} {} {} {}", options.delay_sweeps, options.area_sweeps, options.max_fanout, options.reset_max, options.cross_boundary), key);
   key = fnv1a64(std::format(" {} {} {} {}", t.window_percent, t.max_cell_percent, t.include_violations, t.record_arcs), key);
   key = fnv1a64(
@@ -60,6 +70,50 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
 }
 }  // namespace
 
+bool fails_more(const Clock_report& after, const Clock_report& before) {
+  const auto loss = Least_change(before.achievable_period_ps).loss_ps;
+  return std::min(0.f, after.wns_ps) + loss < std::min(0.f, before.wns_ps) || after.tns_ps + std::max(loss, -before.tns_ps / 1000) < before.tns_ps;
+}
+
+std::optional<Engine::Setup_window> endpoint_window(const Engine& engine, double window_percent, bool& by_endpoint) {
+  if (auto window = engine.setup_window(window_percent)) {
+    return window;
+  }
+  if (!(window_percent > 0 && window_percent <= 100)) {
+    return std::nullopt;
+  }
+  const auto& clocks = engine.constraints().clocks;
+  std::map<std::pair<size_t, float>, float> worst;  // by capture clock and budget
+  struct Check {
+    uint32_t pin;
+    float slack;
+    decltype(worst)::iterator relation;
+  };
+  std::vector<Check> checks;
+  for (const auto pin : engine.endpoint_pins()) {
+    const auto slack = engine.endpoint_setup_slack(pin), budget = engine.setup_budget_ps(pin);
+    if (!std::isfinite(slack) || !(budget > 0)) {
+      continue;
+    }
+    const auto clock = std::ranges::find(clocks, engine.endpoint_clock(pin), [](const auto& c) -> const auto& { return c.name; }) - clocks.begin();
+    const auto at = worst.try_emplace({clock, budget}, slack).first;
+    at->second = std::min(at->second, slack);
+    checks.push_back({pin, slack, at});
+  }
+  Engine::Setup_window window;
+  for (const auto& [pin, slack, relation] : checks) {
+    const auto& [key, least] = *relation;
+    const auto budget = key.second;
+    const auto limit = timing::window_limit(budget, least, window_percent) + 1e-6 * (double(budget) - std::min(0.f, least));
+    window.slack_limit = std::max(window.slack_limit, static_cast<float>(limit));
+    if (slack <= limit) {
+      window.pins.push_back(pin);
+    }
+  }
+  by_endpoint |= !checks.empty();
+  return checks.empty() ? std::nullopt : std::optional{std::move(window)};
+}
+
 Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_model& wire, const Report_inputs& in, const Design_size_options& options,
                      bool replay) {
   if (options.settled && !options.settled->empty()) {
@@ -71,11 +125,13 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     }
     return;  // the record is of a search over all modules
   }
-  if (options.realized || options.size_passing_path || !options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0
+  if (options.realized || options.size_passing_path || !options.realized_cells.empty()
+      || (options.history.empty() && !options.saved_plan && options.seed_plan.empty()) || options.admit || options.setup_guard >= 0
       || options.recovery_margin_percent > 0 || groups.empty()) {
     return;
   }
   path = options.history;
+  saved_plan = options.saved_plan;
   policy = timing_key(in, options);
   const auto& netlist = *bound.netlist;
   const auto& types = netlist.types();
@@ -159,6 +215,7 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     }
     if (!modules.try_emplace(hash, std::move(members)).second) {
       path.clear();
+      saved_plan = nullptr;
       return;
     }
   }
@@ -166,16 +223,21 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
   if (!replay) {
     return;
   }
-  const auto data = file_utils::read_file(path);
-  if (!data) {
+  // A private warm plan takes priority over the competing mapping. Both must
+  // have been sized under the same constraints, timing policy and build.
+  const auto private_plan = path.empty() ? std::nullopt : file_utils::read_file(path);
+  const auto valid = [&](std::string_view text) {
+    const auto end = text.find('\n');
+    return end != std::string_view::npos && text.substr(0, end) == std::to_string(fnv1a64(text.substr(end + 1), policy));
+  };
+  std::string_view data = options.seed_plan;
+  from_path = private_plan && valid(*private_plan);
+  if (from_path) {
+    data = *private_plan;
+  } else if (!valid(data)) {
     return;
   }
-  // The checksum also binds the plan to the sizer build and timing policy.
-  const auto end = data->find('\n');
-  if (end == std::string::npos || data->substr(0, end) != std::to_string(fnv1a64(std::string_view(*data).substr(end + 1), policy))) {
-    return;
-  }
-  std::istringstream stream(data->substr(end + 1));
+  std::istringstream stream(std::string(data.substr(data.find('\n') + 1)));
   std::set<uint64_t> hits;
   std::vector<uint64_t> previous(groups.size());
   std::vector<Rewire> moves;
@@ -228,6 +290,9 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
   }
   if (hits.empty() || !stream.eof()) {
     return;
+  }
+  if (saved_plan) {
+    *saved_plan = data;
   }
   connections = std::move(moves);
   sizes = std::move(drives);
@@ -287,8 +352,18 @@ void Size_plan::reopen(const Netlist& netlist, const std::vector<uint32_t>& cell
   }
 }
 
+void Size_plan::discard() const {
+  if (saved_plan) {
+    saved_plan->clear();
+  }
+  if (from_path) {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+}
+
 void Size_plan::save(const std::vector<Rewire>& edits, const Groups& groups, const std::vector<uint32_t>& original, const Netlist& netlist) const {
-  if (path.empty() || (reused == groups.size() && !boundary)) {
+  if ((path.empty() && !saved_plan) || (reused == groups.size() && !boundary)) {
     return;
   }
   std::ostringstream out;
@@ -310,10 +385,16 @@ void Size_plan::save(const std::vector<Rewire>& edits, const Groups& groups, con
     }
   }
   const auto body = std::move(out).str();
+  auto text = std::to_string(fnv1a64(body, policy)) + "\n" + body;
   std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
-  if (!ec) {
-    (void)file_utils::write_file_atomic(path, std::to_string(fnv1a64(body, policy)) + "\n" + body);
+  if (!path.empty()) {
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    if (!ec) {
+      (void)file_utils::write_file_atomic(path, text);
+    }
+  }
+  if (saved_plan) {
+    *saved_plan = std::move(text);
   }
 }
 

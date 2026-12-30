@@ -137,6 +137,7 @@ genrule(
         "export_file.hpp",
         "lhd.hpp",
         "lhd_kernel_synth.cpp",
+        "flow_steps.cpp",  # when a default is off
         "sram_clock_gate.cpp",
         "sram_clock_gate.hpp",
         "control_nets.cpp",
@@ -497,6 +498,20 @@ cc_binary(
     ],
 ) for name, test_fixture in [("lhd", False), ("lhd_gui_fixture", True)]]
 
+cc_test(
+    name = "route_checkpoint_test",
+    srcs = [
+        "route_checkpoint.hpp",
+        "route_checkpoint_test.cpp",
+    ],
+    copts = COPTS,
+    linkstatic = True,
+    deps = [
+        ":lhd_lib",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Validate the full retired-option matrix without a process per spelling.
 cc_test(
     name = "lhd_options_test",
@@ -511,6 +526,22 @@ cc_test(
         ":lhd_lib",
         "//pass/common:pass",
         "//graph",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# Whole synthesis runs on a machine that the test makes up.
+cc_test(
+    name = "cover_group_smoke",
+    srcs = ["cover_group_smoke.cpp"],
+    copts = COPTS,
+    data = ["//tech/lhdfake2n:sized"],
+    # The full driver uses static third-party libraries (including Slang).
+    linkstatic = True,
+    tags = ["cpu:4"],  # three runs at once
+    deps = [
+        ":lhd_lib",
+        "//core",
         "@googletest//:gtest_main",
     ],
 )

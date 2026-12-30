@@ -628,7 +628,7 @@ TEST(SignalMaze, ExactPriorViaReuseIsNotReemittedAndAccessIdentityRemainsExact) 
   complete.wires.push_back({"ROUTED", reuse.geometry->paths});
   for (const auto& path : baseline.geometry->paths) {
     if (path.steps.size() == 2 && std::holds_alternative<ph::Route_via>(path.steps.back())) {
-      complete.wires.back().paths.push_back(path);
+      complete.wires.edit().back().paths.push_back(path);
     }
   }
   EXPECT_TRUE(ph::check_route_connectivity(f.tech, f.frame, complete).connected);

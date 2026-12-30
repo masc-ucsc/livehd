@@ -313,8 +313,8 @@ void dump_plan_inputs(Point root, const std::vector<Point>& loads, const std::ve
     std::fprintf(f, "%.17g %.17g %.17g %u %.17g %.17g %.17g\n", d.input_ff, d.max_cap_ff, d.max_distance_dbu, d.max_fanout, d.intrinsic_ps, d.resistance_ohm,
                  d.area);
   };
-  std::fprintf(f, "plan %zu %zu\nroot %.17g %.17g\nwire %.17g %.17g\nlimits %zu %.17g\ndriver\n", loads.size(), drives.size(), root.first, root.second, r, c,
-               limits.cells, limits.area);
+  std::fprintf(f, "plan %zu %zu\nroot %.17g %.17g\nwire %.17g %.17g\nlimits %zu %.17g %.17g\ndriver\n", loads.size(), drives.size(), root.first, root.second, r,
+               c, limits.cells, limits.area, limits.tie_ps);
   drive_line(driver);
   std::fprintf(f, "drives\n");
   for (const auto& d : drives) {
@@ -665,18 +665,17 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
   // The score is the required time at the driver, the minimum over the sinks. When one critical sink dominates it,
   // every alternative scores within a few ps and the deep, cheap-at-the-critical-sink daisy chain (one buffer per
   // fanout-4 cut along a long Steiner path) won by 0.2 ps at 4x the area of a balanced tree: vortex got a 108-deep
-  // chain whose far sinks then became the worst path (1.5 ns of buffers). Required times within max(1 ps, 0.2%)
-  // are a tie; among them take the smallest area, then the fewest buffers.
+  // chain whose far sinks then became the worst path (1.5 ns of buffers). Among alternatives that are equally fast
+  // (limits.tie_ps) take the smallest area, then the fewest buffers.
   const bool found = !scored.empty();
   if (found) {
     double top = -std::numeric_limits<double>::infinity();
     for (const auto& candidate : scored) {
       top = std::max(top, candidate.required);
     }
-    const double tolerance = std::max(1.0, 2e-3 * std::abs(top));
     const Scored* pick = nullptr;
     for (const auto& candidate : scored) {
-      if (candidate.required < top - tolerance) {
+      if (candidate.required < top - limits.tie_ps) {
         continue;
       }
       if (pick == nullptr || candidate.area < pick->area - 1e-9

@@ -773,7 +773,7 @@ struct Physical_session::Impl : Pass_opentimer {
         return;
       }
       for (size_t i = 0; i < s.physical_timing_pins_.size(); ++i) {
-        reverse_pins.emplace(s.physical_timing_pins_[i]->name(), s.physical_feedback_index_->labels[i]);
+        reverse_pins.emplace(s.physical_timing_pins_[i]->name(), s.physical_feedback_index_->labels[i].str());
       }
     }
     Setup_analysis setup_analysis() override {
@@ -1120,7 +1120,6 @@ struct Physical_session::Impl : Pass_opentimer {
     using Ranking = livehd::timing::Feedback::Ranking;
     if (!ranking_layout) {
       auto layout = std::make_shared<Ranking::Layout>();
-      layout->labels.reserve(physical_timing_pins_.size());
       layout->labels = physical_feedback_index_->labels;
       ranking_pins = physical_timing_pins_;
       layout->net_offsets.reserve(physical_rc_->nets.size() + 1);

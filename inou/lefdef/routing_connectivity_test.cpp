@@ -45,7 +45,7 @@ struct Fixture {
 }  // namespace
 TEST(RoutingConnectivity, TwoPlacementsOfOneViaInTheSamePath) {
   Fixture f;
-  auto& paths = f.net.wires.front().paths;
+  auto& paths = f.net.wires.edit().front().paths;
   paths.resize(1);
   auto& steps = paths.front().steps;
   steps.emplace_back(Route_point{1100, 100, 0});
@@ -70,7 +70,7 @@ TEST(RoutingConnectivity, MustJoinAllPortsRequiresAnExternalConnectionToEachPort
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   pin.must_join_all_ports = true;
   EXPECT_EQ(check_route_connectivity(f.tech, f.fp, f.net).components, 3u);
-  auto& paths = f.net.wires.front().paths;
+  auto& paths = f.net.wires.edit().front().paths;
   for (int x : {100, 1100}) {
     paths.push_back({
         "M1", {},
@@ -107,10 +107,10 @@ TEST(RoutingConnectivity, FullTraceAndBrokenWireOrVia) {
   Fixture f;
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   auto broken = f.net;
-  broken.wires[0].paths.pop_back();
+  broken.wires.edit()[0].paths.pop_back();
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, broken).connected);
   broken = f.net;
-  broken.wires[0].paths.erase(broken.wires[0].paths.begin());
+  broken.wires.edit()[0].paths.erase(broken.wires[0].paths.begin());
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, broken).connected);
   f.tech.vias["via"].shapes[1].rect = {.02, .02, .03, .03};
   const auto malformed = check_route_connectivity(f.tech, f.fp, f.net);
@@ -119,8 +119,8 @@ TEST(RoutingConnectivity, FullTraceAndBrokenWireOrVia) {
 }
 TEST(RoutingConnectivity, RectanglesConnectOnCurrentLayerAndPreserveAnchor) {
   Fixture f;
-  f.net.wires[0].paths.pop_back();
-  auto& steps = f.net.wires[0].paths[0].steps;
+  f.net.wires.edit()[0].paths.pop_back();
+  auto& steps = f.net.wires.edit()[0].paths[0].steps;
   // The via switches to M2; the patch must not reset the point or layer.
   steps.emplace_back(Route_rect{0, -10, 500, 10});
   steps.emplace_back(Route_rect{500, -10, 1000, 10});
@@ -149,7 +149,7 @@ TEST(RoutingConnectivity, TrialRulesReuseTheComponentIndex) {
   const Route_width_rules trial{
       {"wide", {{"M1", 40}, {"M2", 40}}}
   };
-  for (auto& path : f.net.wires[0].paths) {
+  for (auto& path : f.net.wires.edit()[0].paths) {
     path.taper_rule = "wide";
   }
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net, &index).connected);
@@ -164,20 +164,20 @@ TEST(RoutingConnectivity, TrialRulesReuseTheComponentIndex) {
 
 TEST(RoutingConnectivity, IslandsAndPointContactDoNotConnect) {
   Fixture f;
-  f.net.wires[0].paths.push_back({
+  f.net.wires.edit()[0].paths.push_back({
       "M2", {},
        {},
        {Route_point{300, 300, 0}, Route_point{400, 300, 0}}
   });
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   // Via landing corner at (1110,110) only touches this island at that point.
-  f.net.wires[0].paths.back() = {
+  f.net.wires.edit()[0].paths.back() = {
       "M2", {},
        {},
        {Route_point{1110, 120, 0}, Route_point{1200, 120, 0}}
   };
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
-  f.net.wires[0].paths.back() = {
+  f.net.wires.edit()[0].paths.back() = {
       "M2", {},
        {},
        {Route_point{1090, 120, 0}, Route_point{1200, 120, 0}}
@@ -206,7 +206,7 @@ TEST(RoutingConnectivity, RotatedDieTerminalMustTouchTheRoute) {
   };
   f.fp.terminals.push_back(terminal);
   f.net.connections[1] = {"PIN", "out"};
-  f.net.wires[0].paths.erase(f.net.wires[0].paths.begin() + 1);
+  f.net.wires.edit()[0].paths.erase(f.net.wires[0].paths.begin() + 1);
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   // Without the rotation, the pin sits above the wire and must not connect.
   f.fp.terminals[0].orientation = Orientation::N;
@@ -320,7 +320,7 @@ TEST(RoutingConnectivity, ManyShapeNetsKeepEdgeContactAndComponentCounts) {
   // Both must agree on contact, corner-only separation and component counts.
   for (const int segments : {5, 200}) {
     Fixture f;
-    auto& paths = f.net.wires.front().paths;
+    auto& paths = f.net.wires.edit().front().paths;
     paths.pop_back();
     const int step = 1000 / segments;
     for (int x = 100; x < 1100; x += step) {

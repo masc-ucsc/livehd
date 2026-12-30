@@ -366,7 +366,7 @@ public_options=$("$LHD" list options)
 # The exhaustive spelling matrix runs through parse_args and validation in
 # //lhd:lhd_options_test. Keep CLI envelope coverage for each namespace here.
 for pair in synth.tune.profile:synth.tune sim.tune.profile:sim.learn synth.place.calibrate:synth.place.learn \
-  synth.place.calibrate.extra:synth.place.learn.extra synth.place.calibrate.area_um2:synth.place.learn.area_um2 \
+  synth.place.calibrate.extra:synth.place.learn.extra synth.place.calibrate.area_um2:synth.place.learn.area_inverters \
   synth.place.virtual_buffers.history:synth.place.virtual_buffers.learn synth.place.legroute.plan.history:synth.place.legroute.plan.learn; do
   retired=${pair%:*}
   echo "$public_options" | grep -Fq "\"name\":\"$retired\"" && fail "$retired remains listed"

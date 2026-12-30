@@ -137,6 +137,19 @@ TEST(PinLabel, IsItsText) {
   EXPECT_EQ(io.str(), "data_o[7]");
   EXPECT_EQ(io.rfind(':'), std::string::npos);
 
+  // A prefix ends in one of the parts, between them or beyond the text.
+  for (const auto& label : {cell, io, Pin_label("a:b:c"), Pin_label("")}) {
+    const auto longer = label.str() + "x";
+    for (size_t n = 0; n <= longer.size(); ++n) {
+      auto prefix = longer.substr(0, n);
+      EXPECT_EQ(label.starts_with(prefix), n < longer.size()) << prefix;
+      if (n > 0) {
+        ++prefix.back();
+        EXPECT_FALSE(label.starts_with(prefix)) << prefix;
+      }
+    }
+  }
+
   // The label of a connection: "PIN" is the top-level terminal marker of the DEF model.
   EXPECT_EQ(Pin_label(Name("PIN"), Name("data_o[7]")), io);
   EXPECT_EQ(Pin_label(Name("top/u1/reg[3]"), Name("Q")), cell);

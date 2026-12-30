@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""A placed run starts from the netlist of a synthesis-only run, with its buffers, and sizes that netlist again for the wires of
-the placement (lhd/placed_sizing.hpp). The library is compressed, as many are."""
+"""Exercise placement sizing with both explicit early realization and default virtual data trees.
+The library is compressed, as many are."""
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import json
@@ -30,7 +30,7 @@ source.write_text("""module dut(input clk, input rst_n, input [15:0] a, input [1
     end
 endmodule
 """)
-sdc.write_text("create_clock -name clk -period 0.15 [get_ports clk]\n")  # met, with some slack
+sdc.write_text("create_clock -name clk -period 0.16 [get_ports clk]\n")  # met, with some slack
 
 
 def synth(name, *options, work=None, design=source, until=None, clock=sdc, extra=(), refused=None):
@@ -59,9 +59,15 @@ def mapping(recipe):
     return steps[first:last + 1]
 
 
-placed = ("synth.place=true", "synth.place.grid.density=8", "synth.place.iterations=80")
-alone, *_ = synth("alone")
-recipe, qor, cleanup = synth("placed", *placed)
+placement = ("synth.place=true", "synth.place.grid.density=8", "synth.place.iterations=80")
+# The checks of removal and recovery need real synthesis buffers going into placement.
+early = "synth.place.virtual_data_buffers.realize=true"
+# Keep the same mapped implementation in both runs. This fanout leaves removable branches and a move for the final solve.
+mapping_options = (early, "synth.ware.direct=false", "synth.fanout.max=12")
+placed = (*placement, *mapping_options)
+sized_once = ("synth.place.meet_limits=off", "synth.place.recover_area=off")  # these steps have runs of their own below
+alone, *_ = synth("alone", *mapping_options)
+recipe, qor, cleanup = synth("placed", *placed, *sized_once)
 assert mapping(recipe) == mapping(alone), (mapping(recipe), mapping(alone))
 assert cleanup["kept"] > 0 and cleanup["removed"] == cleanup["virtual_trees"] == 0, cleanup
 
@@ -83,37 +89,51 @@ steps = [r["step"] for r in rounds]
 assert set(steps) == {"size", "final_size"} and steps == sorted(steps, reverse=True), rounds
 
 # The netlist can also be saved first and placed later.
-_, later, saved = synth("later", *placed, "synth.input_mapped=true", design=f"lg:{root}/alone/synth/net")
+_, later, saved = synth("later", *placed, *sized_once, "synth.input_mapped=true", design=f"lg:{root}/alone/synth/net")
 assert saved["kept"] == cleanup["kept"] and saved["removed"] == 0, (saved, cleanup)
 assert [later["sta"]["designs"][0][key] for key in ("wns", "area")] == [qor["sta"]["designs"][0][key] for key in ("wns", "area")], later["sta"]
 
 # Nothing changed: the placement comes back with its sizes.
-_, same, _ = synth("same", *placed, work=root / "placed")
+_, same, _ = synth("same", *placed, *sized_once, work=root / "placed")
 assert same["place"]["reused_final_state"] and same["place"]["sizing"] == rounds, same["place"]
 assert same["sta"]["designs"] == qor["sta"]["designs"], (same["sta"], qor["sta"])
 
 # Another placement of the same design takes the netlist from the last run.
-again, _, kept = synth("seed", *placed, "synth.place.gp_seed=2", work=root / "placed")
+again, _, kept = synth("seed", *placed, *sized_once, "synth.place.gp_seed=2", work=root / "placed")
 taken = [step for step in again if step.startswith("synth.backsynth.carried=")]
 assert len(taken) == 1 and taken[0].endswith(".cells=0.fresh=0") and kept == cleanup, (again, kept, cleanup)
 
 # With the buffers left as they are, only strengths change.
 assert any(r["removed"] + r["hoisted"] for r in rounds), rounds
-_, kept_buffers, _ = synth("kept_buffers", *placed, "synth.place.policy.no_buffer_edits=true")
+_, kept_buffers, _ = synth("kept_buffers", *placed, *sized_once, "synth.place.policy.no_buffer_edits=true")
 sizes = kept_buffers["place"]["sizing"]
 assert sizes and not any(r["removed"] + r["hoisted"] for r in sizes) and any(r["downsized"] for r in sizes), sizes
 
 # The buffers can also stay a model, or go.
-_, _, virtual = synth("virtual", *placed, "synth.place.virtual_data_buffers.realize=false")
+_, _, virtual = synth("virtual", *placement, "synth.place.virtual_data_buffers.realize=false")
 assert virtual["kept"] == 0, virtual
+automatic, estimate, held = synth("automatic", *placement)
+assert held["kept"] == 0 and not any(s.startswith("synth.fanout.realized") for s in automatic), (held, automatic)
+assert estimate["sta"]["designs"][0]["virtual_buffers"]["estimate"], estimate["sta"]
+# Use a mapped cover for whole-module reuse. A generated arithmetic winner
+# has its own replay path. Change the placement seed and also export a copy.
+mapped = (*placement, "synth.ware.direct=false")
+initial, _, held = synth("mapped", *mapped)
+again, estimate, again_held = synth("mapped_seed", *mapped, "synth.place.gp_seed=2", work=root / "mapped",
+                                   extra=("--emit-dir", f"synth-lg:{root}/mapped_copy"))
+assert any(s.startswith("synth.backsynth.carried=") and s.endswith(".cells=0.fresh=0") for s in again), again
+assert [s for s in again if s.startswith("synth.fanout.check.")] == [s for s in initial if s.startswith("synth.fanout.check.")]
+assert sum(s.startswith("synth.export.trials=") for s in again) == 1 and again_held == held, (again, again_held)
+assert estimate["sta"]["designs"][0]["virtual_buffers"]["estimate"], estimate["sta"]
 _, _, stripped = synth("stripped", *placed, "synth.place.buffer_cleanup=true")
 assert stripped["kept"] == 0 and stripped["removed"] > 0, stripped
 
-# A run that goes on to the router sizes its placement too, once. The reset trees are not its business when they come after the
-# global routing, or when the netlist has to keep its logic.
+# Start this check with real buffers already in the input netlist. A fresh mapping
+# for routing keeps them virtual even if asked for a realized synthesis export.
 for name, options, trees in (("routed", (), True), ("late_resets", ("synth.place.pcrs.reset_after_gr=true",), False),
                              ("frozen", ("synth.place.policy.no_resynthesis=true",), False)):
-    steps, *_ = synth(name, *placed, "synth.route=true", *options, until="final_plan.clock_tree")
+    steps, *_ = synth(name, *placed, "synth.route=true", "synth.input_mapped=true", *options,
+                      design=f"lg:{root}/alone/synth/net", until="final_plan.clock_tree")
     assert "final_plan.size" in steps and "global_router.size" not in steps, (name, steps)
     for layout in ("out.def", "size_0/out.def"):
         assert ("__pcrs_rst" in (root / name / "synth/place" / layout).read_text()) == trees, (name, layout)
@@ -137,11 +157,17 @@ def widths():
 
 
 tight = root / "tight.sdc"
-tight.write_text("create_clock -name clk -period 0.07 [get_ports clk]\n")  # missed, so that the steps before it keep the area
-routed = ("synth.route=true", "synth.clock.tree=true")
-steps, plain, _ = synth("spare", *placed, *routed, until="global_router", clock=tight)
+# Missed, so that the steps before it keep the area. The loads of the ports give cells that can become weaker and others that cannot.
+tight.write_text("create_clock -name clk -period 0.05 [get_ports clk]\nset_load 0.04 [all_outputs]\n")
+# Isolate meet_limits and recover_area on the same starting layout. A
+# separate tree or path edit can consume or release the sites being tested.
+placed = (*placement, early)
+routed = ("synth.route=true", "synth.clock.tree=true", "synth.clock.tree.window_split=false", "synth.timing.local_sizing=false")
+steps, plain, _ = synth("spare", *placed, *routed, *sized_once, until="global_router", clock=tight)
+assert not any(step.startswith("synth.fanout.realized") for step in steps), steps
+assert sum(step.startswith("global_router.realize_buffers.expanded=") for step in steps) == 1, steps
 assert not any("recover_area" in step for step in steps), steps
-steps, spared, _ = synth("spared", *placed, *routed, "synth.place.recover_area=5", until="global_router", clock=tight)
+steps, spared, _ = synth("spared", *placed, *routed, "synth.place.meet_limits=off", "synth.place.recover_area=5", until="global_router", clock=tight)
 assert "global_router.recover_area.kept=true" in steps, steps
 last = spared["place"]["sizing"][-1]
 assert last["step"] == "recover_area" and last["accepted"] and last["downsized"] > 0 and last["area_after"] < last["area_before"], last
@@ -173,17 +199,19 @@ assert was.keys() == now.keys() and not any(n.startswith("__pcrs_clk") and was[n
 def slow_ports():
     """Ports that miss far more than the registers do not give the paths between registers time to spare."""
     late = root / "late.sdc"
-    late.write_text("create_clock -name clk -period 0.12 [get_ports clk]\nset_output_delay 0.12 -clock clk [all_outputs]\n")
+    # Keep zero output budget and a tight register path. With deferred
+    # trees a looser clock leaves all eligible gates at minimum drive.
+    late.write_text("create_clock -name clk -period 0.10 [get_ports clk]\nset_output_delay 0.10 -clock clk [all_outputs]\n")
     _, qor, _ = synth("slow_ports", *placed, *routed, "synth.place.recover_area=2", until="global_router", clock=late)
     last = qor["place"]["sizing"][-1]
     assert last["step"] == "recover_area" and last["accepted"] and last["downsized"] > 0, last
     assert last["tns_after_ps"] >= last["tns_before_ps"] - 1, last
 
 
-def warned(name, *options):
+def warned(name, *options, flow=placed, until=None):
     """The sizing steps that were asked for and could not run."""
     diagnostics = root / f"{name}.jsonl"
-    synth(name, *placed, *options, extra=("--emit", f"diagnostics:{diagnostics}"))
+    synth(name, *flow, *options, until=until, extra=("--emit", f"diagnostics:{diagnostics}"))
     return [w["message"] for w in map(json.loads, filter(None, diagnostics.read_text().splitlines())) if w["code"] == "sizing-step-skipped"]
 
 
@@ -194,6 +222,9 @@ def skipped():
 
 def not_asked():
     messages = warned("not_asked")
+    assert not messages, messages
+    # Nor did anybody ask for the path trials that a routed run makes by itself when it sizes the placement.
+    messages = warned("not_sized", "synth.route=true", "synth.clock.tree=true", "synth.place.resize=false", flow=placement, until="global_router")
     assert not messages, messages
 
 

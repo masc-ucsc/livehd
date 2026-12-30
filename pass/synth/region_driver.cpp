@@ -272,8 +272,8 @@ void Region_driver::finish_parallel() {
 
 bool Region_driver::backend_started() const { return backend_->started() || lanes_started_; }
 
-double Region_driver::reg_margin_ps() const {
-  if (opts_.reg_margin == "auto") {
+double Region_driver::reg_margin_ps(double target_ps) const {
+  if (opts_.reg_margin_percent == "auto") {
     // The cell the netlist's registers become. Without one (register=false, or
     // a library with no plain DFF) the flops stay native and are mapped later
     // by whoever consumes the netlist -- their overhead is unknown here, so
@@ -282,8 +282,8 @@ double Region_driver::reg_margin_ps() const {
     return dff_.has_value() ? dff_->clk_to_q_ps + dff_->setup_ps : 0.0;
   }
   char* end = nullptr;
-  const double v = std::strtod(opts_.reg_margin.c_str(), &end);
-  return (end != opts_.reg_margin.c_str() && *end == '\0' && v > 0.0) ? v : 0.0;
+  const double v = std::strtod(opts_.reg_margin_percent.c_str(), &end);
+  return (end != opts_.reg_margin_percent.c_str() && *end == '\0' && v > 0.0) ? target_ps * (v / 100) : 0.0;
 }
 
 float Region_driver::region_budget(float target, bool has_flops) const {
@@ -293,7 +293,7 @@ float Region_driver::region_budget(float target, bool has_flops) const {
   if (!has_flops) {
     return target;
   }
-  return std::max(1.0f, target - static_cast<float>(reg_margin_ps()));
+  return std::max(1.0f, target - static_cast<float>(reg_margin_ps(target)));
 }
 
 bool Region_driver::timing_requested() const {
@@ -344,9 +344,9 @@ void Region_driver::report_register_cell() const {
       }
       std::print(
           "[pass.abc] register cell: {} (d={}, clk={}, {}={}{}); drive ladder: {}; overhead clk->Q {:.1f} + setup {:.1f} ps "
-          "(reg_margin={} -> {:.1f} ps)\n",
+          "(reg_margin_percent={} -> {:.1f} ps)\n",
           dff_->name, dff_->d_pin, dff_->clk_pin, dff_->q_inverted ? "qn" : "q", dff_->q_pin, dff_->q_inverted ? ", output inverted" : "", rungs,
-          dff_->clk_to_q_ps, dff_->setup_ps, startup_opts_.reg_margin, reg_margin_ps(), opts_.reverse_barrel);
+          dff_->clk_to_q_ps, dff_->setup_ps, startup_opts_.reg_margin_percent, reg_margin_ps(ware_delay_target(startup_opts_.delay)), opts_.reverse_barrel);
     }
     if (!dff_.has_value()) {
       livehd::diag::warn("pass.abc", "no-dff-cell", "unsupported")
@@ -1528,7 +1528,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   ctx.timing_requested = timing_requested();
   ctx.input_ge = input_ge;
   ctx.budget = budget;
-  ctx.margin_ps = reg_margin_ps();
+  ctx.margin_ps = reg_margin_ps(delay_target);
   ctx.launch_ps = dff_ ? std::min(ctx.margin_ps, dff_->clk_to_q_ps) : ctx.margin_ps;
   ctx.rss_entry = rss_entry;
   ctx.trace_stage = trace_stage;

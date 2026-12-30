@@ -10,10 +10,12 @@ With GCell repair enabled, `gcell.hints` carries the global placement budget
 in `site_capacity`. When placement reserves exclude physical sites, the
 optional `dr_site_capacity` gives the total supply after releasing them.
 Only signal DR uses this second budget. The initial cell charges still come
-from the global plan, which already puts some of its repeaters into the outer
-part of the halos. A transfer checks both sites and pins. Overlapping
-halos, fixed cells, row gaps and hard blockages never add duplicate sites.
-The guide's routing edge capacities still apply.
+from the global plan, which already puts some of its repeaters into the halos.
+A transfer checks both sites and pins. Overlapping halos, fixed cells, row gaps
+and hard blockages never add duplicate sites. The guide's routing edge
+capacities still apply. A plan that needed the halos for all cells says
+`open_margins` and has their sites in `site_capacity`. The halos are then
+ordinary room when the cells get their legal sites.
 
 In `route/stats.json`, `gcell_reserve_sites` counts additional sites across
 `gcell_reserve_tiles` tiles. `gcell_reserve_transfers` counts moves that
@@ -188,10 +190,11 @@ before the guides and the first wire (`row_seats.hpp`), and the router starts
 from there. The rows are packed one cell at a time from left to right. A cell
 goes to the row where it moves the least itself. The cells already in that row
 make room for it, and each group of cells that abut stands where its cells move
-least together. The rows of a foreign site, the wrong orientation and the closed part of the macro
-margins are left out. `--set synth.dr.sites_first=false` lets a cell take its
-site when a net first needs it. Full rows then leave the last cells no room near
-their nets, and more nets stay open.
+least together. Rows of a foreign site or the wrong orientation are left out. So
+are the macro margins, except for repeaters and the cells of the clock tree, unless
+the global route was short of room. `--set synth.dr.sites_first=false` lets a cell
+take its site when a net first needs it. Full rows then leave the last cells no
+room near their nets, and more nets stay open.
 
 A nonzero `--set route.clock_trunk_discount=0.35` gives the largest
 discount to the fastest upper layer for each direction. Other layers

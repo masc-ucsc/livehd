@@ -68,7 +68,7 @@ for case in ('abc', 'bsyn', 'seeded'):
     report = root / f'{case}.json'
     extra = []
     if case == 'seeded':
-        extra += ['--set', 'synth.place.density=0.45', '--set', 'synth.place.area_search.max=0.55', '--set', 'synth.place.halo=0.5']
+        extra += ['--set', 'synth.place.density=0.45', '--set', 'synth.place.area_search.max=0.55', '--set', 'synth.place.halo_tracks=0.5']
     else:
         extra += ['--set', 'synth.place.utilization=0.30']
     p = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work),

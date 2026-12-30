@@ -15,6 +15,7 @@
 
 #include "absl/container/btree_map.h"
 #include "absl/container/node_hash_map.h"
+#include "bit_order.hpp"
 #include "cell.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "host_mem.hpp"
@@ -777,6 +778,66 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // before any combinational node is bit-blasted.
   using Bbox_output_origin = std::pair<int, int>;  // (bbox index, output index)
   absl::flat_hash_map<hhds::Pin_class, Bbox_output_origin> bbox_output_index;
+  // Native boundary nodes, both found below: wide packed wiring, and the remainder of a combinational cycle.
+  absl::flat_hash_set<hhds::Node_class> native_wiring;
+  // The native wiring that logic reads through, down to the bit that a lane, a slice or a shift passes on. As an input of the
+  // region that bit would hide what is known of it: that it is constant, that the region has the same signal in another place,
+  // and when it arrives.
+  struct Wire {
+    Ntype_op op;
+    hhds::Pin_class from, value;         // a Set_mask has `value` in bits [lo, hi)
+    int lo = 0, hi = 0;                  // of a slice; `lo` is also the amount of a shift, and the sign bit that a Sext repeats
+    std::vector<gu::Concat_lane> lanes;  // of a Concat, the highest first
+  };
+  absl::node_hash_map<hhds::Node_class, Wire> wires;
+  // The pin and the bit of it that bit `i` of `pin` is after all wires. No pin is a zero.
+  const auto behind_wires = [&](hhds::Pin_class pin, int i) -> std::pair<hhds::Pin_class, int> {
+    while (!pin.is_invalid() && !pin.is_const()) {
+      const auto at = wires.find(pin.get_master_node());
+      if (at == wires.end()) {
+        break;
+      }
+      if (const int width = gu::bits_of(pin); width != 0 && i >= width) {
+        if (gu::is_unsign(pin)) {
+          return {};
+        }
+        i = width - 1;
+      }
+      const auto& wire = at->second;
+      pin = wire.from;
+      switch (wire.op) {
+        case Ntype_op::Get_mask:
+          if (i >= wire.hi - wire.lo) {
+            return {};
+          }
+          i += wire.lo;
+          break;
+        case Ntype_op::Set_mask:
+          if (i >= wire.lo && i < wire.hi) {
+            pin = wire.value;
+            i -= wire.lo;
+          }
+          break;
+        case Ntype_op::Sext: i = std::min(i, wire.lo); break;
+        case Ntype_op::SRA : i += wire.lo; break;
+        case Ntype_op::SHL:
+          if (i < wire.lo) {
+            return {};
+          }
+          i -= wire.lo;
+          break;
+        default: {
+          const auto lane = std::ranges::partition_point(wire.lanes, [&](const auto& l) { return l.offset > i; });
+          if (lane == wire.lanes.end() || i >= lane->offset + lane->width) {
+            return {};
+          }
+          pin = lane->value;
+          i -= lane->offset;
+        }
+      }
+    }
+    return {pin, i};
+  };
   // Recognized integrated clock gates (see "integrated clock gates" below):
   // the latch/AND nodes they absorb, gate output -> Region_blast::icgs index
   // (the gated clock is a PI of the mapped logic, read back from the cell),
@@ -818,6 +879,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       slots[eff] = net;
       all_pi_order.push_back({Pi_kind::region_input, pi_order.size()});
       pi_order.emplace_back(pi, eff);
+      return net;
+    }
+    if (wires.contains(drv.get_master_node())) {
+      const auto [from, bit] = behind_wires(drv, eff);
+      const auto net = abc_bit(from, bit);
+      slots[eff] = net;
       return net;
     }
     if (auto it = bbox_output_index.find(drv); it != bbox_output_index.end()) {
@@ -1285,19 +1352,15 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // Get_mask/Set_mask at the mapper boundary. pass.opentimer's pin tracker
   // understands both operations, so timing identity is preserved bit-for-bit.
   // Width at or above which a pure-wiring cell (Concat / constant-control
-  // slice, pack, shift, sext) is kept as a NATIVE boundary instead of being
-  // bit-blasted. Below it the bit-level cone is both cheaper and better
-  // (constant lanes reach ABC, and a one-bit boundary net does not acquire
+  // slice, pack, shift, sext) is kept as a NATIVE bus for the outputs and the
+  // native cells that take all of it, instead of being bit-blasted. Below it
+  // the bit-level cone is cheaper (a one-bit boundary net does not acquire
   // hundreds of dead mapped-cell loads); above it, materializing one ABC
   // PI/PO per bit is pathological (Backend carries megabit-scale slice/pack
   // colors). Native reconstruction is the scalability escape hatch for
   // genuinely wide buses, not the default representation for ordinary structs.
-  constexpr int kNativeWiringBits = 4096;
+  const int native_wiring_bits = options.native_wiring_bits;
 
-  // Native boundary nodes. Most are zero-delay packed wiring discovered below;
-  // a structurally cyclic combinational remainder is added after the wiring
-  // scan because ABC itself only accepts acyclic Boolean networks.
-  absl::flat_hash_set<hhds::Node_class> native_wiring;
   auto node_output_width = [](const hhds::Node_class& n) {
     int width = 0;
     for (const auto& out_pin : n.out_sorted_pins()) {  // widest driver pin; consumers do not matter
@@ -1328,8 +1391,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   for (const auto& n : rb.nodes) {
     const auto op = gu::type_op_of(n);
     const int width = node_output_width(n);
-    // Below kNativeWiringBits a wiring cell stays inside the bit-level cone.
-    bool wiring = op == Ntype_op::Concat && (width >= kNativeWiringBits || concat_has_overwide_lane(n));
+    // Below native_wiring_bits a wiring cell stays inside the bit-level cone.
+    bool wiring = op == Ntype_op::Concat && (width >= native_wiring_bits || concat_has_overwide_lane(n));
     // The control operand must be CONSTANT for the cell to be a bit rename.
     // A non-constant mask/position is real logic -- and, crucially, one the
     // bit-blast loop below REFUSES with a precise per-node diagnostic. Marking
@@ -1337,16 +1400,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // node its pin tracker also cannot model, turning a clean ABC refusal into a
     // fatal in a later pass.
     if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
-      wiring = width >= kNativeWiringBits && gu::bit_range(n).has_value();
+      wiring = width >= native_wiring_bits && gu::bit_range(n).has_value();
     } else if (op == Ntype_op::Sext || op == Ntype_op::SRA || op == Ntype_op::SHL) {
-      wiring = width >= kNativeWiringBits && const_operand(n, "b");
+      wiring = width >= native_wiring_bits && const_operand(n, "b");
     }
     if (wiring) {
       native_wiring.insert(n);
     }
   }
   for (const auto& n : rb.nodes) {
-    if (gu::type_op_of(n) != Ntype_op::Or || node_output_width(n) < kNativeWiringBits) {
+    if (gu::type_op_of(n) != Ntype_op::Or || node_output_width(n) < native_wiring_bits) {
       continue;
     }
     struct Span {
@@ -1451,7 +1514,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     const bool constant_shl = op == Ntype_op::SHL && gu::get_driver_of_sink_name(n, "b").is_const();
     // Constant outputs have no ordinary port-0 driver to materialize. Only
     // query node width after identifying a packed-wiring operation.
-    const bool wide_pack = (op == Ntype_op::Concat || op == Ntype_op::Set_mask) && node_output_width(n) >= kNativeWiringBits;
+    const bool wide_pack = (op == Ntype_op::Concat || op == Ntype_op::Set_mask) && node_output_width(n) >= native_wiring_bits;
     if (!region.contains(n) || (!constant_shl && !wide_pack)) {
       continue;
     }
@@ -1467,7 +1530,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       const auto parent = in_drv.get_master_node();
       const auto op = gu::type_op_of(parent);
-      if (!region.contains(parent) || node_output_width(parent) < kNativeWiringBits || (op != Ntype_op::Concat && op != Ntype_op::Set_mask)) {
+      if (!region.contains(parent) || node_output_width(parent) < native_wiring_bits || (op != Ntype_op::Concat && op != Ntype_op::Set_mask)) {
         continue;
       }
       if (native_wiring.insert(parent).second) {
@@ -1486,7 +1549,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // feedback. Kahn's unpeeled remainder includes the SCC plus any nodes whose
   // only schedule predecessor is that SCC; keeping the whole remainder native
   // is conservative and prevents an arbitrary edge choice from changing with
-  // traversal order.
+  // traversal order. Words that only seem to wait for themselves do not count:
+  // order_by_bits() finds the cycles between single bits.
   {
     std::vector<hhds::Node_class> comb;
     absl::flat_hash_set<hhds::Node_class> comb_set;
@@ -1532,16 +1596,14 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         }
       }
     }
+    std::vector<hhds::Node_class> cyclic_remainder;
     if (peeled != comb.size()) {
-      std::vector<hhds::Node_class> cyclic_remainder;
-      cyclic_remainder.reserve(comb.size() - peeled);
-      for (const auto& n : comb) {
-        if (indegree.at(n) != 0) {
-          cyclic_remainder.push_back(n);
-          native_wiring.insert(n);
-          native_comb_logic.insert(n);
-        }
-      }
+      std::erase_if(comb, [&](const auto& n) { return indegree.at(n) == 0; });
+      cyclic_remainder = order_by_bits(comb).cyclic;
+    }
+    if (!cyclic_remainder.empty()) {
+      native_wiring.insert(cyclic_remainder.begin(), cyclic_remainder.end());
+      native_comb_logic.insert(cyclic_remainder.begin(), cyclic_remainder.end());
       auto w = livehd::diag::warn(from_pass, "comb-loop-native", "unsupported");
       w.at(node_span(rb, cyclic_remainder.front()))
           .msg(
@@ -1558,6 +1620,46 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       w.emit();
     }
+  }
+  for (const auto& n : native_wiring) {
+    if (native_comb_logic.contains(n)) {
+      continue;
+    }
+    const auto op = gu::type_op_of(n);
+    Wire wire{.op = op, .from = {}, .value = {}, .lanes = {}};
+    if (op == Ntype_op::Concat) {
+      wire.lanes = gu::concat_lanes(n);
+      if (wire.lanes.empty() || !gu::concat_lane_violation(wire.lanes).empty()) {
+        continue;  // what its bits are, only the rebuilt cell tells
+      }
+    } else if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
+      const auto range = gu::bit_range(n);
+      if (!range) {
+        continue;
+      }
+      std::tie(wire.lo, wire.hi) = *range;
+      if (op == Ntype_op::Set_mask) {
+        wire.value = gu::get_driver_of_sink_name(n, "value");
+      }
+    } else if (op == Ntype_op::Sext || op == Ntype_op::SHL || op == Ntype_op::SRA) {
+      const auto by = gu::get_driver_of_sink_name(n, "b");
+      const int least = op == Ntype_op::Sext ? 1 : 0;  // a Sext tells how many bits it keeps
+      if (!by.is_const() || gu::const_of(by).has_unknowns() || gu::const_of(by).is_negative()) {
+        continue;
+      }
+      constexpr int kFar = 1 << 29;  // past every value
+      const auto amount = gu::const_of(by).is_just_i64() ? std::min<int64_t>(gu::const_of(by).to_just_i64(), kFar) : kFar;
+      if (amount < least) {
+        continue;
+      }
+      wire.lo = static_cast<int>(amount) - least;
+    } else {
+      continue;  // a pack of shifts
+    }
+    if (op != Ntype_op::Concat) {
+      wire.from = gu::get_driver_of_sink_name(n, "a");
+    }
+    wires.emplace(n, std::move(wire));
   }
 
   if (options.verbose) {
@@ -1783,6 +1885,40 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // The Latch sink pins a mapped latch owns (everything but `din`, which
   // crosses like any black-box input unless the reset folds into it).
   auto latch_owned_pin = [](const Latch_map& lm, hhds::Port_id pid) { return pid != Ntype::get_sink_pid(Ntype_op::Latch, "din") || lm.fold; };
+  const auto native_flop
+      = [&](const hhds::Node_class& n) { return gu::is_type_flop(n) && (!options.map_register || clk_demoted.contains(n) || reset_demoted.contains(n)); };
+  // The wires that an output or another native cell takes as a bus. The result needs no others: the logic of all their lanes
+  // would come with them.
+  absl::flat_hash_set<hhds::Node_class> buses;
+  {
+    std::vector<hhds::Node_class> found;
+    const auto take = [&](const hhds::Pin_class& driver) {
+      if (driver.is_invalid() || driver.is_const()) {
+        return;
+      }
+      if (const auto n = driver.get_master_node(); wires.contains(n) && buses.insert(n).second) {
+        found.push_back(n);
+      }
+    };
+    const auto take_inputs = [&](const hhds::Node_class& n) {
+      for (const auto& sink : n.inp_sorted_pins()) {
+        std::ranges::for_each(sink.get_driver_pins(), take);
+      }
+    };
+    std::ranges::for_each(region_output_pins, take);
+    for (const auto& n : rb.nodes) {
+      const auto op = gu::type_op_of(n);
+      if (!wires.contains(n) && !gu::is_property_marker(n)
+          && (op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Clock_cell || op == Ntype_op::Latch || native_flop(n)
+              || native_wiring.contains(n))) {
+        take_inputs(n);
+      }
+    }
+    for (size_t i = 0; i < found.size(); ++i) {
+      const auto n = found[i];  // the list grows
+      take_inputs(n);
+    }
+  }
 
   for (const auto& n : rb.nodes) {
     auto op = gu::type_op_of(n);
@@ -1812,7 +1948,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // are excluded from the boundary set there — EXCEPT registers demoted for a
     // region-internal clock or an asynchronous reset, which take this boundary
     // path.
-    bool flop_boundary = gu::is_type_flop(n) && (!options.map_register || clk_demoted.contains(n) || reset_demoted.contains(n));
+    const bool flop_boundary = native_flop(n);
     // A LATCH is a boundary in BOTH modes, unconditionally.
     // TERMINOLOGY TRAP: an ABC/AIGER "latch" is an edge-triggered unit-delay
     // register on an implicit global clock, NOT a level-sensitive latch — and
@@ -1823,7 +1959,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // POs, exactly like a Sub/Memory. Before this, a Latch matched none of the
     // cases below and fell into the bit-blast loop, aborting the whole region.
     const bool latch_boundary = op == Ntype_op::Latch;
-    if (op != Ntype_op::Sub && op != Ntype_op::Memory && op != Ntype_op::Clock_cell && !flop_boundary && !latch_boundary && !native_wiring.contains(n)) {
+    const bool wire = wires.contains(n);
+    if (wire ? !buses.contains(n)
+             : op != Ntype_op::Sub && op != Ntype_op::Memory && op != Ntype_op::Clock_cell && !flop_boundary && !latch_boundary && !native_wiring.contains(n)) {
       continue;
     }
     Bbox bb;
@@ -1864,9 +2002,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // A one-node native boundary has no combinational consumer inside this
       // region. Its output can reconnect straight to the region output; making
       // one ABC PI/PO buffer per bit is pure overhead (Rob has 20k--42k-bit
-      // register-only regions).
+      // register-only regions). The same holds for a bus from one boundary to another.
       bool needs_abc = rb.nodes.size() != 1 && !native_wiring.contains(n);
-      if (!needs_abc) {
+      if (!needs_abc && !wire) {
         for (const auto& e : op_pin.out_edges()) {
           const auto sink_node = e.sink.get_master_node();
           if (region.contains(sink_node) && !native_wiring.contains(sink_node)) {
@@ -1887,10 +2025,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       int oi = static_cast<int>(bb.outs.size());
       bb.outs.push_back({op_pin, pid, w, !gu::is_unsign(op_pin), needs_abc});
-      if (!needs_abc) {
-        continue;  // boundary-to-boundary bus reconnects natively on read-back
+      if (!wire) {  // the bits of a wire are those behind it
+        bbox_output_index.emplace(op_pin, Bbox_output_origin{bb_idx, oi});
       }
-      bbox_output_index.emplace(op_pin, Bbox_output_origin{bb_idx, oi});
     }
     // inputs: const-driven recreated directly; comb-driven cut as POs. Any pin
     // driven straight by a region input is reconnected natively instead: there
@@ -1969,15 +2106,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // comb operand is a constant, a region input, a seeded boundary, or an
   // earlier-blasted node. A repeated whole-pending-list fixpoint is quadratic
   // on reverse-ordered cones (Rob has 12k-node regions); the queue visits every
-  // dependency once. A stuck remainder (a genuine node-level cycle or broken
-  // boundary) is appended in traversal order so abc_bit's unmaterialized-driver
-  // diagnostic pinpoints the const0 reads.
-  std::vector<hhds::Node_class> blast_order;
+  // dependency once. Words that wait for each other follow bit by bit. A stuck
+  // remainder (a genuine cycle or broken boundary) is appended in traversal
+  // order so abc_bit's unmaterialized-driver diagnostic pinpoints the const0
+  // reads.
+  std::vector<Build_step> blast_order;
   {
     std::vector<hhds::Node_class> pending;
     for (const auto& n : rb.nodes) {
       auto op = gu::type_op_of(n);
-      if (op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Clock_cell || native_wiring.contains(n)) {
+      if (op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Clock_cell || (native_wiring.contains(n) && !wires.contains(n))) {
         continue;  // native boundary -- never eagerly bit-blasted
       }
       if (gu::is_type_flop(n)) {
@@ -2033,11 +2171,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     for (size_t head = 0; head < queue.size(); ++head) {
       const auto n = queue[head];
       ++scheduled_count;
-      // Concat has no Boolean logic. Keep it in this dependency queue so all
+      // Wiring has no Boolean logic. Keep it in this dependency queue so all
       // lane producers precede its consumers, but resolve only demanded bits
       // through abc_bit instead of eagerly copying every bit of every lane.
-      if (gu::type_op_of(n) != Ntype_op::Concat) {
-        blast_order.push_back(n);
+      if (gu::type_op_of(n) != Ntype_op::Concat && !wires.contains(n)) {
+        blast_order.push_back({n});
       }
       absl::flat_hash_set<hhds::Pin_class> produced;
       for (const auto& out_pin : n.out_sorted_pins()) {  // what this node PRODUCES: its driver pins
@@ -2068,7 +2206,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           stuck.push_back(n);
         }
       }
-      if (options.verbose) {
+      auto by_bits = order_by_bits(stuck);
+      std::ranges::copy_if(by_bits.steps, std::back_inserter(blast_order), [](const auto& step) { return gu::type_op_of(step.node) != Ntype_op::Concat; });
+      stuck = std::move(by_bits.cyclic);
+      if (options.verbose && !stuck.empty()) {
         std::print("[pass.abc] region '{}': scheduler stuck with {} node(s); unresolved dependencies:\n", rb.module_name, stuck.size());
         size_t shown = 0;
         for (const auto& n : stuck) {
@@ -2092,8 +2233,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         std::fflush(stdout);
       }
       for (const auto& n : stuck) {
-        if (gu::type_op_of(n) != Ntype_op::Concat) {
-          blast_order.push_back(n);
+        if (gu::type_op_of(n) != Ntype_op::Concat && !wires.contains(n)) {
+          blast_order.push_back({n});
         }
       }
     }
@@ -2142,7 +2283,13 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     return out_bits;
   };
   Region_view<Lid> view;
-  view.index_propagates(blast_order);
+  std::vector<hhds::Node_class> words;
+  for (const auto& [n, bit] : blast_order) {
+    if (bit < 0) {
+      words.push_back(n);
+    }
+  }
+  view.index_propagates(words);
   view.width = built_bits;
   view.observed = [&](const hhds::Pin_class& pin) { return region_output_pins.contains(pin) || native_wiring.contains(pin.get_master_node()); };
   // A local high slice used solely as a zero test observes one predicate.
@@ -2191,7 +2338,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     return range->first;
   };
 
-  for (const auto& n : blast_order) {
+  for (const auto& [n, bit] : blast_order) {
     if (options.verbose && blasted != 0 && blasted % 1000 == 0) {
       std::print("[pass.abc] region '{}': blast {}/{} before {} at {:.0f} ms\n", rb.module_name, blasted, blast_total, Ntype::get_name(gu::type_op_of(n)),
                  since());
@@ -2205,8 +2352,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     auto op = gu::type_op_of(n);
     auto out_pin = n.create_driver_pin(0);
-    const int out_bits = built_bits(n);
     auto& slots = bitnet[out_pin];
+    if (bit >= 0) {
+      blast_comb(n, bit + 1, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin), nullptr, bit);
+      continue;
+    }
+    const int out_bits = built_bits(n);
     if (op == Ntype_op::Mult && options.auto_product_test && out_bits >= gu::real_width(out_pin) && !n.attr(livehd::attrs::synth_policy).has()) {
       if (const auto cut = overflow_test(out_pin)) {
         std::vector<hhds::Pin_class> operands;
@@ -2246,8 +2397,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           continue;
         }
         auto& target = bitnet[output];
-        for (int bit = 0; bit < std::max(1, gu::bits_of(output)); ++bit) {
-          target[bit] = slots.at(bit);
+        for (int b = 0; b < std::max(1, gu::bits_of(output)); ++b) {
+          target[b] = slots.at(b);
         }
       }
     }

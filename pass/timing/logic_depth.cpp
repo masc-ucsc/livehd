@@ -6,6 +6,8 @@
 #include <numeric>
 #include <tuple>
 
+#include "core/critical_path.hpp"
+
 namespace livehd::timing::fast {
 namespace {
 uint32_t driver(const Netlist& net, uint32_t pin) {
@@ -217,6 +219,7 @@ bool prefer_depth(const Depth_score& base, const Depth_score& trial, uint32_t li
     return reject("fanout violation");
   }
   constexpr double eps = 1e-4;
+  constexpr double small_loss = .002;  // of the delay of the path to the endpoint
   double losses = 0;
   std::string losing;
   for (const auto& [name, old] : base.endpoints) {
@@ -230,7 +233,7 @@ bool prefer_depth(const Depth_score& base, const Depth_score& trial, uint32_t li
     }
     if (old.setup && *now.setup + eps < std::min<double>(*old.setup, guard * old.budget)) {
       const double loss = *old.setup - *now.setup;
-      if (!relax || *old.setup >= 0 || *old.setup <= base.wns + eps || loss > std::min(1., .002 * old.budget) + eps) {
+      if (!relax || *old.setup >= 0 || *old.setup <= base.wns + eps || loss > small_loss * critical_path_delay(old.budget, *old.setup) + eps) {
         return reject(std::format("setup at {} {:.3f} -> {:.3f} ps", name, *old.setup, *now.setup));
       }
       losses += loss;

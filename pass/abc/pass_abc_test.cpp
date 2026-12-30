@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "abc_map.hpp"
+#include "affine_amount.hpp"
 #include "color_common.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
@@ -464,6 +465,74 @@ TEST(WareModule, ColorNamesTheModuleOnlyWithSectionOptions) {
   {
     hhds::GraphLibrary lib;
     EXPECT_EQ(build(lib, {}, R"({"params":{},"region_opts":{"9":{"adder":"cla"}}})").size(), 2u);
+  }
+}
+
+// `1 << (index*5 + 4)` is one bit of every word of an array. As modules the product and the sum would leave the shift with an
+// amount it knows nothing about; they stay in place for it, and only what else reads the sum gets the module. The source
+// can still ask for one.
+TEST(WareModule, AWordSelectKeepsItsAmount) {
+  enum class Flow { shared, direct, asked };
+  for (const auto flow : {Flow::shared, Flow::direct, Flow::asked}) {
+    for (const bool read : {false, true}) {
+      hhds::GraphLibrary lib;
+      auto io = lib.create_io("top");
+      io->add_input("index", 1);
+      io->set_bits("index", 6);
+      io->set_unsign("index", true);
+      io->add_output("select", 2);
+      io->set_bits("select", 320);
+      io->set_unsign("select", true);
+      if (read) {
+        io->add_output("sum", 3);
+        io->set_bits("sum", 9);
+        io->set_unsign("sum", true);
+      }
+      auto g = io->create_graph();
+      auto index = g->get_input_pin("index");
+      gu::set_ubits(index, 6);
+      const auto cell = [&](Ntype_op op, const hhds::Pin_class& a, const char* second, const hhds::Pin_class& b, int bits) {
+        auto node = gu::create_typed_node(*g, op);
+        a.connect_sink(gu::setup_sink_pid(node, 0));
+        b.connect_sink(node.create_sink_pin(op == Ntype_op::SHL ? Ntype::get_sink_pid(op, second) : 2));
+        auto y = node.create_driver_pin(0);
+        gu::set_ubits(y, bits);
+        return y;
+      };
+      const auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
+      const auto product = cell(Ntype_op::Mult, index, "", constant(5), 9);
+      const auto sum = cell(Ntype_op::Sum, product, "", constant(4), 9);
+      const auto select = cell(Ntype_op::SHL, constant(1), "b", sum, 320);
+      select.connect_sink(g->get_output_pin("select"));
+      if (read) {
+        sum.connect_sink(g->get_output_pin("sum"));
+      }
+      ASSERT_TRUE(livehd::synth::affine_chain(sum));
+
+      livehd::synth::Direct_arithmetic accept;
+      if (flow != Flow::shared) {
+        accept = [flow](const hhds::Node_class& node) -> std::optional<livehd::synth::Direct_ware> {
+          if (gu::type_op_of(node) != Ntype_op::Sum) {
+            return std::nullopt;
+          }
+          return livehd::synth::Direct_ware{.recipe = "ripple", .source = true, .asked = flow == Flow::asked};
+        };
+      }
+      const auto modules = livehd::synth::build_ware_modules({g}, {}, accept);
+      EXPECT_EQ(modules.size(), read || flow == Flow::asked ? 1u : 0u);
+      const auto chain = livehd::synth::affine_chain(gu::get_driver_of_sink_name(select.get_master_node(), "b"));
+      ASSERT_EQ(chain.has_value(), flow != Flow::asked);
+      if (!chain) {
+        continue;
+      }
+      EXPECT_EQ(chain->index, index);
+      EXPECT_EQ(chain->scale, 5);
+      EXPECT_EQ(chain->bias, 4);
+      if (read) {
+        const auto driver = g->get_output_pin("sum").get_driver_pin();
+        EXPECT_EQ(gu::type_op_of(driver.get_master_node()), Ntype_op::Sub);
+      }
+    }
   }
 }
 

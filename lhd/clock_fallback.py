@@ -44,6 +44,18 @@ def finite(value):
     return value
 
 
+def delay_option(text):
+    """Check a delay as an option gives it: a percentage of the critical path delay (core/critical_path.hpp)."""
+    require(finite(float(text.removesuffix("%"))) >= 0, f"negative delay {text}")
+    return text
+
+
+def delay_ps(option, trial):
+    """The same delay in ps for the critical path of a trial."""
+    value, period, slack = float(option.removesuffix("%")), trial["period_ps"], trial["setup_ps"]
+    return value / 100 * (period - slack if slack < period else period)
+
+
 def full_proof(result):
     proof = result["lec"]
     require(proof["verdict"] == "proven-full" and proof["bounded"] is False, f"insufficient proof: {proof['verdict']}")
@@ -1049,7 +1061,7 @@ def compare_endpoint_views(trial, baseline):
     report = trial.get("pcrs_hold")
     require((report is not None) == ("pcrs_hold" in baseline), "changed PCRS hold policy")
     if report is not None:
-        require(report["margin_ps"] == baseline["pcrs_hold"]["margin_ps"], "changed PCRS hold margin")
+        require(report.get("percent") == baseline["pcrs_hold"].get("percent"), "changed PCRS hold margin policy")
     failed_pairs = set()
     hold_losses = []
     require(len(baseline["timing_views"]) == len(trial["timing_views"]) > 0, "changed timing view count")
@@ -1115,10 +1127,10 @@ def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
                     displacement = abs(value - reference[corner][edge])
                     if displacement > shift:
                         shift, pin = displacement, (name, corner, edge, donor)
-    trial.update(shift_ps=shift, shift_at=pin)
+    trial.update(shift_ps=shift, shift_at=pin, hold_reserve_ps=delay_ps(reserve, trial))
     if trial["setup_ps"] < 0 or trial["setup_tns_ps"] < 0:
         trial["reject"].append("setup")
-    if trial["hold_ps"] < reserve or trial["hold_tns_ps"] < 0:
+    if trial["hold_ps"] < trial["hold_reserve_ps"] or trial["hold_tns_ps"] < 0:
         trial["reject"].append("hold")
     compare_endpoint_views(trial, baseline)
     if shift > fraction * trial["period_ps"]:
@@ -1148,7 +1160,7 @@ def search_options(binary, args):
     settings = {}
     for flag in args.set:
         key, sep, value = flag.partition("=")
-        require(key and sep and (value or key == "synth.rcx_rules"), f"expected KEY=VALUE, got {flag}")
+        require(key and sep and (value or key in ("synth.rcx_rules", "synth.clock.tree.cells")), f"expected KEY=VALUE, got {flag}")
         settings[key] = value
     disabled = settings.get(prefix + "optional_gates") == "false"
     for key, default in defaults.items():
@@ -1157,8 +1169,8 @@ def search_options(binary, args):
         if name == "pass_limit":
             require(not value or value.isdecimal(), f"expected integer for {key}")
             value = int(value) if value else None
-        elif name == "hold_ps":
-            value = finite(float(value))
+        elif name == "hold_percent":
+            value = delay_option(value)
         elif name == "fixed_flops":
             value = Path(value) if value else None
         elif name == "optional_gates" and value == "auto":
@@ -1184,7 +1196,7 @@ class Search:
             "commands": [],
             "schema_version": 1,
             "top": args.top,
-            "hold_ps": args.hold_ps,
+            "hold_percent": args.hold_percent,
             "inputs": {},
             "trials": [],
             "selected": None,
@@ -1261,6 +1273,7 @@ class Search:
             "synth.fanout.max",
             "synth.fanout.reset_max",
             "synth.fanout.clock_max",
+            "synth.fanout.deadline",
             "synth.backsynth.clock_balance",
             "pass.bsyn.topology",
             "synth.backsynth.replay",
@@ -1269,14 +1282,20 @@ class Search:
             "synth.backsynth.max_area",
             "synth.backsynth.virtual_buffers",
             "synth.backsynth.delay_exponent",
+            "synth.timing.local_sizing",
+            "synth.timing.fast_candidates",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.rcx",
             "synth.clock.tree.incremental_trials",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
+            "synth.clock.tree.bypass_buffers",
+            "synth.clock.tree.cells",
+            "synth.clock.tree.fast_trunk",
+            "synth.clock.tree.window_split",
             "synth.clock.tree.leaf_drive_steps",
             "synth.clock.tree.skew_period_fraction",
-            "synth.clock.tree.skew_hold_margin_ps",
+            "synth.clock.tree.skew_hold_margin_percent",
             "synth.clock.gate_min_bits",
             "synth.clock.tree.leaf_pull",
             "synth.covers",
@@ -1285,12 +1304,18 @@ class Search:
             "synth.place.iterations",
             "synth.place.grid.density",
             "synth.place.utilization",
+            "synth.place.core_margin_tracks",
             "synth.place.legroute.plan.dense",
+            "synth.place.meet_limits",
+            "synth.place.path_size",
+            "synth.place.recover_area",
             "synth.place.pcrs.reset_pipeline",
             "synth.dr.hold_keep_wns",
             "synth.dr.hold_max_area_frac",
-            "synth.dr.hold_setup_margin_ps",
-            "synth.dr.hold_target_ps",
+            "synth.dr.hold_setup_margin_percent",
+            "synth.dr.hold_setup_tolerance_percent",
+            "synth.dr.hold_min_gain_percent",
+            "synth.dr.hold_target_percent",
         }
         for key, value in self.args.settings.items():
             if key in {"lhd.jobs", "lhd.ram_max_gb", "lhd.incremental", "compile.aegraph.rules_disable"}:
@@ -1312,9 +1337,9 @@ class Search:
         wire = self.settings.get("synth.wire_rc", "auto")
         if wire not in ("auto", "0") and "," not in wire:
             self.settings["synth.wire_rc"] = self.snapshot(wire)
-        for key in ("synth.dr.hold_target_ps", "synth.dr.hold_setup_margin_ps"):
+        for key in ("synth.dr.hold_target_percent", "synth.dr.hold_setup_margin_percent"):
             if key in self.settings:
-                value = finite(float(self.settings[key]))
+                value = finite(float(self.settings[key].removesuffix("%")))
                 require(value >= 0, f"negative {key}")
                 self.settings[key] = str(value)
         if self.args.plan_first:
@@ -1367,10 +1392,10 @@ class Search:
             self.copy_limit == 1 or int(self.settings["synth.clock.tree.gated_leaves"]) > 0, "enable gated leaves to copy gates"
         )
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
-        require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
-        self.hold_margin = self.settings.get("synth.clock.tree.skew_hold_margin_ps")
+        require(0 <= self.fraction <= 1, "invalid clock bound")
+        self.hold_margin = self.settings.get("synth.clock.tree.skew_hold_margin_percent")
         if self.hold_margin not in (None, "auto"):
-            self.hold_margin = finite(float(self.hold_margin))
+            self.hold_margin = finite(float(self.hold_margin.removesuffix("%")))
             require(self.hold_margin >= 0, "negative PCRS hold margin")
         self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf, feedback=self.args.feedback)
         # Resolve the same mapping corner as synthesis, including lists in
@@ -1520,9 +1545,13 @@ class Search:
         trial["donor_groups"] = max((p["donor_groups"] for p in tree["gate_partition_trials"]), default=0)
         if self.hold_margin is not None:
             margin = finite(tree["useful_skew"]["hold_margin_ps"])
-            require(margin >= 0 and self.hold_margin in ("auto", margin), "invalid PCRS hold margin")
-            require(margin == self.report.setdefault("pcrs_hold_margin_ps", margin), "changed PCRS hold margin")
-            trial["pcrs_hold"] = {"margin_ps": margin}
+            require(margin >= 0, "invalid PCRS hold margin")
+            if self.hold_margin == "auto":
+                require(margin == self.report.setdefault("pcrs_hold_margin_ps", margin), "changed PCRS hold margin")
+            else:
+                path = finite(tree["useful_skew"]["reference_path_ps"])
+                require(math.isclose(margin, self.hold_margin / 100 * path), "invalid PCRS hold margin")
+            trial["pcrs_hold"] = {"margin_ps": margin, "percent": self.hold_margin}
 
     def verify_route(self, folder, trial):
         # Reopen the exported geometry, including data and reset nets. The
@@ -1603,7 +1632,7 @@ class Search:
                 trial["audit_sha256"] = hashlib.sha256(audit).hexdigest()
                 if self.baseline is None:
                     self.baseline, self.original = trial, arrivals
-                assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
+                assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_percent)
                 trial["risks"], trial["reject"] = trial["reject"], []
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
                 return trial
@@ -1681,7 +1710,7 @@ class Search:
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
                 require(not trial["controls"], "remaining gate on ungated path")
-            qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
+            qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_percent)
             self.verify_route(folder, trial)
             trial["sha256"] = artifact_hashes(folder)
             for name, sha in timed_files.items():

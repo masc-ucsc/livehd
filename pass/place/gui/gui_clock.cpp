@@ -1088,10 +1088,11 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
   }
   if (op == "option") {
     // The scalar knobs of the tree build. File-valued inputs are written from the staged decisions at apply.
-    static const std::set<std::string> knobs{"balance",          "source_fork",       "leaf_fanout",          "leaf_radius_um",      "max_slew_ps",
-                                             "leaf_drive_steps", "skew_rounds",       "skew_period_fraction", "skew_hold_margin_ps", "hold_area_um2",
-                                             "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",   "gate_raise_trials",
-                                             "windows"};
+    static const std::set<std::string> knobs{"balance",          "windows",          "window_split",      "window_hold_loss",     "cells",
+                                             "fast_trunk",       "bypass_buffers",   "source_fork",       "leaf_fanout",          "leaf_radius_tracks",
+                                             "max_slew_percent",      "leaf_drive_steps", "skew_rounds",       "skew_period_fraction", "skew_hold_margin_percent",
+                                             "hold_area_inverters",    "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",
+                                             "gate_raise_trials"};
     auto key = string_of(request, "key");
     for (const char* prefix : {"synth.clock.tree.", "clock.tree.", "tree."}) {
       if (key.starts_with(prefix)) {

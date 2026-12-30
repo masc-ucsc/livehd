@@ -60,54 +60,91 @@ TEST(LhdFake2n, AnchorBothSiteFamilies) {
   }
 }
 
-// Legal sites for a whole frame: fixed cells stay, logic keeps out of the margin of a macro, and a repeater that the global router stood
-// in the margin stays there, except next to the macro.
-TEST(LhdFake2n, SeatsAFrameAroundAMacro) {
+// The base frame with a macro of 480 x 672, which other cells keep their distance from. `cells` is the DEF from the number of components on.
+rt::Frame frame_with_macro(const std::string& cells) {
   auto def = [] {
     std::ifstream in(root("base") + "lane.def");
     return std::string(std::istreambuf_iterator<char>(in), {});
   }();
   const auto first = def.find("COMPONENTS 5"), last = def.find("END DESIGN");
-  ASSERT_NE(first, std::string::npos);
-  def.replace(first, last - first,
-              "COMPONENTS 7 ;\n"
-              "- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n"
-              "- flop FD + FIXED ( 0 336 ) N ;\n"
-              "- repeater B17 + PLACED ( 1500 510 ) N ;\n"
-              "- close B17 + PLACED ( 1800 660 ) N ;\n"
-              "- left I32 + PLACED ( 1340 340 ) N ;\n"
-              "- right I32 + PLACED ( 1342 340 ) N ;\n"
-              "- under I32 + PLACED ( 100 330 ) N ;\n"
-              "END COMPONENTS\nNETS 0 ;\nEND NETS\n");
+  EXPECT_NE(first, std::string::npos);
+  def.replace(first, last - first, "COMPONENTS " + cells);
   rt::Frame frame;
   frame.lefs = lefs("base");
   frame.lefs.push_back(testing::TempDir() + "/block.lef");
   std::ofstream(frame.lefs.back()) << "VERSION 5.8 ;\nMACRO BLOCK1\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.480 BY 0.672 ;\nEND BLOCK1\nEND LIBRARY\n";
   frame.input_def = testing::TempDir() + "/seats.def";
   std::ofstream(frame.input_def) << def;
+  return frame;
+}
+using Seat = std::pair<int64_t, int64_t>;
+std::map<std::string, Seat> seats(const ph::Floorplan& fp) {
+  std::map<std::string, Seat> at;
+  for (const auto& c : fp.components) {
+    at[c.name.str()] = {c.place.x, c.place.y};
+  }
+  return at;
+}
+
+// Legal sites for a whole frame: fixed cells stay, logic keeps out of the margin of a macro, and a repeater that the global router stood
+// in the margin stays there, also right beside the macro.
+TEST(LhdFake2n, SeatsAFrameAroundAMacro) {
+  const auto frame = frame_with_macro(
+      "7 ;\n"
+      "- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n"
+      "- flop FD + FIXED ( 0 336 ) N ;\n"
+      "- repeater B17 + PLACED ( 1500 510 ) N ;\n"
+      "- close B17 + PLACED ( 1800 660 ) N ;\n"
+      "- left I32 + PLACED ( 1340 340 ) N ;\n"
+      "- right I32 + PLACED ( 1342 340 ) N ;\n"
+      "- under I32 + PLACED ( 100 330 ) N ;\n"
+      "END COMPONENTS\nNETS 0 ;\nEND NETS\n");
   auto settings = rt::parse_settings({"--prelegal", "--macro-halo", "480,336"});
   ph::Floorplan legal;
   const auto stats = rt::legalize_frame(frame, settings, legal);
   EXPECT_EQ(stats.at("legalize_only_settled"), 5);
   EXPECT_EQ(stats.at("legalize_only_unsettled"), 0);
-  std::map<std::string, std::pair<int64_t, int64_t>> at;
-  for (const auto& c : legal.components) {
-    at[c.name.str()] = {c.place.x, c.place.y};
-  }
+  auto at = seats(legal);
   EXPECT_EQ(at.size(), 7u);
-  using Seat = std::pair<int64_t, int64_t>;
   EXPECT_EQ(at["flop"], Seat(0, 336));
   EXPECT_EQ(at["repeater"], Seat(1488, 504));
-  EXPECT_EQ(at["close"], Seat(1632, 672));  // the quarter of the margin next to the macro starts at 1776
+  EXPECT_EQ(at["close"], Seat(1776, 672));  // right beside the macro
   EXPECT_EQ(at["left"], Seat(1248, 336));   // the margin starts at 1440
   EXPECT_EQ(at["right"], Seat(1344, 336));
   EXPECT_EQ(at["under"], Seat(96, 168)) << "the flop stands in its row";
-  // Without a margin around macros the row decides alone.
+  // The margins that a plan opened are rows like any other, just as without a margin around macros.
+  settings.open_margins = true;
+  rt::legalize_frame(frame, settings, legal);
+  at = seats(legal);
+  EXPECT_EQ(at["left"], Seat(1296, 336));
+  EXPECT_EQ(at["right"], Seat(1392, 336));
+  settings.open_margins = false;
   settings.macro_halo_x = settings.macro_halo_y = 0;
   rt::legalize_frame(frame, settings, legal);
-  for (const auto& c : legal.components) {
-    if (c.name.str() == "right") {
-      EXPECT_EQ(c.place.x, 1392);
+  EXPECT_EQ(seats(legal), at);
+}
+
+// Three flops wished on one place in front of the margin: none of them takes a site in it, whether or not their net is a clock.
+TEST(LhdFake2n, ClockedCellsKeepOutOfAClosedMargin) {
+  for (const std::string use : {"SIGNAL", "CLOCK"}) {
+    SCOPED_TRACE(use);
+    const auto frame = frame_with_macro(
+        "5 ;\n"
+        "- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n"
+        "- drv B17 + PLACED ( 100 510 ) N ;\n"
+        "- f0 FD + PLACED ( 1040 510 ) N ;\n"
+        "- f1 FD + PLACED ( 1042 510 ) N ;\n"
+        "- f2 FD + PLACED ( 1044 510 ) N ;\n"
+        "END COMPONENTS\nNETS 1 ;\n- ck ( drv Y ) ( f0 K ) ( f1 K ) ( f2 K ) + USE "
+        + use + " ;\nEND NETS\n");
+    ph::Floorplan legal;
+    const auto stats = rt::legalize_frame(frame, rt::parse_settings({"--prelegal", "--macro-halo", "480,336"}), legal);
+    EXPECT_EQ(stats.at("legalize_only_unsettled"), 0);
+    const auto width = std::llround(ph::read_lef(frame.lefs).macros.at("FD").width * legal.dbu);
+    for (const auto& c : legal.components) {
+      if (c.macro.str() == "FD") {
+        EXPECT_LE(c.place.x + width, 1440) << c.name.str();
+      }
     }
   }
 }
@@ -313,26 +350,68 @@ TEST(LhdFake2n, SeatsKeepThePinsReachable) {
   EXPECT_FALSE(at.y == 504 && at.x + 96 > 768 && at.x < 1344) << at.x << ' ' << at.y;
 }
 
+// A macro with a margin of 480 at its sides, and one cell to seat. Free are only the sites of the margin and, if `far`, the end of the top row.
+class Margin_frame {
+public:
+  Margin_frame(const std::string& cell, int64_t wish, bool far, bool drives_clock = false) : cell_(cell) {
+    std::string cells;
+    int n = 2;
+    for (int r = 0; r < 8; ++r) {
+      for (int x = 0; x + 96 <= 3840; x += 96) {
+        const bool beside = (r == 2 || r == 3) && x + 96 > 1440 && x < 2880;
+        if (!beside && !(far && r == 7 && x >= 3456)) {
+          cells += "- f" + std::to_string(n++) + " I32 + FIXED ( " + std::to_string(x) + ' ' + std::to_string(r * 168) + (r % 2 ? " ) FS ;\n" : " ) N ;\n");
+        }
+      }
+    }
+    frame_ = lane_frame("margin", "COMPONENTS " + std::to_string(n) + " ;\n- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n- " + cell + " I32 + PLACED ( "
+                                      + std::to_string(wish) + " 336 ) N ;\n" + cells + "END COMPONENTS\n"
+                                      + (drives_clock ? "NETS 1 ;\n- ck ( " + cell + " Y ) ( f2 A ) + USE CLOCK ;\nEND NETS\n" : "NETS 0 ;\nEND NETS\n"));
+    frame_.lefs.push_back(testing::TempDir() + "/margin_block.lef");
+    std::ofstream(frame_.lefs.back()) << "VERSION 5.8 ;\nMACRO BLOCK1\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.480 BY 0.336 ;\nEND BLOCK1\nEND LIBRARY\n";
+  }
+  // Its place, when it has to have a site or has to stay without one.
+  std::pair<int64_t, int64_t> seat(bool open, bool found = true) {
+    auto settings = rt::parse_settings({"--prelegal", "--macro-halo", "480,0"});
+    settings.open_margins = open;
+    ph::Floorplan legal;
+    EXPECT_EQ(rt::legalize_frame(frame_, settings, legal).at("legalize_only_unsettled"), found ? 0 : 1);
+    const auto& place = std::ranges::find_if(legal.components, [&](const ph::Component& c) { return c.name.str() == cell_; })->place;
+    return {place.x, place.y};
+  }
+
+private:
+  std::string cell_;
+  rt::Frame frame_;
+};
+
 // No free site outside the margin of a macro: a logic cell keeps its position instead of a site in the margin.
 TEST(LhdFake2n, LogicWithoutASeatStaysOutOfMargins) {
-  std::string cells;
-  int n = 2;
-  for (int r = 0; r < 8; ++r) {
-    for (int x = 0; x + 96 <= 3840; x += 96) {
-      const bool open = (r == 2 || r == 3) && x + 96 > 1440 && x < 2880;  // the macro and its margin
-      if (!open) {
-        cells += "- f" + std::to_string(n++) + " I32 + FIXED ( " + std::to_string(x) + ' ' + std::to_string(r * 168) + (r % 2 ? " ) FS ;\n" : " ) N ;\n");
+  Margin_frame frame("logic", 480, false);
+  EXPECT_EQ(frame.seat(false, false).first, 480);
+  // Only a plan that needed the margins gives it one of those sites.
+  const auto [x, y] = frame.seat(true);
+  EXPECT_EQ(x, 1440);
+  EXPECT_TRUE(y == 336 || y == 504) << y;
+}
+
+// The margin of a macro sends a logic cell far away, also one that gates a clock, until a plan opens it. The repeaters and the cells of the
+// clock tree take its sites anyway.
+TEST(LhdFake2n, SeatsBesideAMargin) {
+  using Place = std::pair<int64_t, int64_t>;
+  const Place beside{1440, 336}, far{3456, 1176};
+  for (const bool drives_clock : {false, true}) {
+    for (const auto* name : {"logic", "__gr_buffer_1_1", "u.__pcrs_buf_1"}) {
+      SCOPED_TRACE(std::string(name) + (drives_clock ? " drives a clock" : ""));
+      Margin_frame frame(name, 1344, true, drives_clock);
+      EXPECT_EQ(frame.seat(false), std::string_view(name) == "logic" ? far : beside);
+      EXPECT_EQ(frame.seat(true), beside);
+      for (const int64_t wish : {480, 1344, 1440}) {  // no other site is free: the late cells find one from everywhere
+        if (std::string_view(name) != "logic") {
+          EXPECT_GE(Margin_frame(name, wish, false, drives_clock).seat(false).first, 1440) << wish;
+        }
       }
     }
   }
-  auto frame = lane_frame("margin", "COMPONENTS " + std::to_string(n) + " ;\n- macro BLOCK1 + FIXED ( 1920 336 ) N ;\n- logic I32 + PLACED ( 480 336 ) N ;\n"
-                                        + cells + "END COMPONENTS\nNETS 0 ;\nEND NETS\n");
-  frame.lefs.push_back(testing::TempDir() + "/margin_block.lef");
-  std::ofstream(frame.lefs.back()) << "VERSION 5.8 ;\nMACRO BLOCK1\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 0.480 BY 0.336 ;\nEND BLOCK1\nEND LIBRARY\n";
-  ph::Floorplan legal;
-  const auto stats = rt::legalize_frame(frame, rt::parse_settings({"--prelegal", "--macro-halo", "480,0"}), legal);
-  EXPECT_EQ(stats.at("legalize_only_unsettled"), 1);
-  const auto logic = std::ranges::find_if(legal.components, [](const ph::Component& c) { return c.name.str() == "logic"; });
-  EXPECT_EQ(logic->place.x, 480);
 }
 }  // namespace

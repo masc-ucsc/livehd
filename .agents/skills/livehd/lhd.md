@@ -170,6 +170,32 @@ A contact change marks completed work stale on all incident chunks, including th
 
 For pre-CTS QoR comparisons, score the same connected full design with the same clocks, libraries and RC. Request `--set synth.place.snapshots=true` at init to obtain `synth/place/chunk-plan.def`. Use `lhd synth chunk score --workdir W` for assembled physical-pin HPWL and estimated setup WNS. It reads compact worker summaries, including frozen neighbors and die pins. Local worker HPWL includes virtual boundary contacts. Use `lhd synth chunk assemble --workdir W` for the verified final position manifest. [Placement reference](../../../pass/place/README.md#color-and-macro-chunk-floorplan)
 
+### After a placement or route that failed
+
+A run with `--workdir W` leaves `W/place_difficulties.json`. A failed run names
+it at its end and says what the next run tries. Read the file before you
+change anything: `difficulties` names the crowded places, the macros on both sides,
+what they need and what they have. The one with the largest `excess` matters
+most, and only those with `"status": "open"` still count. `adjustments` lists
+what was tried and what it did.
+
+- Repeat the same command to let the flow try its next proposal. A warning says
+  when nothing is left to try.
+- An `active` entry stays until you switch it off, also after a change of the
+  design.
+- To try your own idea, add an entry to `adjustments` with `"source": "agent"`,
+  `"status": "active"`, the `options` and a `reason`, then repeat the command.
+  One idea per run, so that its `result` means something. An option on the
+  command line wins over the file.
+- Set `status` to `off` for what should not be used again. Do not delete it:
+  the flow would propose it once more.
+- A channel between macros that the floorplan fixes cannot be widened by any
+  option. `short_um` says by how much to change the floorplan.
+- `--set synth.place.learn=off` ignores the file for one run.
+
+[pass/place/README.md](../../../pass/place/README.md#the-record-of-difficulties)
+has every field.
+
 ### Critical paths
 
 ```sh

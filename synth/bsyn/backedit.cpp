@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <limits>
 #include <set>
 
 #include "attr_carry.hpp"
+#include "attrs.hpp"
 #include "backcross.hpp"
 #include "cell.hpp"
 #include "hhds/attrs/name.hpp"
@@ -333,6 +335,21 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
       values.push_back(cut->outputs[i - r.variables]);
     }
   }
+  // A load that stays on the driver of a planned tree is there for its slack. What takes its place stays there too, or the edit would
+  // pay for the stages of the tree (Trial_session::place does the same).
+  std::vector<uint8_t> direct(cut->leaves.size() + cut->outputs.size());
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    const auto& names = cells.cells().type(edit.cone[i].gate).inputs;
+    for (size_t k = 0; k < names.size(); ++k) {
+      direct[cut->inputs[i][k]] |= nodes[i].get_sink_pin(names[k]).attr(attrs::tree_direct).has();
+    }
+  }
+  const auto read = [&](const Pin& from, const Pin& sink, unsigned value) {
+    from.connect_sink(sink);
+    if (value < direct.size() && value < r.available.size() && direct[value]) {
+      sink.attr(attrs::tree_direct).set();
+    }
+  };
   std::vector<Pin> moved;
   const auto old = cut->outputs.back();
   for (const auto& move : edit.move) {
@@ -403,20 +420,23 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
                                [](const auto& d, const auto& lane) { return d.bits == 1 && d.name == lane.output; })) {
       return false;
     }
-    const auto invert = [&](const Pin& from) {
+    constexpr auto fresh = std::numeric_limits<unsigned>::max();  // not a value of the cone
+    const auto invert = [&](const Pin& from, unsigned value) {
       auto stage = synth::declare_cell(library, cells.cells().type(edit.inverter));
       auto inverter = create(stage.io);
-      from.connect_sink(inverter.create_sink_pin(stage.input_names[0]));
+      read(from, inverter.create_sink_pin(stage.input_names[0]), value);
       return inverter.create_driver_pin(stage.output_name);
     };
     auto n = create(decl);
     for (unsigned k = 0; k < pair.inputs.size(); ++k) {
-      auto from = values[edit.binding.inputs[k]];
+      auto value = static_cast<unsigned>(edit.binding.inputs[k]);
+      auto from = values[value];
       if ((edit.binding.negated >> k) & 1U) {
-        from = invert(from);
+        from = invert(from, value);
         gu::set_ubits(from, 1);
+        value = fresh;
       }
-      from.connect_sink(n.create_sink_pin(pair.inputs[k]));
+      read(from, n.create_sink_pin(pair.inputs[k]), value);
     }
     for (unsigned l = 0; l < 2; ++l) {
       auto output = n.create_driver_pin(pair.lanes[l].output);
@@ -427,7 +447,7 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
       }
       if (flipped) {
         gu::set_ubits(output, 1);
-        output = invert(output);
+        output = invert(output, fresh);
       }
       gu::carry_pin_attrs(from, output, {.names = false});
       synth::keep_mapped_net(from, output);
@@ -494,7 +514,7 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
       auto decl = synth::declare_cell(library, cells.cells().type(step.gate));
       auto n = create(decl.io);
       for (unsigned k = 0; k < step.inputs.size(); ++k) {
-        values[step.inputs[k]].connect_sink(n.create_sink_pin(decl.input_names[k]));
+        read(values[step.inputs[k]], n.create_sink_pin(decl.input_names[k]), step.inputs[k]);
       }
       auto output = n.create_driver_pin(decl.output_name);
       gu::set_ubits(output, 1);

@@ -12,6 +12,7 @@
 #include <unordered_set>
 
 #include "attrs.hpp"
+#include "core/json_util.hpp"
 #include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
@@ -122,7 +123,182 @@ void add_coupled_neighbors(const ph::Technology& tech, const ph::Floorplan& fp, 
     }
   }
 }
+// The pins on the nets of a cell.
+std::vector<std::string> pins_around(const Node& cell) {
+  std::vector<std::string> pins;
+  const auto net = [&](const detail::Pin& driver) {
+    if (!driver.is_const()) {
+      pins.push_back(detail::physical_label(driver));
+      for (const auto& load : detail::sinks(driver)) {
+        pins.push_back(detail::physical_label(load));
+      }
+    }
+  };
+  for (const auto& pin : cell.inp_sorted_pins()) {
+    for (const auto& driver : pin.get_driver_pins()) {
+      net(driver);
+    }
+  }
+  for (const auto& driver : cell.out_sorted_pins()) {
+    net(driver);
+  }
+  return pins;
+}
 }  // namespace
+
+std::vector<Strength_swap> swaps_on_worst_paths(livehd::timing::Whatif& timer, const Swap_search& search) {
+  std::vector<Strength_swap> swaps;
+  const double period = timer.clock_period(), window = .05 * (period - timer.wns());
+  if (period <= 0 || window <= 0) {
+    return swaps;
+  }
+  // The paths near the worst one limit the clock next.
+  const double goal = timer.wns() + window, least = 1e-4 * window;
+  using Score = std::pair<double, double>;  // the worst slack, then how far the endpoints below the goal are from it
+  const auto score = [&] { return Score{timer.wns(), timer.tns_below(goal)}; };
+  const auto better = [&](const Score& now, const Score& was) {
+    return now.first > was.first + least || (now.first >= was.first - least && now.second > was.second + least);
+  };
+  size_t trials = 0;
+  const auto resize = [&](const Strength_swap& swap) {
+    ++trials;
+    try {
+      timer.resize(swap.cell, swap.master);
+      return true;
+    } catch (const std::invalid_argument&) {
+      return false;  // the timer knows no such swap
+    }
+  };
+  const auto base = timer.mark();
+  auto best = score();
+  std::set<std::string> changed;
+  std::set<std::string> done;  // endpoints whose path no change helps
+  // The electrical changes get up to half of the batch.
+  size_t kept = std::min(search.electrical.size(), search.max_swaps / 2);
+  const auto left = [&] { return swaps.size() + kept < search.max_swaps && trials + kept < search.max_trials; };
+  for (bool gained = false; left();) {
+    std::string endpoint;
+    for (const auto& [label, slack] : timer.failing_endpoints(goal)) {
+      if (!done.contains(label)) {
+        endpoint = label;
+        break;
+      }
+    }
+    if (endpoint.empty()) {
+      if (!gained) {
+        break;
+      }
+      gained = false;
+      done.clear();  // the changes for the other paths can help these now
+      continue;
+    }
+    std::vector<std::tuple<double, double, Strength_swap>> found;  // gain of the worst slack, of the total, the change
+    const auto path = timer.setup_path(endpoint);
+    for (size_t i = 1; i < path.size(); ++i) {
+      const auto cell = Pin_label(path[i]).instance().str();
+      if (cell.empty() || changed.contains(cell) || cell != Pin_label(path[i - 1]).instance().str()) {
+        continue;
+      }
+      for (const auto& master : search.masters(cell)) {
+        if (trials + kept >= search.max_trials) {
+          break;
+        }
+        const auto mark = timer.mark();
+        if (Strength_swap swap{cell, master}; resize(swap)) {
+          if (const auto now = score(); better(now, best)) {
+            found.emplace_back(now.first > best.first + least ? now.first - best.first : 0, now.second - best.second, std::move(swap));
+          }
+        }
+        timer.rollback(mark);
+      }
+    }
+    std::ranges::sort(found, [](const auto& a, const auto& b) {
+      return std::tie(std::get<0>(b), std::get<1>(b), std::get<2>(a).cell, std::get<2>(a).master)
+             < std::tie(std::get<0>(a), std::get<1>(a), std::get<2>(b).cell, std::get<2>(b).master);
+    });
+    bool helped = false;
+    for (const auto& [slack, total, swap] : found) {
+      if (!left()) {
+        break;
+      }
+      // Another path is the worst one now. The changes are few: spend them there.
+      if (helped && timer.pin(endpoint).slack.value_or(0) > timer.wns() + least) {
+        break;
+      }
+      if (changed.contains(swap.cell)) {
+        continue;
+      }
+      const auto pins = search.around(swap.cell);
+      const auto violations = timer.electrical(pins).first;
+      const auto mark = timer.mark();
+      const auto now = resize(swap) ? score() : best;
+      if (!better(now, best) || timer.electrical(pins).first > violations) {
+        timer.rollback(mark);
+        continue;
+      }
+      best = {std::max(best.first, now.first), now.second};
+      changed.insert(swap.cell);
+      swaps.push_back(swap);
+      helped = true;
+    }
+    if (helped) {
+      gained = true;
+    } else {
+      done.insert(endpoint);
+    }
+  }
+  kept = 0;
+  for (const auto& swap : search.electrical) {
+    if (!left()) {
+      break;
+    }
+    if (changed.contains(swap.cell)) {
+      continue;
+    }
+    const auto pins = search.around(swap.cell);
+    const auto violations = timer.electrical(pins).first;
+    const auto mark = timer.mark();
+    const bool resized = resize(swap);
+    const auto now = score();
+    if (!resized || now.first < best.first - least || now.second < best.second - least || timer.electrical(pins).first >= violations) {
+      timer.rollback(mark);
+      continue;
+    }
+    best = {std::max(best.first, now.first), std::max(best.second, now.second)};
+    changed.insert(swap.cell);
+    swaps.push_back(swap);
+  }
+  timer.rollback(base);
+  return swaps;
+}
+
+std::optional<std::set<std::string>> route_wire_delta(const physical::Floorplan& before, const physical::Floorplan& after) {
+  std::unordered_map<Name, const physical::Net*> original;
+  original.reserve(before.nets.size());
+  for (const auto& net : before.nets) {
+    if (net.use != "POWER" && net.use != "GROUND") {
+      original.emplace(net.name, &net);
+    }
+  }
+  std::set<std::string> changed;
+  for (const auto& net : after.nets) {
+    if (net.use == "POWER" || net.use == "GROUND") {
+      continue;
+    }
+    const auto it = original.find(net.name);
+    if (it == original.end() || (net.wires.empty() && !it->second->wires.empty())) {
+      return {};
+    }
+    if (net.wires != it->second->wires) {
+      changed.insert(net.name.str());
+    }
+    original.erase(it);
+  }
+  if (!original.empty()) {
+    return {};
+  }
+  return changed;
+}
 
 std::vector<ph::Shape> resize_route_keepouts(const ph::Technology& tech, const ph::Signal_metal_rules& rules, const ph::Macro& before, const ph::Macro& after,
                                              const Ann_place& at, int64_t dbu) {
@@ -175,8 +351,9 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before, const Post_route_size_io& io) {
   Post_route_size_result out;
   out.timing = before;
-  if (io.grid && unrouted(routed)) {
-    out.report = R"({"rounds":[],"stop":"incomplete detailed route"})";
+  const bool timed = io.grid && io.max_trials > 0;  // the timer chooses the changes
+  if (const char* stop = io.grid && unrouted(routed) ? "incomplete detailed route" : timed && !options.whatif ? "no timer for trials" : nullptr) {
+    out.report = std::format(R"({{"rounds":[],"stop":"{}"}})", stop);
     out.routed = std::move(routed);
     return out;
   }
@@ -211,7 +388,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
   Timing_feedback score = before;
   std::set<std::string> tried;   // an instance is resized at most once
   std::set<std::string> blamed;  // cells a round reverted or refused: not proposed again
-  for (unsigned round = 0; round < io.rounds; ++round) {
+  size_t max_cells = io.max_cells;  // with trials a refused batch leaves half of its changes to the next round
+  for (unsigned round = 0; round < io.rounds && max_cells; ++round) {
     // --- candidates on the current routed RC
     std::unordered_map<std::string_view, size_t> comp_of;
     comp_of.reserve(routed.components.size());
@@ -268,6 +446,64 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     const double target = io.setup_target_ps / score.time_unit_ps;
     std::vector<Pick> picks;
     std::vector<Pick> setup, recovery;
+    // For the trials: the masters that fit on the free sites behind a cell in its gcell, and whose pins its wires reach. A net that
+    // lies within the gcell as a whole can also be routed anew.
+    std::vector<std::vector<uint32_t>> nets_of(timed ? routed.components.size() : 0);
+    std::optional<ph::Route_components> placed_cells;
+    if (timed) {
+      placed_cells.emplace(routed);
+      for (uint32_t n = 0; n < routed.nets.size(); ++n) {
+        for (const auto& pin : routed.nets[n].connections) {
+          if (const auto it = comp_of.find(pin.instance.view()); it != comp_of.end() && !routed.nets[n].wires.empty()) {
+            nets_of[it->second].push_back(n);
+          }
+        }
+      }
+    }
+    std::unordered_map<std::string, std::vector<std::string>> fitting;
+    const std::vector<std::string> none;
+    const auto masters = [&](const std::string& name) -> const std::vector<std::string>& {
+      const auto node = nodes.find(name);
+      const auto limit = limits.find(name);
+      const auto at = comp_of.find(name);
+      const auto* c = node == nodes.end() ? nullptr : detail::combinational(node->second, cells);
+      const auto* p = c == nullptr ? nullptr : score.find_label(detail::physical_label(detail::output(node->second, *c)));
+      if (p == nullptr || p->clock || limit == limits.end() || at == comp_of.end() || !variants.contains(c->name)
+          || !detail::can_size(node->second, options) || guarded.contains(name) || tried.contains(name) || blamed.contains(name)) {
+        return none;
+      }
+      const auto [found, fresh] = fitting.try_emplace(name);
+      if (!fresh) {
+        return found->second;
+      }
+      auto& comp = routed.components[at->second];
+      const auto old = comp;
+      const auto& m = tech.macros.at(c->name);
+      const std::set<int> tile{io.grid->gcell_of(old.place.x + std::llround(m.width * routed.dbu / 2), old.place.y + std::llround(m.height * routed.dbu / 2))};
+      const auto reaches = [&](uint32_t n) {
+        const auto& net = routed.nets[n];
+        if (ph::check_route_connectivity(tech, routed, net, &*placed_cells).connected) {
+          return true;
+        }
+        bool contained = true;
+        ph::visit_route_geometry(tech, routed, net, [&](const ph::Shape& shape) { contained &= inside_tiles(shape.rect, *io.grid, tile); });
+        return contained;
+      };
+      for (const auto* cand : variants.at(c->name)) {
+        const auto& to = tech.macros.at(cand->name);
+        const auto width = std::llround(to.width * routed.dbu);
+        if (std::abs(to.height - m.height) > 1e-9 || width > limit->second) {
+          continue;
+        }
+        comp.macro = cand->name;
+        comp.place.width = width;
+        if (std::ranges::all_of(nets_of[at->second], reaches)) {
+          found->second.push_back(cand->name);
+        }
+      }
+      comp = old;
+      return found->second;
+    };
     for (const auto& [name, n] : nodes) {
       const auto* c = detail::combinational(n, cells);
       if (c == nullptr || !detail::can_size(n, options) || guarded.contains(name) || tried.contains(name) || !comp_of.contains(name)) {
@@ -279,8 +515,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       const double stress = stress_of(*c, *p, score.time_unit_ps);
       const double slack = p->slack.value_or(0);
-      const bool on_worst = p->slack && score.wns && (io.grid || (*score.wns < target && slack < target)) && slack <= *score.wns + .1 * period;
-      const bool recover = io.grid && stress <= 1 && !on_worst && p->slack && score.wns && slack > std::max(0., *score.wns);
+      const bool on_worst = !timed && p->slack && score.wns && (io.grid || (*score.wns < target && slack < target)) && slack <= *score.wns + .1 * period;
+      const bool recover = !timed && !options.local_sizing && io.grid && stress <= 1 && !on_worst && p->slack && score.wns && slack > std::max(0., *score.wns);
       if (stress <= 1 && !on_worst && !recover) {
         continue;
       }
@@ -303,7 +539,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           continue;
         }
         const auto w = std::llround(m.width * routed.dbu);
-        if (io.grid && (!limits.contains(name) || w > limits.at(name) || (recover && w >= old_w))) {
+        if (timed ? std::ranges::find(masters(name), cand.name) == masters(name).end()
+                  : io.grid && (!limits.contains(name) || w > limits.at(name) || (recover && w >= old_w))) {
           continue;
         }
         if (!io.grid && w > old_w && !free_stretch(comp.place.y, comp.place.x + old_w, comp.place.x + w)) {
@@ -389,11 +626,26 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     std::erase_if(picks, refused);
     std::erase_if(setup, refused);
     std::erase_if(recovery, refused);
-    shortlist(picks, io.max_cells);
-    setup.resize(std::min(setup.size(), io.max_cells - picks.size()));
-    picks.insert(picks.end(), setup.begin(), setup.end());
-    shortlist(recovery, io.max_cells - picks.size());
-    picks.insert(picks.end(), recovery.begin(), recovery.end());
+    shortlist(picks, max_cells);
+    if (timed) {
+      Swap_search search{.masters = masters, .around = [&](const std::string& cell) { return pins_around(nodes.at(cell)); }, .max_swaps = max_cells,
+                         .max_trials = io.max_trials};
+      for (const auto& p : picks) {
+        search.electrical.push_back({p.instance, p.to->name});
+      }
+      picks.clear();
+      for (const auto& swap : swaps_on_worst_paths(*options.whatif, search)) {
+        const auto node = nodes.at(swap.cell);
+        const bool offered = std::ranges::find(search.electrical, swap) != search.electrical.end();
+        picks.push_back({swap.cell, node, detail::combinational(node, cells), &cells.at(swap.master),
+                         offered ? Pick::Goal::electrical : Pick::Goal::setup});
+      }
+    } else {
+      setup.resize(std::min(setup.size(), max_cells - picks.size()));
+      picks.insert(picks.end(), setup.begin(), setup.end());
+      shortlist(recovery, max_cells - picks.size());
+      picks.insert(picks.end(), recovery.begin(), recovery.end());
+    }
     // Two grown cells may not take the same free sites.
     {
       std::vector<Pick> fit;
@@ -782,13 +1034,18 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     }
     const size_t was_unrouted = unrouted(routed), is_unrouted = unrouted(result);
     const auto kept_picks = std::count(active.begin(), active.end(), 1);
-    std::set<std::string> changed_wires;
-    for (const auto& net : result.nets) {
-      const auto original = original_nets.find(net.name.str());
-      if (original != original_nets.end() && net.wires != original->second->wires) {
-        changed_wires.insert(original->first);
+    auto delta = route_wire_delta(routed, result);
+    if (!delta) {
+      report += R"(,"route_error":"signal net lost or disconnected","kept":false})";
+      for (const auto& pick : picks) {
+        blamed.insert(pick.instance);
       }
+      continue;
     }
+    const auto& changed_wires = *delta;
+    const auto direct = touched.size();
+    touched.insert(changed_wires.begin(), changed_wires.end());
+    report += std::format(R"(,"nets_displaced":{})", touched.size() - direct);
     const bool local = !io.grid || local_reroute(tech, routed, result, *io.grid, resize_tiles(), touched);
     const bool route_ok = local && is_unrouted <= was_unrouted && fresh.empty();
     double delta_area = 0;
@@ -826,9 +1083,10 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
     }
     std::string extract_error;
+    Trial_rcx_result extraction;
     if (io.extract_rcx) {
-      io.extract_rcx(result, *rc);
-      if (rc->approximate) {
+      extraction = io.extract_rcx(result, *rc, touched);
+      if (!extraction.comparable) {
         extract_error = "incomplete trial RCX";
       }
       report += std::format(R"(,"trial_rc":"{}")", rc->identity);
@@ -875,6 +1133,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
         }
       }
     }
+    report += std::format(R"(,"coupled_neighbors":{},"full_extraction":{})", extract.size() - touched.size(), bool(io.extract_rcx));
     Timing_feedback after;
     const bool trial = extract_error.empty();
     if (trial) {
@@ -890,25 +1149,46 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
         extract_error = e.what();
       }
     }
-    constexpr double eps = 1e-6;
+    // With trials, smaller differences than a ten-thousandth of the clock period that the design reaches are noise.
+    const double eps = timed ? std::max(1e-6, 1e-4 * (period - score.wns.value_or(0))) : 1e-6;
     const bool wns_up = after.wns && score.wns && *after.wns > *score.wns + eps;
     const bool wns_same = after.wns && score.wns && std::abs(*after.wns - *score.wns) <= eps;
     const bool tns_up = after.tns && score.tns && *after.tns > *score.tns + eps;
     // Setup WNS up, else TNS up at the same WNS; never more electrical violations. A round that only lowers the flow timer's
     // violation count is not kept: the reroute is not free.
     const bool area_win = io.grid && wns_same && after.tns && score.tns && *after.tns + eps >= *score.tns && delta_area < -eps;
-    const bool hold_ok = !io.grid || !score.hold_wns || (after.hold_wns && *after.hold_wns + eps >= std::min(io.hold_target_ps / score.time_unit_ps, *score.hold_wns));
-    const bool worth_growth = !io.grid || delta_area <= eps || (wns_up && (*after.wns - *score.wns) * score.time_unit_ps >= 0.1);
-    const bool keep = worth_growth && hold_ok && extract_error.empty() && after.violations <= score.violations && (wns_up || (wns_same && tns_up) || area_win);
+    const auto hold_ok = [&] {
+      if (!io.grid || !score.hold_wns) {
+        return true;
+      }
+      if (!after.hold_wns) {
+        return false;
+      }
+      const double was = std::min(io.hold_target_ps / score.time_unit_ps, *score.hold_wns);
+      // With trials, a hold that is short already may lose a quarter of what the setup gains, as in size_worst_paths: another master
+      // moves its pins a little.
+      return *after.hold_wns + eps >= was
+             || (timed && wns_up && 4 * (was - *after.hold_wns) <= *after.wns - *score.wns && (was < 0 || *after.hold_wns >= 0));
+    };
+    constexpr double kWorthGrowth = 1e-4;  // of the critical path delay
+    const bool worth_growth = !io.grid || timed || delta_area <= eps || (wns_up && after.gained_setup(score, kWorthGrowth));
+    const bool preserves_total = !options.local_sizing || !score.tns || (after.tns && *after.tns + eps >= *score.tns);
+    const bool keep = preserves_total && worth_growth && hold_ok() && extract_error.empty() && after.violations <= score.violations
+                      && (wns_up || (wns_same && tns_up) || area_win);
     if (trial && extract_error.empty()) {
       report += std::format(",\"wns_before\":{},\"wns_after\":{},\"tns_before\":{},\"tns_after\":{},\"violations_before\":{},\"violations_after\":{}",
                             score.wns.value_or(0) * score.time_unit_ps, after.wns.value_or(0) * after.time_unit_ps, score.tns.value_or(0) * score.time_unit_ps,
                             after.tns.value_or(0) * after.time_unit_ps, score.violations, after.violations);
+      if (score.hold_wns && after.hold_wns) {
+        report += std::format(",\"hold_wns_before\":{},\"hold_wns_after\":{}", *score.hold_wns * score.time_unit_ps, *after.hold_wns * after.time_unit_ps);
+      }
     } else if (!extract_error.empty()) {
-      report += std::format(",\"extract_error\":\"{}\"", extract_error);
+      report += std::format(",\"extract_error\":\"{}\"", json_util::escape(extract_error));
     }
     report += std::format(",\"kept\":{}}}", keep);
     if (keep) {
+      // Changes that came back leave room for others, else a round of trials that gained next to nothing was the last.
+      const bool more = !timed || reverted || *after.wns - *score.wns > 10 * eps;
       routed = std::move(result);
       score = std::move(after);
       out.changed = true;
@@ -924,14 +1204,30 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           pick.node.attr(attrs::place).set(c.place);
         }
       }
+      if (!more) {
+        break;
+      }
+      max_cells = io.max_cells;
     } else {
       for (size_t i = 0; i < picks.size(); ++i) {  // netlist and RC back; the frame copy is dropped
         if (trial && active[i]) {
           detail::change_master(picks[i].node, *picks[i].to, *picks[i].from);
         }
-        blamed.insert(picks[i].instance);  // a refused cell is not proposed again
+        if (!timed) {
+          blamed.insert(picks[i].instance);  // a refused cell is not proposed again
+        }
       }
       placed.parasitics = saved_rc;
+      if (extraction.rollback_rcx) {
+        extraction.rollback_rcx();
+      }
+      if (timed) {
+        // Each change helped the timer on top of those before it: try the first half of them. The timer has to stand on the design again.
+        max_cells = size_t(kept_picks) / 2;
+        if (trial && max_cells && round + 1 < io.rounds) {
+          evaluate(placed);
+        }
+      }
     }
   }
   if (out.changed) {

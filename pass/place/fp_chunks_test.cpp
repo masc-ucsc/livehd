@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 
+#include "chunk_cut.hpp"
 #include "chunk_demand.hpp"
 #include "chunk_geometry.hpp"
 #include "chunk_measure.hpp"
@@ -864,7 +865,7 @@ TEST(FpChunks, LogicHasUsableAreaBetweenFixedMacrosAndReplaysItsIslands) {
   }
   const auto run = [&](const metadata::Bundle* source) { return m.plan({0, 0, 100, 100}, 1, 1, 100000, .5, source, "top"); };
   const auto plan = run(nullptr);
-  ASSERT_TRUE(plan.macro_islands);
+  ASSERT_TRUE(plan.core_cut);
   const auto& box = plan.chunks[plan.home[0]].box;
   EXPECT_GE((box[2] - box[0]) * (box[3] - box[1]), m.objects.front().area);
   for (size_t i = 1; i < m.objects.size(); ++i) {
@@ -879,6 +880,218 @@ TEST(FpChunks, LogicHasUsableAreaBetweenFixedMacrosAndReplaysItsIslands) {
   auto record = m.record(plan, "top");
   saved.replace(record);
   EXPECT_EQ(metadata::canonical(record), metadata::canonical(m.record(run(&saved), "top")));
+}
+
+TEST(FpChunks, MovableMacrosThatShareNoRectangleGetIslandsAndReplayThem) {
+  // Two of the three fit the memory of a home. A rectangle for the tall one and a wide one leaves no room for the other.
+  Chunk_model m;
+  m.cell("tall", "", "", true, 40, 90);
+  m.cell("wide0", "", "", true, 90, 40);
+  m.cell("wide1", "", "", true, 90, 40);
+  Chunk_predictor predictor;
+  predictor.context = "test/flow";
+  predictor.rate = {1, 10, 0, 0};
+  const auto run = [&](const metadata::Bundle* source) { return m.plan({0, 0, 150, 100}, 1, 1, 25, .6, source, "top", predictor); };
+  const auto plan = run(nullptr);
+  ASSERT_TRUE(plan.macro_islands);
+  metadata::Bundle saved;
+  auto record = m.record(plan, "top");
+  saved.replace(record);
+  EXPECT_EQ(metadata::canonical(record), metadata::canonical(m.record(run(&saved), "top")));
+}
+
+namespace {
+// Four clusters of colors, each wired to a fixed memory of its own. The memories form a pinwheel around the middle, so every
+// straight cut near the middle crosses one of them.
+struct Pinwheel {
+  Chunk_model model;
+  std::vector<int> ram;
+  std::array<std::vector<int>, 4> cluster;
+  Pinwheel() {
+    for (const Chunk_box& b : {
+             Chunk_box{ 0, 10,  60,  40},
+             {60,  0,  90,  60},
+             {40, 60, 100,  90},
+             {10, 40,  40, 100}
+    }) {
+      ram.push_back(model.cell("ram" + std::to_string(ram.size()), "", "", true, b[2] - b[0], b[3] - b[1], b));
+    }
+    for (int k = 0; k < 5; ++k) {
+      for (int c = 0; c < 4; ++c) {
+        // The names order the colors across the clusters: only the wires tell where they belong.
+        const auto id = "color" + std::to_string(k) + "." + std::to_string(c);
+        for (int cell = 0; cell < 20; ++cell) {
+          model.cell(id, "", "", false, 2, 2);
+        }
+        cluster[c].push_back(model.objects.size() - 1);
+        std::vector<int> pins{cluster[c].back(), k ? cluster[c][k - 1] : ram[c]};
+        model.net(pins, true);
+      }
+    }
+  }
+  Chunk_plan plan(uint64_t budget = 100000000, const metadata::Bundle* input = nullptr, const Chunk_predictor& predictor = {}) const {
+    return model.plan({0, 0, 100, 100}, 1, 1, budget, .6, input, "top", predictor);
+  }
+};
+double shared_area(const Chunk_box& a, const Chunk_box& b) {
+  return std::max(0., std::min(a[2], b[2]) - std::max(a[0], b[0])) * std::max(0., std::min(a[3], b[3]) - std::max(a[1], b[1]));
+}
+}  // namespace
+
+TEST(FpChunks, FreeAreaOfABoxLeavesOutTheMacrosInIt) {
+  Free_area free;
+  free.obstacles = {
+      {20,  0,  60, 50},
+      {90, 40, 120, 80}
+  };  // the second one reaches out of the box
+  const Chunk_box box{0, 0, 100, 50};
+  EXPECT_DOUBLE_EQ(free.inside(box), 100 * 50 - 40 * 50 - 10 * 10);
+  EXPECT_DOUBLE_EQ(free.reach(box, 0, 500), 10);
+  EXPECT_DOUBLE_EQ(free.reach(box, 0, 1500), 70);  // 20 columns, the macro, 10 more
+  EXPECT_DOUBLE_EQ(free.reach(box, 0, 900, true), 20);
+  EXPECT_DOUBLE_EQ(free.reach(box, 0, 1e9), 100);
+  const auto center = Free_area{{{20, 0, 60, 50}}}.center(box);
+  EXPECT_DOUBLE_EQ(center[0], (20 * 10 + 40 * 80) / 60.);
+  EXPECT_DOUBLE_EQ(center[1], 25);
+  const auto full = Free_area{{{0, 0, 100, 50}}}.center(box);
+  EXPECT_DOUBLE_EQ(full[0], 50);
+}
+
+TEST(FpChunks, ColorsOfACutChangeSidesForShorterWires) {
+  // The nets hold c right of the middle, between a and the pins at the far right. On the side of a its wires are shorter.
+  std::vector<Cut_net> nets;
+  const auto wire = [&](int count, std::vector<int> objects, std::optional<double> pin = {}) {
+    nets.insert(nets.end(), count, {std::move(objects), pin ? std::optional{Free_area::Box{*pin, 25, *pin, 25}} : std::nullopt});
+  };
+  wire(12, {0}, 20);
+  wire(12, {1}, 90);
+  wire(3, {0, 2});
+  wire(2, {2}, 100);
+  const std::vector<Cut_object> objects{
+      {46, 46},
+      {44, 44},
+      {10, 10}
+  };
+  const auto homes = cut_core({0, 0, 100, 50}, {}, 2, 0, objects, nets);
+  ASSERT_EQ(homes.size(), 2);
+  EXPECT_EQ(homes[0].objects, (std::vector{0, 2}));
+  EXPECT_EQ(homes[1].objects, std::vector{1});
+  EXPECT_NEAR(homes[0].box[2], 56, 1e-6);  // both homes are equally full
+}
+
+TEST(FpChunks, MemoryOfAHomeBoundsACut) {
+  // The two large objects are wired to each other, and so are the two small ones. All have the same area.
+  const std::vector<Cut_object> objects{
+      {25, 25, 40},
+      {25, 25, 40},
+      {25, 25, 10},
+      {25, 25, 10}
+  };
+  const std::vector<Cut_net> nets{{{0, 1}}, {{2, 3}}};
+  for (uint64_t capacity : {0, 50}) {
+    const auto homes = cut_core({0, 0, 100, 50}, {}, 2, capacity, objects, nets);
+    ASSERT_EQ(homes.size(), 2);
+    uint64_t bytes = 0;
+    for (int i : homes[0].objects) {
+      bytes += objects[i].bytes;
+    }
+    EXPECT_EQ(bytes == 50, capacity == 50);
+  }
+}
+
+TEST(FpChunks, ShapeSearchKeepsTheDensityTarget) {
+  // The net of b to the left edge gets shorter when the wall moves left. Then a needs more than its density target.
+  for (double height : {95., 70.}) {
+    Chunk_model model;
+    model.target_homes = 2;
+    const int a = model.cell("a", "", "", false, 40, height), b = model.cell("b", "", "", false, 40, height);
+    std::vector<int> pins{a, b};
+    model.net(pins, true);
+    for (int k = 0; k < 3; ++k) {
+      pins = {b};
+      model.net(pins, true, std::array<double, 2>{0, 50});
+    }
+    const auto plan = model.plan({0, 0, 100, 100}, 1, 1, 100000000, .8, nullptr, "top");
+    ASSERT_EQ(plan.chunks.size(), 2);
+    double narrow = 100;
+    for (const auto& c : plan.chunks) {
+      narrow = std::min(narrow, c.box[2] - c.box[0]);
+      EXPECT_LE(40 * height, .8 * (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]) * 1.02);
+    }
+    EXPECT_EQ(narrow < 49, height < 95);
+  }
+}
+
+TEST(FpChunks, HomesAreCutAroundFixedMacrosAndColorsFollowTheirWires) {
+  Pinwheel f;
+  f.model.target_homes = 4;
+  const auto plan = f.plan();
+  ASSERT_EQ(plan.chunks.size(), 4);
+  EXPECT_EQ(plan.crossing_nets, 0);
+  size_t crossed = 0;
+  double covered = 0;
+  for (size_t h = 0; h < 4; ++h) {
+    const auto& box = plan.chunks[h].box;
+    double room = shared_area(box, box), logic = 0;
+    covered += room;
+    for (size_t other = 0; other < h; ++other) {
+      EXPECT_EQ(shared_area(box, plan.chunks[other].box), 0);
+    }
+    for (int r : f.ram) {
+      room -= shared_area(box, *f.model.objects[r].fixed);
+    }
+    for (int i : plan.chunks[h].objects) {
+      EXPECT_EQ(plan.home[i], int(h));
+      logic += f.model.objects[i].macro ? 0. : f.model.objects[i].area;
+    }
+    EXPECT_GE(room * .6, logic);  // the memories take no room from the cells
+  }
+  EXPECT_EQ(covered, 100 * 100);
+  for (int c = 0; c < 4; ++c) {
+    const auto& fixed = *f.model.objects[f.ram[c]].fixed;
+    const auto& box = plan.chunks[plan.home[f.ram[c]]].box;
+    const double x = (fixed[0] + fixed[2]) / 2, y = (fixed[1] + fixed[3]) / 2;
+    EXPECT_TRUE(box[0] <= x && x <= box[2] && box[1] <= y && y <= box[3]);
+    EXPECT_EQ(plan.seeds[f.ram[c]], fixed);
+    crossed += shared_area(box, fixed) < shared_area(fixed, fixed);
+    for (int i : f.cluster[c]) {
+      EXPECT_EQ(plan.home[i], plan.home[f.ram[c]]);
+    }
+  }
+  EXPECT_GT(crossed, 0);
+
+  // The homes of a saved plan are its members, not a new partition.
+  metadata::Bundle saved;
+  saved.replace(f.model.record(plan, "top"));
+  const auto replay = f.plan(100000000, &saved);
+  EXPECT_EQ(replay.input_key, plan.input_key);
+  EXPECT_EQ(replay.home, plan.home);
+  EXPECT_EQ(replay.seeds, plan.seeds);
+  f.model.target_homes = 2;
+  EXPECT_EQ(f.plan(100000000, &saved).chunks.size(), 2);
+}
+
+TEST(FpChunks, MemoryTargetDecidesTheHomesAroundFixedMacros) {
+  Pinwheel f;
+  Chunk_predictor predictor;
+  predictor.context = "test/flow";
+  predictor.rate = {1, 10, 0, 0};
+  EXPECT_EQ(f.plan(440, nullptr, predictor).chunks.size(), 1);  // 400 cells and 4 memories
+  for (uint64_t budget : {300, 150}) {
+    const auto plan = f.plan(budget, nullptr, predictor);
+    EXPECT_GE(plan.chunks.size(), 440 / budget + 1);
+    EXPECT_LE(plan.chunks.size(), 2 * (440 / budget + 1));
+    for (const auto& home : plan.chunks) {
+      EXPECT_LE(home.bytes, budget);
+    }
+    // A later run measured less memory. That decides about new plans, a saved plan keeps its homes.
+    metadata::Bundle saved;
+    saved.replace(f.model.record(plan, "top"));
+    auto less = predictor;
+    less.rate = {.4, 4, 0, 0};
+    EXPECT_LT(f.plan(budget, nullptr, less).chunks.size(), plan.chunks.size());
+    EXPECT_EQ(f.plan(budget, &saved, less).home, plan.home);
+  }
 }
 
 TEST(FpChunks, MemoryPredictionRoundsUpAndSaturates) {

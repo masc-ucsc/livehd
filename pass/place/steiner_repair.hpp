@@ -30,6 +30,7 @@ struct Buffer_drive {
 struct Buffer_limits {
   size_t cells = std::numeric_limits<size_t>::max();
   double area = std::numeric_limits<double>::infinity();
+  double tie_ps = 0;  // alternatives whose required times differ by no more are equally fast, and the smallest one wins
 };
 // Generate spatial tree alternatives and select drives bottom-up using sink
 // required times and RC delay. The estimate only proposes edits; STA validates

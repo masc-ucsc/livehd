@@ -29,7 +29,7 @@ def run(engine, enabled):
         settings += ['design_size=false', 'place=true', f'place.resize.engine={engine}',
                      f'lef={tech}/tech.lef,{tech}/cells.lef', 'rcx_rules=', 'place.iterations=20',
                      'place.grid.density=8', 'place.io_resynth=0', 'place.timing_driven=false',
-                     'place.growth=1', 'place.growth.sizing_share=1', 'place.halo=0']
+                     'place.growth=1', 'place.growth.sizing_share=1', 'place.halo_tracks=0']
     if enabled is not None:
         settings.append(f'size_explicit_cells={str(enabled).lower()}')
     # Toggle the permission in one workdir so a stale sizing decision cannot mask a failure.

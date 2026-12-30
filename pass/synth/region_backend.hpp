@@ -130,11 +130,11 @@ struct Driver_options {
   std::string delay;  // the delay target in ps (empty: untimed)
   // Register overhead subtracted from `delay` to form a region's budget when
   // the region holds flops: "auto" = the mapped DFF cell's clk->Q + setup read
-  // off its Liberty timing tables (liberty::Dff_cell), "<ps>" = that many
-  // picoseconds, "0" = no margin. A backend's region timer sees only the
+  // off its Liberty timing tables (liberty::Dff_cell), a number = that percentage
+  // of the region delay budget, "0" = no margin. A backend's region timer sees only the
   // combinational cone. The clock period also includes the launch flop's
   // clk->Q and the capture flop's setup.
-  std::string reg_margin = "auto";
+  std::string reg_margin_percent = "auto";
   bool verbose = false;
   // Combinational adder architecture for Sum/comparators (arith.hpp) and the
   // CSKA/CLA block width (0 => auto from the operating width).

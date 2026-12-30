@@ -49,14 +49,15 @@ float si_overlap(const Si_window& victim, const Si_window& aggressor) {
   return share * std::min(1.f, aggressor.slew > 0 ? victim.slew / aggressor.slew : 1.f);
 }
 
-Si_factors si_factors(std::span<const Si_pair> pairs, const std::vector<std::array<Si_window, 2>>& windows) {
-  Si_factors f;
-  f.late.assign(pairs.size() * 2, 0.f);
-  f.early.assign(pairs.size() * 2, 0.f);
+void si_factors(const Si_coupled& coupled, const std::vector<std::array<Si_window, 2>>& windows, Si_factors& f) {
   const auto window = [&](uint32_t net, unsigned t) -> const Si_window* { return net < windows.size() ? &windows[net][t] : nullptr; };
-  for (size_t i = 0; i < pairs.size(); ++i) {
+  for (size_t i = 0; i < coupled.pairs.size(); ++i) {
+    const auto& pair = coupled.pairs[i];
+    if (!coupled.joins(pair)) {
+      continue;
+    }
     for (unsigned side = 0; side < 2; ++side) {
-      const auto victim = side ? pairs[i].b : pairs[i].a, aggressor = side ? pairs[i].a : pairs[i].b;
+      const auto victim = coupled.nets[side ? pair.b : pair.a], aggressor = coupled.nets[side ? pair.a : pair.b];
       float late = 0, early = 0;
       for (unsigned t = 0; t < 2; ++t) {
         const auto* v = window(victim, t);
@@ -76,20 +77,23 @@ Si_factors si_factors(std::span<const Si_pair> pairs, const std::vector<std::arr
       f.early[2 * i + side] = early;
     }
   }
-  return f;
 }
 
-void si_caps(std::span<const Si_pair> pairs, const Si_factors& factors, size_t nets, std::vector<float>& late_ff, std::vector<float>& early_ff) {
+void si_caps(const Si_coupled& coupled, const Si_factors& factors, size_t nets, std::vector<float>& late_ff, std::vector<float>& early_ff) {
   late_ff.assign(nets, 0.f);
   early_ff.assign(nets, 0.f);
-  for (size_t i = 0; i < pairs.size(); ++i) {
+  for (size_t i = 0; i < coupled.pairs.size(); ++i) {
+    const auto& pair = coupled.pairs[i];
+    if (!coupled.joins(pair)) {
+      continue;
+    }
     for (unsigned side = 0; side < 2; ++side) {
-      const auto victim = side ? pairs[i].b : pairs[i].a;
+      const auto victim = coupled.nets[side ? pair.b : pair.a];
       if (victim >= nets) {
         continue;
       }
-      late_ff[victim] += factors.late[2 * i + side] * pairs[i].cap_ff;
-      early_ff[victim] -= factors.early[2 * i + side] * pairs[i].cap_ff;
+      late_ff[victim] += factors.late[2 * i + side] * pair.cap_ff;
+      early_ff[victim] -= factors.early[2 * i + side] * pair.cap_ff;
     }
   }
 }

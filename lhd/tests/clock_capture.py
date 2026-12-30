@@ -46,7 +46,7 @@ settings = [
 if sys.argv[1:]:
     # These cases move the data and expect the slack to move by as much. With a margin the choice between the clock trees
     # would depend on the slack.
-    settings.append("synth.clock.tree.skew_hold_margin_ps=0")
+    settings.append("synth.clock.tree.skew_hold_margin_percent=0")
 if sys.argv[1:] == ["preview"]:
     # The hold forecasts of the reference and of the bypass must lie on both sides of the reserve. They do in this layout.
     settings.append("synth.place.cell_repulsion.start=0.3")
@@ -70,7 +70,7 @@ def launch(work, early, limit, reserve, steps, preview=False, data=False):
     cmd.extend(["--set", f"synth.place.iterations={steps}", "--set", "synth.place.grid.density=9", "--set", "synth.clock.tree.leaf_pull=1"])
     # Repair to a small positive target, then apply the independent
     # reserve when choosing between the routed alternatives.
-    cmd.extend(["--set", "synth.dr.hold_target_ps=2", "--set", f"synth.clock.fallback.hold_ps={reserve}"])
+    cmd.extend(["--set", "synth.dr.hold_target_percent=0.07", "--set", f"synth.clock.fallback.hold_percent={reserve / 30}"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
     return subprocess.run(

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "physical_record.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -406,6 +407,51 @@ TEST(PhysicalRecord, ThePortBitsOfAMappedBodyAreFoundThroughItsBusPlumbing) {
       {"a[0]", "in g1_NAND2:B"},
   };
   EXPECT_EQ(found, expected);
+}
+
+// Such an output has no cell that tells when it is ready or needed.
+TEST(PhysicalRecord, AnOutputBitWithoutACellIsABitOfAnInput) {
+  namespace gu = livehd::graph_util;
+  hhds::GraphLibrary library;
+  auto inv = library.create_io("INV");
+  inv->add_input("A", 1);
+  inv->add_output("Y", 2);
+  auto top = library.create_io("top__c1");
+  top->add_input("en", 1);
+  top->add_input("a", 2);
+  top->set_bits("a", 4);
+  top->add_output("y", 3);
+  top->add_output("o", 4);
+  top->set_bits("o", 2);
+  auto g = top->create_graph();
+  const auto bus = g->get_input_pin("a");
+  gu::set_bits(bus, 4);
+  const auto bit = [&](int b) {
+    auto pin = gu::create_get_mask(*g, bus, b).create_driver_pin(0);
+    gu::set_ubits(pin, 1);
+    return pin;
+  };
+  auto g0 = gu::create_typed_node(*g, Ntype_op::Sub);
+  g0.set_subnode(inv);
+  bit(0).connect_sink(g0.create_sink_pin("A"));
+  g->get_input_pin("en").connect_sink(g->get_output_pin("y"));
+  // o = {a[2], g0}: lane 0 of the Concat is the most significant bit.
+  auto concat = gu::create_typed_node(*g, Ntype_op::Concat);
+  const auto one = gu::create_const(*g, *Dlop::create_integer(1));
+  one.connect_sink(gu::setup_sink_pid(concat, 3));
+  g0.create_driver_pin("Y").connect_sink(concat.create_sink_pin(2));
+  one.connect_sink(gu::setup_sink_pid(concat, 1));
+  bit(2).connect_sink(concat.create_sink_pin(0));
+  auto word = concat.create_driver_pin(0);
+  gu::set_bits(word, 2);
+  word.connect_sink(g->get_output_pin("o"));
+
+  auto passed = livehd::synth::passed_bits(*g);
+  std::ranges::sort(passed);
+  EXPECT_EQ(passed, (std::vector<std::pair<std::string, std::string>>{
+                        {"o[1]", "a[2]"},
+                        {   "y",   "en"}
+  }));
 }
 
 TEST(PhysicalRecord, CriticalityIsDerivedFromTheRawSlackAtEveryUse) {

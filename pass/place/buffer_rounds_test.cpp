@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "buffer_rounds.hpp"
 
-#include <deque>
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <string>
@@ -106,6 +106,17 @@ TEST(BufferRounds, AFasterPlanIsNotRefusedForNoise) {
   EXPECT_EQ(refused(best, next), Refusals{"hold_wns"});
 }
 
+TEST(BufferRounds, TheHoldLossOfAFasterPlanIsAShareOfTheCriticalPath) {
+  for (const double period : {.05, 1., 20.}) {
+    auto best = timed(-.1 * period, -5 * period, 100), next = timed(-.05 * period, -4 * period, 100);
+    best.clock_period = next.clock_period = period;
+    for (const double loss : {.04, .07}) {
+      next.hold_wns = -loss * period;
+      EXPECT_EQ(refused(best, next), loss > .05 ? Refusals{"hold_wns"} : Refusals{}) << period;
+    }
+  }
+}
+
 TEST(BufferRounds, ASlowerPlanIsRefusedWhateverItsArea) {
   const auto best = timed(-.100, -5, 100);
   EXPECT_EQ(refused(best, timed(-.102, -5, 50)), Refusals{"setup_wns"});
@@ -179,11 +190,105 @@ TEST(BufferRounds, SmallLossesDoNotAddUp) {
   EXPECT_EQ(refused(timed(.01, 0, 100), timed(-.0001, -.0001, 50)), Refusals{"setup_wns"});
 }
 
+// A plan whose trees change for time and for room at once.
+Refusals refused_joint(const Timing_feedback& best, const Timing_feedback& next) {
+  Reached_slack reached;
+  reached.add(best);
+  return plan_refusals(best, reached, next, 0, Plan_goal::joint);
+}
+
+TEST(BufferRounds, AJointPlanIsNotRefusedForNoise) {
+  const auto best = timed(-.100, -5, 100);
+  // One of the two slacks gains, and the other one loses less than the wires are known.
+  EXPECT_EQ(refused_joint(best, timed(-.1004, -4, 101)), Refusals{});
+  EXPECT_EQ(refused_joint(best, timed(-.080, -5.009, 101)), Refusals{});
+  EXPECT_EQ(refused_joint(best, timed(-.102, -4, 90)), Refusals{"setup_wns"});
+  EXPECT_EQ(refused_joint(best, timed(-.080, -5.2, 90)), Refusals{"setup_tns"});
+  // Any room counts, but noise in the slacks pays for none.
+  EXPECT_EQ(refused_joint(best, timed(-.100, -5, 99.9)), Refusals{});
+  EXPECT_EQ(refused_joint(best, timed(-.0999, -5, 100.1)), Refusals{"no_improvement"});
+}
+
+TEST(BufferRounds, AJointPlanThatGainsMuchTimeMayStressSomePins) {
+  const auto best = timed(-.500, -459, 100);
+  auto next = timed(-.300, -137, 101);
+  next.violations = 12;
+  next.electrical_excess = 40;
+  EXPECT_EQ(refused_joint(best, next), Refusals{});
+  next = timed(-.500, -459, 99);
+  next.violations = 1;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"electrical"});
+}
+
+TEST(BufferRounds, AJointPlanPaysForLostHoldWithSetup) {
+  auto best = timed(-.500, -800, 100), next = timed(-.420, -700, 101);
+  best.hold_wns = -.120;
+  next.hold_wns = -.139;
+  EXPECT_EQ(refused_joint(best, next), Refusals{});
+  next.hold_wns = -.141;  // more than a quarter of what the worst setup slack gains
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+  next.wns = -.500;  // the total alone pays for no more than a hundredth of the period
+  next.hold_wns = -.129;
+  EXPECT_EQ(refused_joint(best, next), Refusals{});
+  next.hold_wns = -.131;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+  next = timed(-.200, -100, 90);  // a hold that was met stays met
+  next.hold_wns = -.001;
+  best.hold_wns = 0;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+}
+
 TEST(BufferRounds, WithoutAClockTheLongestPathIsTheScale) {
   auto best = timed(-.100, -5, 100), next = timed(-.1004, -5.009, 90);
   best.clock_period = next.clock_period = 0;
   best.delay = next.delay = 1.1;
   EXPECT_EQ(refused(best, next), Refusals{});
+}
+
+TEST(BufferRounds, OtherCellSizesAreJudgedLikeAJointPlan) {
+  auto best = timed(-.100, -5, 100);
+  best.hold_wns = -.05;
+  best.violations = 2;
+  best.electrical_excess = 1;
+  auto next = best;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"no_improvement"});
+  // A limit that holds again is worth its area, also without any setup gain.
+  next.area = 101;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"no_improvement"});
+  next.violations = 1;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  next.violations = 2;
+  next.electrical_excess = .5;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  // One cell is little of the whole design. What sums in another order differ by is no saving.
+  next = best;
+  next.area = 99.99;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  next.area = 100 - 1e-9;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"no_improvement"});
+  // Setup pays for hold.
+  next = timed(-.080, -4, 101);
+  next.hold_wns = -.055;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  next.hold_wns = -.08;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"hold_wns"});
+}
+
+TEST(BufferRounds, WithoutAClockOtherCellSizesAreJudgedByTheLongestPath) {
+  Timing_feedback best;
+  best.delay = 200;
+  best.area = 100;
+  auto next = best;
+  next.area = 99;
+  next.delay = 201;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  next.delay = 203;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"max_delay"});
+  next.area = 101;
+  next.delay = 197;
+  EXPECT_EQ(size_refusals(best, next), Refusals{});
+  next.delay = 199;
+  EXPECT_EQ(size_refusals(best, next), Refusals{"no_improvement"});
 }
 
 TEST(BufferRounds, SettlesOnlyTheChangedTreesThatGotWorse) {
@@ -347,18 +452,126 @@ protected:
   }
   Buffer_rounds run(unsigned rounds) {
     Virtual_expansion stats;
-    return revise_buffer_plan(physical::Floorplan{}, first, steps, rounds, false, expanded, stats, replaced);
+    return revise_buffer_plan(physical::Floorplan{}, first, steps, rounds, false, expanded, stats);
   }
   std::shared_ptr<const gcell::Hints> first;
   Round_steps steps;
   Repair_result expanded;
-  std::deque<Repair_result> replaced;
   size_t crowded = 0;                                // the first plans that lack room
   std::vector<Timing_feedback> results;              // of the plans that are built
   std::vector<Plan_revision> asked;                  // what each plan starts from
   std::vector<double> times;                         // and with which timing
   std::vector<std::shared_ptr<gcell::Hints>> built;  // the plans that were built
 };
+
+TEST_F(Rounds, StableTreeSleepsUntilItsLoadChanges) {
+  steps.local = true;
+  auto plan = std::make_shared<gcell::Hints>(*first);
+  plan->buffers.at("b:Y").topology.branches.front().tile = 77;
+  first = plan;
+  const auto propose = steps.plan;
+  steps.plan = [&](Plan_revision revision, const Timing_feedback& timing, Legroute_plan_report& checked) {
+    auto next = propose(revision, timing, checked);
+    next.buffers.at("b:Y") = first->buffers.at("b:Y");
+    return next;
+  };
+  results = {timed(-.080, -4, 100), timed(-.070, -3, 100), timed(-.060, -2, 100)};
+  for (auto* sample : {&*expanded.timing, &results[0], &results[1], &results[2]}) {
+    sample->pin("b:Y").slew = .03;
+    sample->pin("b1:A").slack = -.02;
+  }
+  results[1].pin("b:Y").slew = .04;
+  const auto done = run(3);
+  ASSERT_GE(done.kept, 3u);
+  EXPECT_TRUE(asked.at(0).settled.empty());
+  EXPECT_TRUE(asked.at(1).settled.contains("b:Y"));
+  EXPECT_FALSE(asked.at(2).settled.contains("b:Y"));
+}
+
+TEST_F(Rounds, JointRevisionKeepsARealGainAndProtectsHold) {
+  steps.local = true;
+  results = {timed(-.080, -4, 102), timed(-.060, -3, 101)};
+  results[1].hold_wns = -.020;
+  const auto done = run(2);
+  ASSERT_EQ(asked.size(), 2u);
+  EXPECT_TRUE(asked.front().joint);
+  EXPECT_EQ(done.kept, 1u);
+  EXPECT_EQ(done.plan, built[0]);
+  EXPECT_EQ(expanded.timing->hold_wns, 0.);
+}
+
+TEST_F(Rounds, AJointRevisionIsJudgedByWhatItIsWorth) {
+  steps.local = true;
+  steps.window_percent = 10;
+  const auto with = [](Timing_feedback timing, double hold, unsigned violations) {
+    timing.hold_wns = hold;
+    timing.violations = violations;
+    return timing;
+  };
+  struct Case {
+    const char* name;
+    Timing_feedback before, after;
+    unsigned kept;
+  };
+  const Case cases[] = {
+      {"a hold that fails loses a hundredth of the gain", with(timed(-.50, -800, 100), -.108, 0), with(timed(-.40, -700, 101), -.109, 0), 1},
+      {"the total halves and the worst slack loses noise", timed(-.3050, -24, 100), timed(-.3053, -11, 101), 1},
+      {"one more pin over a limit for a fifth of the period", with(timed(-.50, -459, 100), 0, 5), with(timed(-.30, -137, 101), 0, 6), 1},
+      {"noise pays for no area", timed(-.50, -459, 100), timed(-.49999, -459, 102), 0},
+      {"less area while a met clock has less to spare", timed(.13114, 0, 102), timed(.13112, 0, 101), 1},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.name);
+    asked.clear();
+    built.clear();
+    expanded.timing = test.before;
+    results = {test.after, test.after};
+    EXPECT_EQ(run(2).kept, test.kept);
+    EXPECT_EQ(expanded.timing->area, test.kept ? test.after.area : test.before.area);
+    if (test.kept) {
+      EXPECT_EQ(asked.size(), 2u) << "the next revision starts from the kept one";
+    }
+  }
+}
+
+TEST_F(Rounds, SmallLossesOfJointRevisionsDoNotAddUp) {
+  steps.local = true;
+  // Each one saves room and is slower than the one before it by less than the wires are known. Together they are slower by more.
+  results = {timed(-.1004, -5, 99), timed(-.1008, -5, 98), timed(-.1004, -5, 97)};
+  for (auto& timing : results) {
+    timing.pin("a1:A").slack = -.05;
+  }
+  results[1].pin("a1:A").slack = -.09;
+  const auto done = run(3);
+  EXPECT_EQ(done.plans, 3u);
+  EXPECT_EQ(done.kept, 2u);
+  EXPECT_EQ(done.plan, built[2]);
+  EXPECT_EQ(asked[2].plan, built[0]) << "the second plan was refused";
+}
+
+TEST_F(Rounds, JointRevisionCanRecoverAreaAfterSetupPasses) {
+  steps.local = true;
+  expanded.timing = timed(.010, 0, 100);
+  results = {timed(.010, 0, 99.9)};
+  const auto done = run(1);
+  ASSERT_EQ(asked.size(), 1u);
+  EXPECT_TRUE(asked.front().joint);
+  EXPECT_EQ(done.kept, 1u);
+  EXPECT_EQ(done.plan, built[0]);
+}
+
+TEST_F(Rounds, OutsideTheTimingWindowRevisionsMustSaveRoom) {
+  steps.local = true;
+  steps.window_percent = 10;
+  expanded.timing = timed(.120, 0, 100);
+  results = {timed(.130, 0, 102)};
+  const auto done = run(1);
+  ASSERT_EQ(asked.size(), 1u);
+  EXPECT_TRUE(asked.front().narrow);
+  EXPECT_FALSE(asked.front().joint);
+  EXPECT_EQ(done.kept, 0u);
+  EXPECT_EQ(expanded.timing->area, 100);
+}
 
 TEST_F(Rounds, GoOnFromTheBestPlan) {
   results = {timed(-.080, -4, 100), timed(-.090, -4, 100), timed(-.070, -3, 100)};
@@ -381,10 +594,28 @@ TEST_F(Rounds, GoOnFromTheBestPlan) {
   EXPECT_TRUE(asked.back().narrow);
   EXPECT_EQ(asked.back().settled, Tree_drivers{});
   EXPECT_EQ(expanded.timing->wns, -.070);
-  ASSERT_EQ(replaced.size(), 3u);  // the results that the timer may still look at
-  EXPECT_EQ(replaced[0].timing->wns, -.100);
-  EXPECT_EQ(replaced[1].timing->wns, -.090);
-  EXPECT_EQ(replaced[2].timing->wns, -.080);
+}
+
+// A realized plan is as large as the design.
+TEST_F(Rounds, OnlyTheBestPlanStaysInMemory) {
+  results = {timed(-.090, -4, 100), timed(-.095, -4, 100), timed(-.080, -4, 100)};
+  std::vector<std::weak_ptr<hhds::Graph>> netlists;
+  const auto alive = [&] { return std::ranges::count_if(netlists, [](const auto& netlist) { return !netlist.expired(); }); };
+  steps.realize = [&, realize = steps.realize](std::shared_ptr<gcell::Hints> plan, Virtual_expansion& stats) {
+    EXPECT_EQ(alive(), netlists.empty() ? 0 : 1);
+    auto result = realize(std::move(plan), stats);
+    result.libraries.push_back(std::make_unique<hhds::GraphLibrary>());
+    result.placed.graph = result.libraries.back()->create_io("top")->create_graph();
+    netlists.push_back(result.placed.graph);
+    return result;
+  };
+  for (size_t i = 0; i < results.size(); ++i) {  // each refused plan settles one more tree
+    results[i].pin(i % 2 ? "a1:A" : "b1:A").slack = -.5;
+  }
+  run(3);
+  ASSERT_EQ(netlists.size(), 4u) << "three for time and one for room, which could not be timed";
+  EXPECT_EQ(alive(), 1);
+  EXPECT_EQ(netlists[2].lock(), expanded.placed.graph);
 }
 
 TEST_F(Rounds, APlanThatLacksRoomTakesNoRound) {

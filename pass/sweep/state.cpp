@@ -35,6 +35,7 @@
 #include "affine_amount.hpp"
 #include "attr_carry.hpp"
 #include "bus_name.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "sweep.hpp"
 
@@ -117,24 +118,32 @@ bool affine_amounts(const livehd::synth::Affine_chain& chain, int max_bits, std:
   return !out.empty();
 }
 
-// One flop under analysis.
-struct Flop_info {
-  hhds::Node_class node;
+// What one data input and its enable load into a register, or a write port into the words of a memory.
+struct Load {
   hhds::Pin_class din;
   hhds::Pin_class enable;
+  int32_t lane = 0;  // data bits behind one bit of the enable (0: the enable is one condition for all of them)
+};
+
+// One flop under analysis, or one memory. A write may go to any word of a memory, so its bit i stands for bit i of
+// all words, a column: constant when no word ever holds anything else.
+struct State_info {
+  hhds::Node_class node;
+  std::vector<Load> loads;
   int32_t width = 0;
   bool is_signed = false;
-  bool has_reset = false;
+  bool is_memory = false;
+  bool has_start = false;     // `start` says what each bit starts with; else any value is a legal choice
   int32_t group = 0;          // flops sharing a reset net are evaluated together (0: no reset)
-  std::vector<int8_t> reset;  // per bit: 0, 1, or -1 unknown / not constant
+  std::vector<int8_t> start;  // per bit: 0, 1, or -1 unknown / not constant
   std::vector<int8_t> klass;  // per bit: 0/1 = hypothesised (then proven) constant, -1 live
 };
 
 class Evaluator {
 public:
-  Evaluator(const absl::flat_hash_map<hhds::Class_index, int32_t>& flop_of, const std::vector<Flop_info>& flops, size_t node_budget,
+  Evaluator(const absl::flat_hash_map<hhds::Class_index, int32_t>& state_of, const std::vector<State_info>& states, size_t node_budget,
             const absl::flat_hash_map<hhds::Class_index, Val>& assumed = {})
-      : flop_of_(flop_of), flops_(flops), budget_(node_budget), assumed_(assumed) {}
+      : state_of_(state_of), states_(states), budget_(node_budget), assumed_(assumed) {}
 
   // Value of bit `i` of the signal `pin` drives (extension past its width).
   Val bit(const hhds::Pin_class& pin, int i, int depth = 0) {
@@ -157,20 +166,17 @@ public:
       }
       return c.bit_test(i) ? Val::one() : Val::zero();
     }
-    // A graph input, or a pin whose width nobody stamped, can hold anything.
+    // A graph input can hold anything its width allows, a pin whose width nobody stamped anything at all.
+    const bool narrow = gu::bits_of(pin) > 0 && i >= gu::bits_of(pin) && gu::is_unsign(pin);
     if (gu::is_graph_input_pin(pin) || gu::bits_of(pin) <= 0) {
-      return Val::anything();
+      return narrow ? Val::zero() : Val::anything();
     }
     const auto& v = vec(pin, depth);
     const int w = static_cast<int>(v.size());
     if (i < w) {
       return v[static_cast<size_t>(i)];
     }
-    // past the declared width: zero for unsigned, the sign bit for signed
-    if (gu::is_unsign(pin)) {
-      return Val::zero();
-    }
-    return v.back();
+    return narrow ? Val::zero() : v.back();  // past the declared width a signed value repeats its sign bit
   }
 
 private:
@@ -202,15 +208,16 @@ private:
     }
     const auto node = pin.get_master_node();
     const auto op = gu::type_op_of(node);
-    if (op == Ntype_op::Flop) {
-      // a candidate flop bit still hypothesised constant reads its constant
-      auto it = flop_of_.find(node.get_class_index());
+    if (op == Ntype_op::Flop || op == Ntype_op::Memory) {
+      // A candidate state bit still hypothesised constant reads its constant. A memory output is one word, or all words
+      // side by side.
       Vec v = all_unknown(w);
-      if (it != flop_of_.end() && pin.get_port_id() == 0) {
-        const auto& k = flops_[static_cast<size_t>(it->second)].klass;
-        for (int i = 0; i < w && i < static_cast<int>(k.size()); ++i) {
-          if (k[static_cast<size_t>(i)] >= 0) {
-            v[static_cast<size_t>(i)] = k[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero();
+      if (const auto it = state_of_.find(node.get_class_index()); it != state_of_.end()) {
+        const auto& k = states_[static_cast<size_t>(it->second)].klass;
+        const int known = pin.get_port_id() == Ntype::Memory_readall_pid ? w : std::min(w, static_cast<int>(k.size()));
+        for (int i = 0; i < known; ++i) {
+          if (const auto value = k[static_cast<size_t>(i) % k.size()]; value >= 0) {
+            v[static_cast<size_t>(i)] = value == 1 ? Val::one() : Val::zero();
           }
         }
       }
@@ -627,41 +634,12 @@ private:
     return v;
   }
 
-  const absl::flat_hash_map<hhds::Class_index, int32_t>& flop_of_;
-  const std::vector<Flop_info>& flops_;
+  const absl::flat_hash_map<hhds::Class_index, int32_t>& state_of_;
+  const std::vector<State_info>& states_;
   size_t budget_;
   const absl::flat_hash_map<hhds::Class_index, Val>& assumed_;
   absl::flat_hash_map<hhds::Class_index, Vec> memo_;
 };
-
-// Zero is a legal choice for unspecified power-on contents (including a
-// synchronous read register). Every enabled write must preserve that choice,
-// even with byte enables, multiple ports or read forwarding. Only used on
-// synthesis copies. This includes combinational arrays used as wiring around
-// storage: the array base must be zero or unspecified, with no whole-array
-// update. The caller has already excluded loader-backed images.
-bool zero_memory(const hhds::Node_class& mem) {
-  bool written = false;
-  for (const auto& pin : mem.inp_sorted_pins()) {
-    const auto field = Ntype::get_sink_name(Ntype_op::Memory, pin.get_port_id() % Ntype::Memory_port_stride);
-    if (field == "update" || field == "update_enable") {
-      return false;
-    }
-    if (field != "din" && field != "initial") {
-      continue;
-    }
-    const auto d = pin.get_driver_pin();
-    if (!d.is_const()) {
-      return false;
-    }
-    const auto& k = gu::const_of(d);
-    if (k.has_unknowns() || !k.is_numeric() || !k.is_known_false()) {
-      return false;
-    }
-    written |= field == "din";
-  }
-  return written;
-}
 
 // ---------------------------------------------------------------- flop access
 bool single_depth(const hhds::Node_class& flop) {
@@ -715,6 +693,87 @@ hhds::Pin_class make_concat(hhds::Graph& g, const std::vector<Lane>& lanes_lsb_f
   return out;
 }
 
+// The value of `w` bits that the lanes make up, LSB first.
+hhds::Pin_class join_lanes(hhds::Graph& g, const std::vector<Lane>& lanes, int w, bool is_signed) {
+  auto value = lanes.size() == 1 ? lanes.front().value : make_concat(g, lanes);
+  if (is_signed) {
+    // The lanes rebuild the exact w-bit pattern unsigned; a Sext keeping all w bits (b is the kept bit count)
+    // makes it the same signed value, so readers that sign-extend past w still read the top bit.
+    auto sext = gu::create_typed_node(g, Ntype_op::Sext);
+    value.connect_sink(gu::setup_sink_by_name(sext, "a"));
+    gu::create_const(g, *Dlop::create_integer(w)).connect_sink(gu::setup_sink_by_name(sext, "b"));
+    value = sext.create_driver_pin(0);
+    gu::set_sbits(value, w);
+  }
+  return value;
+}
+
+// Every reader of a memory reads the constant replace[c] in place of column c (replace[c] < 0: the memory as before).
+// The memory keeps the column: the lowering to registers drops what nothing reads. Returns the columns that were read.
+std::vector<int> fold_columns(hhds::Graph& g, const hhds::Node_class& mem, const std::vector<int8_t>& replace) {
+  const auto columns = static_cast<int>(replace.size());
+  std::vector<bool> was_read(replace.size(), false);
+  for (const auto& out : mem.out_pins_snapshot()) {
+    // An output is one word, or all words side by side.
+    const int w = out.get_port_id() == Ntype::Memory_readall_pid ? gu::bits_of(out) : std::min(gu::bits_of(out), columns);
+    if (w <= 0 || w != gu::bits_of(out)) {
+      continue;
+    }
+    std::vector<int8_t> value(static_cast<size_t>(w));
+    for (int i = 0; i < w; ++i) {
+      value[static_cast<size_t>(i)] = replace[static_cast<size_t>(i % columns)];
+    }
+    std::vector<hhds::Edge_class> readers;
+    for (const auto& e : readers_of(out)) {
+      std::pair<int64_t, int64_t> window{0, w};
+      const auto node = e.sink.get_master_node();
+      if (gu::type_op_of(node) == Ntype_op::Get_mask && e.sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Get_mask, "a")) {
+        if (const auto range = gu::bit_range(node); range && range->second <= w) {
+          window = *range;
+        }
+      }
+      bool folds = false;
+      for (auto i = window.first; i < window.second; ++i) {
+        if (value[static_cast<size_t>(i)] >= 0) {
+          was_read[static_cast<size_t>(i % columns)] = folds = true;
+        }
+      }
+      if (folds) {
+        readers.push_back(e);
+      }
+    }
+    if (readers.empty()) {
+      continue;
+    }
+    std::vector<Lane> lanes;
+    for (int i = 0, j = 0; i < w; i = j) {
+      const bool live = value[static_cast<size_t>(i)] < 0;
+      while (j < w && (value[static_cast<size_t>(j)] < 0) == live) {
+        ++j;
+      }
+      if (live) {
+        auto kept = gu::create_get_mask(g, out, i, j).create_driver_pin(0);
+        gu::set_ubits(kept, j - i);
+        lanes.push_back({kept, j - i});
+      } else {
+        lanes.push_back({const_bits(g, value, i, j), j - i});
+      }
+    }
+    const auto result = join_lanes(g, lanes, w, !gu::is_unsign(out));
+    for (const auto& e : readers) {
+      e.sink.del_sink(out);
+      result.connect_sink(e.sink);
+    }
+  }
+  std::vector<int> folded;
+  for (int c = 0; c < columns; ++c) {
+    if (was_read[static_cast<size_t>(c)]) {
+      folded.push_back(c);
+    }
+  }
+  return folded;
+}
+
 }  // namespace
 
 struct State_sweeper {
@@ -726,8 +785,8 @@ struct State_sweeper {
   // name, every other kept bit is a single-bit flop named after its source bit), so LEC pairs it bit by bit.
   bool bit_names = false;
   State_stats stats;
-  std::vector<Flop_info> flops;
-  absl::flat_hash_map<hhds::Class_index, int32_t> flop_of;
+  std::vector<State_info> states;
+  absl::flat_hash_map<hhds::Class_index, int32_t> state_of;
   // The nets that reset flops. While a group's next states are evaluated its reset is
   // inactive: when it is active the flops hold their reset value, which is the claim.
   // A group is a (net, polarity): two flops can read one net with opposite `negreset`, and each
@@ -740,8 +799,53 @@ struct State_sweeper {
   absl::flat_hash_map<std::pair<hhds::Class_index, bool>, int32_t> group_of_reset;
 
   // ------------------------------------------------------------ collection
+  void add_state(State_info info) {
+    info.klass.assign(static_cast<size_t>(info.width), -1);
+    state_of.emplace(info.node.get_class_index(), static_cast<int32_t>(states.size()));
+    states.push_back(std::move(info));
+  }
+
+  // The columns of one memory. Not the ones of a memory that is loaded from outside or stored as a whole.
+  void collect_memory(const hhds::Node_class& node) {
+    if (gu::memory_image_of(node)) {
+      return;
+    }
+    const auto view = gu::memory_view(node);
+    if (view.bits <= 0 || view.size <= 0 || !view.update.is_invalid() || !view.update_enable.is_invalid()) {
+      return;
+    }
+    State_info info;
+    info.node = node;
+    info.width = static_cast<int32_t>(view.bits);
+    info.is_memory = true;
+    const auto lane = view.wensize > 1 ? (view.bits % view.wensize == 0 ? view.bits / view.wensize : 0) : 0;
+    for (const auto& port : view.writes) {
+      info.loads.push_back({.din = port.din, .enable = port.enable, .lane = static_cast<int32_t>(lane)});
+    }
+    // A reset restores the initial contents, or zeros. An array without them reads zeros too.
+    info.has_start = !view.initial.is_invalid() || !view.reset.is_invalid() || view.is_array();
+    info.start.assign(static_cast<size_t>(info.width), 0);
+    if (!view.initial.is_invalid()) {
+      if (!view.initial.is_const()) {
+        return;
+      }
+      const auto& c = gu::const_of(view.initial);
+      for (int64_t i = 0; i < view.bits * view.size; ++i) {
+        const auto value
+            = c.has_unknowns() && c.unknown_bit_test(static_cast<int>(i)) ? int8_t{-1} : static_cast<int8_t>(c.bit_test(static_cast<int>(i)) ? 1 : 0);
+        auto& start = info.start[static_cast<size_t>(i % view.bits)];
+        start = i < view.bits || start == value ? value : int8_t{-1};
+      }
+    }
+    add_state(std::move(info));
+  }
+
   void collect() {
     for (auto node : g.body().nodes()) {
+      if (opt.fold_memories && gu::type_op_of(node) == Ntype_op::Memory) {
+        collect_memory(node);
+        continue;
+      }
       if (gu::type_op_of(node) != Ntype_op::Flop || !single_depth(node)) {
         continue;
       }
@@ -749,22 +853,21 @@ struct State_sweeper {
       if (q.is_invalid()) {
         continue;
       }
-      Flop_info info;
+      State_info info;
       info.node = node;
       info.width = gu::bits_of(q);
       info.is_signed = !gu::is_unsign(q);
       if (info.width <= 0) {
         continue;
       }
-      info.din = gu::get_driver_of_sink_name(node, "din");
-      info.enable = gu::get_driver_of_sink_name(node, "enable");
-      if (info.din.is_invalid() || gu::get_driver_of_sink_name(node, "clock_pin").is_invalid()) {
+      info.loads.push_back({.din = gu::get_driver_of_sink_name(node, "din"), .enable = gu::get_driver_of_sink_name(node, "enable")});
+      if (info.loads.front().din.is_invalid() || gu::get_driver_of_sink_name(node, "clock_pin").is_invalid()) {
         continue;
       }
       const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
       const auto initial = gu::get_driver_of_sink_name(node, "initial");
-      info.has_reset = !rst.is_invalid();
-      if (info.has_reset) {
+      info.has_start = !rst.is_invalid();
+      if (info.has_start) {
         // the inactive level of the reset net must be known to evaluate the next state at it
         const auto neg = gu::get_driver_of_sink_name(node, "negreset");
         if (!neg.is_invalid() && (!neg.is_const() || gu::const_of(neg).has_unknowns())) {
@@ -777,8 +880,8 @@ struct State_sweeper {
         }
         info.group = it->second;
       }
-      info.reset.assign(static_cast<size_t>(info.width), -1);
-      if (info.has_reset) {
+      info.start.assign(static_cast<size_t>(info.width), -1);
+      if (info.has_start) {
         // a reset needs a known value to compare the next state against
         if (initial.is_invalid() || !initial.is_const()) {
           continue;
@@ -788,23 +891,21 @@ struct State_sweeper {
           if (c.has_unknowns() && c.unknown_bit_test(i)) {
             continue;
           }
-          info.reset[static_cast<size_t>(i)] = c.bit_test(i) ? 1 : 0;
+          info.start[static_cast<size_t>(i)] = c.bit_test(i) ? 1 : 0;
         }
       } else if (!initial.is_invalid()) {
         continue;  // a power-on value we must respect
       }
-      info.klass.assign(static_cast<size_t>(info.width), -1);
-      flop_of.emplace(node.get_class_index(), static_cast<int32_t>(flops.size()));
-      flops.push_back(std::move(info));
+      add_state(std::move(info));
     }
   }
 
   // ------------------------------------------------------------- constants
-  // Which bits of every candidate flop are constant, by induction.
+  // Which bits of every candidate flop, and which columns of every candidate memory, are constant, by induction.
   //
   // Hypothesise that every candidate bit already holds its constant -- the reset
   // value for a flop with a known reset, and a free choice (0 first, then 1) for a
-  // flop with neither reset nor initial value -- then evaluate each bit's next
+  // flop or memory with neither reset nor initial value -- then evaluate each bit's next
   // state under that hypothesis, the other bits' constants included, so a ring of
   // FIFOs whose valid bits keep each other at 0 is proven at once. A bit whose
   // next state is not provably its constant falls out; repeat until nothing falls
@@ -813,37 +914,59 @@ struct State_sweeper {
   //
   // Returns true when any bit is constant.
   bool classify_constants() {
-    for (auto& info : flops) {
+    for (auto& info : states) {
       for (int i = 0; i < info.width; ++i) {
-        info.klass[static_cast<size_t>(i)] = info.has_reset ? info.reset[static_cast<size_t>(i)] : static_cast<int8_t>(0);
+        info.klass[static_cast<size_t>(i)] = info.has_start ? info.start[static_cast<size_t>(i)] : static_cast<int8_t>(0);
       }
     }
-    // The next-state value of bit i of a flop under the current hypothesis.
-    const auto next_of = [&](Evaluator& ev, const Flop_info& info, int i) {
-      const Val hold = info.klass[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero();
-      Val load = ev.bit(info.din, i);
-      if (info.enable.is_invalid()) {
-        return load;
+    // Whether a load takes bit i.
+    const auto enable_of = [](Evaluator& ev, const Load& load, int i) {
+      const auto& en = load.enable;
+      if (en.is_invalid()) {
+        return Val::one();
       }
-      const auto en = ev.bit(info.enable, 0);
-      if (en.is_one()) {
-        return load;
+      if (load.lane > 0) {
+        return ev.bit(en, i / load.lane);
       }
-      if (en.is_zero()) {
-        return hold;  // never loads
+      const auto first = ev.bit(en, 0);
+      if (first.is_one()) {
+        return first;
       }
-      return join(load, hold);
+      const int w = en.is_const() ? static_cast<int>(gu::const_of(en).get_signed_bits()) : gu::bits_of(en);
+      for (int k = 0; k < w; ++k) {
+        if (!ev.bit(en, k).is_zero()) {
+          return Val::anything();
+        }
+      }
+      return first;
+    };
+    // The value of bit i after a clock edge under the current hypothesis. A write leaves the other words of a memory.
+    const auto next_of = [&](Evaluator& ev, const State_info& info, int i) {
+      bool holds = info.is_memory;
+      Val next;
+      for (const auto& load : info.loads) {
+        const auto en = enable_of(ev, load, i);
+        holds = holds || !en.is_one();
+        if (!en.is_zero()) {
+          next = join(next, ev.bit(load.din, i));
+        }
+      }
+      return holds ? join(next, info.klass[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero()) : next;
     };
     // Walk forward from all changed Qs together. Reconvergent logic is visited
     // once per round, without building a potentially quadratic flop-to-flop
     // relation by tracing every D and enable back through the same cones.
-    const auto din_pid = Ntype::get_sink_pid(Ntype_op::Flop, "din");
-    const auto enable_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
+    const auto is_load
+        = [flop_din = Ntype::get_sink_pid(Ntype_op::Flop, "din"), flop_enable = Ntype::get_sink_pid(Ntype_op::Flop, "enable"),
+           din = Ntype::get_sink_pid(Ntype_op::Memory, "din"), enable = Ntype::get_sink_pid(Ntype_op::Memory, "enable")](Ntype_op op, hhds::Port_id pid) {
+            const auto field = pid % Ntype::Memory_port_stride;
+            return op == Ntype_op::Flop ? pid == flop_din || pid == flop_enable : field == din || field == enable;
+          };
     absl::flat_hash_set<hhds::Class_index> seen;
     std::vector<hhds::Node_class> stack;
     const auto fixpoint = [&](std::vector<int32_t> dirty) {
       int rounds = 0;
-      std::vector<bool> in_dirty(flops.size(), false);
+      std::vector<bool> in_dirty(states.size(), false);
       while (!dirty.empty() && rounds < 100'000) {
         ++rounds;
         std::vector<int32_t> next_dirty;
@@ -856,9 +979,9 @@ struct State_sweeper {
           if (gi > 0) {
             assumed.emplace(groups[gi - 1].reset_net, groups[gi - 1].inactive);
           }
-          Evaluator ev(flop_of, flops, 400'000'000, assumed);
+          Evaluator ev(state_of, states, 400'000'000, assumed);
           for (const auto f : dirty) {
-            auto& info = flops[static_cast<size_t>(f)];
+            auto& info = states[static_cast<size_t>(f)];
             if (info.group != static_cast<int32_t>(gi)) {
               continue;
             }
@@ -892,17 +1015,17 @@ struct State_sweeper {
               }
               const auto reader = edge.sink.get_master_node();
               const auto key = reader.get_class_index();
-              if (gu::type_op_of(reader) != Ntype_op::Flop) {
+              const auto op = gu::type_op_of(reader);
+              if (op != Ntype_op::Flop && op != Ntype_op::Memory) {
                 if (seen.insert(key).second) {
                   stack.push_back(reader);
                 }
                 continue;
               }
-              const auto pid = edge.sink.get_port_id();
-              if (pid != din_pid && pid != enable_pid) {
+              if (!is_load(op, edge.sink.get_port_id())) {
                 continue;
               }
-              if (const auto it = flop_of.find(key); it != flop_of.end() && !in_dirty[static_cast<size_t>(it->second)]) {
+              if (const auto it = state_of.find(key); it != state_of.end() && !in_dirty[static_cast<size_t>(it->second)]) {
                 in_dirty[static_cast<size_t>(it->second)] = true;
                 next_dirty.push_back(it->second);
               }
@@ -913,16 +1036,16 @@ struct State_sweeper {
       }
       return rounds;
     };
-    std::vector<int32_t> all_flops(flops.size());
-    for (size_t f = 0; f < flops.size(); ++f) {
-      all_flops[f] = static_cast<int32_t>(f);
+    std::vector<int32_t> all(states.size());
+    for (size_t f = 0; f < states.size(); ++f) {
+      all[f] = static_cast<int32_t>(f);
     }
-    stats.fix_rounds += static_cast<size_t>(fixpoint(all_flops));
+    stats.fix_rounds += static_cast<size_t>(fixpoint(all));
     // A free bit that fell out of the "starts at 0" hypothesis may be a constant 1.
     std::vector<std::pair<size_t, int>> retry;
-    for (size_t f = 0; f < flops.size(); ++f) {
-      auto& info = flops[f];
-      if (info.has_reset) {
+    for (size_t f = 0; f < states.size(); ++f) {
+      auto& info = states[f];
+      if (info.has_start) {
         continue;
       }
       for (int i = 0; i < info.width; ++i) {
@@ -933,9 +1056,9 @@ struct State_sweeper {
       }
     }
     if (!retry.empty()) {
-      stats.fix_rounds += static_cast<size_t>(fixpoint(all_flops));
+      stats.fix_rounds += static_cast<size_t>(fixpoint(all));
     }
-    for (const auto& info : flops) {
+    for (const auto& info : states) {
       for (int i = 0; i < info.width; ++i) {
         if (info.klass[static_cast<size_t>(i)] >= 0) {
           return true;
@@ -948,7 +1071,7 @@ struct State_sweeper {
   // Rebuild `info.node` keeping only the bits for which `keep[i]` is true. Bits
   // that are not kept read `replace[i]` (a constant, 0/1) -- or 0 when unobserved.
   // Returns true when the graph changed.
-  bool rebuild(const Flop_info& info, const std::vector<bool>& keep, const std::vector<int8_t>& replace, bool unobserved = false) {
+  bool rebuild(const State_info& info, const std::vector<bool>& keep, const std::vector<int8_t>& replace, bool unobserved = false) {
     const int w = info.width;
     int kept = 0;
     for (int i = 0; i < w; ++i) {
@@ -1005,17 +1128,8 @@ struct State_sweeper {
         }
         i = j;
       }
-      result = lanes.size() == 1 ? lanes.front().value : make_concat(g, lanes);
-      if (info.is_signed) {
-        // The lanes rebuild the exact w-bit pattern unsigned; a Sext keeping all w bits (b is the kept bit count)
-        // makes it the same signed value, so readers that sign-extend past w still read the top bit. An
-        // unobserved top bit reads 0 here, which no reader can see (reading past w would have demanded it).
-        auto sext = gu::create_typed_node(g, Ntype_op::Sext);
-        result.connect_sink(gu::setup_sink_by_name(sext, "a"));
-        gu::create_const(g, *Dlop::create_integer(w)).connect_sink(gu::setup_sink_by_name(sext, "b"));
-        result = sext.create_driver_pin(0);
-        gu::set_sbits(result, w);
-      }
+      // An unobserved top bit reads 0, which no reader can see (reading past w would have demanded it).
+      result = join_lanes(g, lanes, w, info.is_signed);
     }
     // Every reader of the old Q -- including the new flops' own feedback, which
     // was wired to the old Q while they were built -- now reads the new value.
@@ -1030,7 +1144,7 @@ struct State_sweeper {
     return true;
   }
 
-  hhds::Pin_class make_flop_run(const Flop_info& info, int lo, int hi, const std::string& name, int w, bool index_run) {
+  hhds::Pin_class make_flop_run(const State_info& info, int lo, int hi, const std::string& name, int w, bool index_run) {
     auto src = info.node;
     auto dst = gu::create_typed_node(g, Ntype_op::Flop);
     gu::carry_node_attrs(src, dst);
@@ -1479,7 +1593,7 @@ struct State_sweeper {
       if (dead == 0) {
         continue;
       }
-      Flop_info info;
+      State_info info;
       info.node = node;
       info.width = w;
       info.is_signed = !gu::is_unsign(q);
@@ -1502,7 +1616,7 @@ struct State_sweeper {
       for (const auto& port : mem.out_sorted_pins()) {
         observed = observed || any_demand(port);
       }
-      if (observed && !(opt.fold_zero_memories && zero_memory(mem))) {
+      if (observed) {
         continue;
       }
       if (opt.on_memory_dropped) {
@@ -1517,7 +1631,17 @@ struct State_sweeper {
 
   bool apply_constants() {
     bool changed = false;
-    for (auto& info : flops) {
+    for (auto& info : states) {
+      if (info.is_memory) {
+        for (const auto column : fold_columns(g, info.node, info.klass)) {
+          if (opt.on_fold) {
+            opt.on_fold(info.node, column, info.klass[static_cast<size_t>(column)]);
+          }
+          ++stats.const_columns;
+          changed = true;
+        }
+        continue;
+      }
       std::vector<bool> keep(static_cast<size_t>(info.width), true);
       std::vector<int8_t> replace(static_cast<size_t>(info.width), 0);
       size_t n = 0;
@@ -1567,7 +1691,7 @@ bool fold_flop_bits(hhds::Graph& g, const hhds::Node_class& flop, const std::vec
   }
   State_sweeper s(g, {});
   s.bit_names = true;
-  Flop_info info;
+  State_info info;
   info.node = flop;
   info.width = w;
   info.is_signed = !gu::is_unsign(q);
@@ -1592,10 +1716,17 @@ bool drop_memory(hhds::Graph& g, const hhds::Node_class& mem) {
   return true;
 }
 
+bool fold_memory_columns(hhds::Graph& g, const hhds::Node_class& mem, const std::vector<int8_t>& replace) {
+  if (mem.is_invalid() || gu::type_op_of(mem) != Ntype_op::Memory || replace.empty()) {
+    return false;
+  }
+  return !fold_columns(g, mem, replace).empty();
+}
+
 State_stats sweep_state(hhds::Graph& g, const State_options& options) {
   State_sweeper s(g, options);
   s.collect();
-  if (!s.flops.empty() && s.classify_constants()) {
+  if (!s.states.empty() && s.classify_constants()) {
     s.apply_constants();
   }
   if (options.unobserved) {

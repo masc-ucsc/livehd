@@ -6,6 +6,7 @@
 #include <map>
 #include <numeric>
 #include <random>
+#include <set>
 #include <utility>
 
 #include "gtest/gtest.h"
@@ -42,6 +43,35 @@ TEST(ClockBounds, GateEditsKeepBothTransitionsAtEveryActiveCorner) {
   after = before;
   after[2].pins.clear();
   EXPECT_FALSE(check_gate_slacks(before, after, 64).same_coverage);
+}
+
+TEST(ClockBounds, AnEditIsRefusedOnlyForWhatItDoesToAPulse) {
+  constexpr float none = std::numeric_limits<float>::infinity(), unchecked = std::numeric_limits<float>::quiet_NaN();
+  const auto pins = [](std::vector<float> a, std::vector<float> b) {
+    return Sink_arrivals{
+        {"a:CK", {"clock", 100, {}, std::move(a)}},
+        {"b:CK", {"clock", 100, {}, std::move(b)}}
+    };
+  };
+  const auto before = pins({5, none}, {-3, unchecked});
+  EXPECT_EQ(pulse_regression(before, before), "");
+  EXPECT_EQ(pulse_regression(before, pins({0, none}, {-3, unchecked})), "");
+  EXPECT_EQ(pulse_regression(before, pins({5, none}, {-1, 2})), "");  // better, and with one more check
+  EXPECT_EQ(pulse_regression(before, pins({-1, none}, {-3, unchecked})), "pulse_width");
+  EXPECT_EQ(pulse_regression(before, pins({5, none}, {-4, unchecked})), "pulse_width");
+  EXPECT_EQ(pulse_regression(before, pins({5, -none}, {-3, unchecked})), "pulse_width");  // no pulse is left
+  EXPECT_EQ(pulse_regression(before, pins({5, none}, {-3, -2})), "pulse_width");          // a new check that fails
+  EXPECT_EQ(pulse_regression(before, pins({unchecked, none}, {-3, unchecked})), "missing_pulse_check");
+  EXPECT_EQ(pulse_regression(before, pins({none, none}, {-3, unchecked})), "missing_pulse_check");  // a cell without the limit
+  EXPECT_EQ(pulse_regression(before, pins({5, none}, {})), "missing_pulse_check");
+  // A pin that the edit adds has no other pulse to compare with, and one that it removes has no pulse.
+  auto added = before;
+  added["c:CK"].pulse_slack_ps = {unchecked, 1};
+  EXPECT_EQ(pulse_regression(before, added), "");
+  EXPECT_EQ(pulse_regression(added, before), "");
+  added.at("c:CK").pulse_slack_ps = {unchecked, -1};
+  EXPECT_EQ(pulse_regression(before, added), "pulse_width");
+  EXPECT_EQ(pulse_regression({}, {}), "");
 }
 
 TEST(ClockBounds, JointLeafArrivalsRespectHoldingEdgesPeriodAndBlockedComponents) {
@@ -364,17 +394,24 @@ TEST(ClockBounds, BalanceKeepsTheWorstHoldPathAndTheBudget) {
   EXPECT_THROW((void)balance_leaf_slacks({0, 1000, 1000, 1000, 1000}, alone, edges, {}, 0, 1), std::invalid_argument);
 }
 TEST(ClockBounds, LeafDelaysMustGainMoreSetupThanTheyLoseHold) {
-  EXPECT_TRUE(leaf_delays_pay({-200, -75, -900}, {-180, -77, -800}));
-  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-198, -83, -800}));
-  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-200, -83, -600})) << "the sum decides only when the worst hold path stays";
-  EXPECT_TRUE(leaf_delays_pay({-200, -75, -900}, {-200.2, -75.2, -600}));
-  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-200, -60, -900})) << "delays are for setup";
-  EXPECT_FALSE(leaf_delays_pay({-200, -75, -900}, {-202, -75, -600}));
-  // Hold that passes, or has no check, can only lose what then fails.
-  EXPECT_TRUE(leaf_delays_pay({-200, 60, -900}, {-190, 5, -800}));
-  EXPECT_FALSE(leaf_delays_pay({-200, 60, -900}, {-190, -15, -800}));
-  constexpr auto none = std::numeric_limits<double>::infinity();
-  EXPECT_TRUE(leaf_delays_pay({-200, none, -900}, {-190, none, -800}));
+  // The same rule with a critical path of 500 ps and of 10 ns.
+  for (const double unit : {1., 20.}) {
+    const auto pay = [&](const Tree_slack& before, const Tree_slack& after) {
+      const auto times = [&](const Tree_slack& tree) { return Tree_slack{unit * tree.setup, unit * tree.hold, unit * tree.setup_tns}; };
+      return leaf_delays_pay(times(before), times(after), unit * 500);
+    };
+    EXPECT_TRUE(pay({-200, -75, -900}, {-180, -77, -800}));
+    EXPECT_FALSE(pay({-200, -75, -900}, {-198, -83, -800}));
+    EXPECT_FALSE(pay({-200, -75, -900}, {-200, -83, -600})) << "the sum decides only when the worst hold path stays";
+    EXPECT_TRUE(pay({-200, -75, -900}, {-200.2, -75.2, -600}));
+    EXPECT_FALSE(pay({-200, -75, -900}, {-200, -60, -900})) << "delays are for setup";
+    EXPECT_FALSE(pay({-200, -75, -900}, {-202, -75, -600}));
+    // Hold that passes, or has no check, can only lose what then fails.
+    EXPECT_TRUE(pay({-200, 60, -900}, {-190, 5, -800}));
+    EXPECT_FALSE(pay({-200, 60, -900}, {-190, -15, -800}));
+    constexpr auto none = std::numeric_limits<double>::infinity();
+    EXPECT_TRUE(pay({-200, none, -900}, {-190, none, -800}));
+  }
 }
 using Parts = std::map<uint64_t, uint64_t>;
 TEST(ClockBounds, PinsThatCaptureSlowPathsLeaveThoseThatLaunchThem) {
@@ -457,6 +494,7 @@ TEST(ClockBounds, PinsThatLaunchALimitingPathGetTheirOwnLeaf) {
                             {8, 7}
   }))
       << "a leaf with no other pins stays, and one that is not named";
+  EXPECT_EQ(parts.launches, (std::set<uint64_t>{2, 4, 5, 6}));
   EXPECT_EQ(split_launches(pins,
                            {
                                {9, -90.}
@@ -574,12 +612,13 @@ TEST(ClockBounds, InheritedDelayCountsAgainstTheLeafBudget) {
   EXPECT_DOUBLE_EQ(y[1], 25);
 }
 TEST(ClockBounds, ALongWaitMayLackMoreThanAShortOne) {
-  EXPECT_DOUBLE_EQ(wait_correction_ps(8, 20, .25), 8);
-  EXPECT_DOUBLE_EQ(wait_correction_ps(40, 20, .25), 15);
-  EXPECT_DOUBLE_EQ(wait_correction_ps(30, 370, .25), 30);
-  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, .25), 100) << "a leaf without room for its stages must not ask for ever more";
-  EXPECT_DOUBLE_EQ(wait_correction_ps(-5, 400, .25), 0);
-  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, 0), 15);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(8, 20, .25, 500), 8);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(40, 20, .25, 500), 15);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(400, 200, .25, 5000), 150);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(30, 370, .25, 500), 30);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, .25, 500), 100) << "a leaf without room for its stages must not ask for ever more";
+  EXPECT_DOUBLE_EQ(wait_correction_ps(-5, 400, .25, 500), 0);
+  EXPECT_DOUBLE_EQ(wait_correction_ps(200, 400, 0, 500), 15);
 }
 }  // namespace
 }  // namespace livehd::placement

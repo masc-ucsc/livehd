@@ -252,26 +252,21 @@ void distribute(Snapshot& out, const Metal& a, const Metal* b, double x, double 
   if (!(ff > 0) || (b && a.net == b->net)) {
     return;
   }
-  const auto weights = [x](const Span& s) {
-    const auto u = std::clamp((x - s.lo) / (s.hi - s.lo), 0., 1.);
-    return std::array{
-        std::pair{s.from, 1 - u},
-        std::pair{  s.to,     u}
-    };
-  };
-  for (auto [i, wi] : weights(a.span)) {
-    if (!b || b->net == Metal::supply) {
-      out.nets[a.net].tree.nodes[i].capacitance_ff += ff * wi;
-      continue;
-    }
-    for (auto [j, wj] : weights(b->span)) {
-      const double c = ff * wi * wj;
-      if (c > 0) {
-        out.nets[a.net].coupling.push_back({i, b->net, j, c});
-        out.nets[b->net].coupling.push_back({j, a.net, i, c});
-      }
-    }
+  const auto at = [x](const Span& s) { return std::clamp((x - s.lo) / (s.hi - s.lo), 0., 1.); };
+  const double u = at(a.span);
+  if (!b || b->net == Metal::supply) {
+    auto& nodes = out.nets[a.net].tree.nodes;
+    nodes[a.span.from].capacitance_ff += ff * (1 - u);
+    nodes[a.span.to].capacitance_ff += ff * u;
+    return;
   }
+  out.add({
+      {uint32_t(a.net), uint32_t(b->net)},
+      {    a.span.from,     b->span.from},
+      {      a.span.to,       b->span.to},
+      {              u,      at(b->span)},
+      ff
+  });
 }
 
 struct Sweep {

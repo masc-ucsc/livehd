@@ -42,6 +42,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "attrs.hpp"
+#include "bank_plan.hpp"
 #include "buffering/checkpoint.hpp"
 #include "cell_criticality.hpp"
 #include "chunk_legalize.hpp"
@@ -172,7 +173,7 @@ std::shared_ptr<hhds::GraphIO> constant_cell_io(hhds::GraphLibrary& library, con
 std::string pin_name(Pin pin);                                                                                                                      // place.cpp
 std::string bit_name(const std::string& name, int bits, int bit);                                                                                   // place.cpp
 bool apply_row_orientation(Ann_place& place, const ph::Macro& master, Orientation row);                                                             // place.cpp
-double io_spread_dbu(const ph::Floorplan& fp, double dbu);                                                    // place_io.cpp
+double io_spread_dbu(const ph::Floorplan& fp, double signal_pitch_dbu);                                                    // place_io.cpp
 void set_auto_terminal_shape(ph::Terminal& t, const ph::Rect& die, const ph::Technology& tech,
                              const std::pair<std::string, std::string>& layers);    // place_io.cpp
 std::vector<Io_bank> io_banks(const ph::Technology&, const Options&);
@@ -187,9 +188,54 @@ std::optional<std::array<double, 4>> chunk_bounds(const Clock_chunk_homes& homes
 void gui_apply_positions(dp::Design& physical, const gui::Edits& edits);                                              // place_gui.cpp
 dp::Result gui_native_place(dp::Design& design, const dp::Options& control, const Options& options,
                             const std::function<bool()>& idle_pulls = {});  // place_gui.cpp
+// The learning phase (learn.cpp). The functions that start a placement are true when a trial or a saved lesson decided its start. False
+// leaves the ordinary flow to the caller.
 using Final_input = std::function<Options(Result&, const std::string&, int&)>;
-// True when a usable comparison or a saved lesson decided the start. False leaves the ordinary flow to the caller.
-bool learn_placement(hhds::Graph& source, Options& options, const Final_input& final_input = {});
+bool learn_macros(hhds::Graph& source, Options& options, const Final_input& final_input);
+// The macro stage of a design whose macros all have their place: how to solve it, and the solve that became it.
+struct Macro_stage {
+  std::function<Result(hhds::GraphLibrary&, const Options&)> solve;
+  std::unique_ptr<hhds::GraphLibrary> library;
+  std::optional<Result> placed;
+};
+bool learn_start(hhds::Graph& source, Options& options, Macro_stage* macro = nullptr);
+// Global placement of the cells to the end in few iterations: they start apart, and no timing refines their nets.
+void quick_solve(Options& options, int iterations);
+// The finest density grid for that many iterations. A cell moves by half a bin at most in each, and has to get across the core.
+int quick_bins(int iterations);
+// The full solve after a quick one.
+void after_quick_solve(Options& options);
+// What a router would lack in the placement of a trial: tracks, and sites in so many gcells, beyond the few that a routable placement lacks
+// this early as well. Full pins and nets that the short route of a trial leaves open do not count.
+struct Route_lack {
+  size_t tracks = 0, gcells = 0;
+  bool full = false;  // More than half of the gcells with cells have more cells than sites.
+  auto operator<=>(const Route_lack&) const = default;
+  [[nodiscard]] bool none() const { return !tracks && !gcells; }
+};
+Route_lack route_lack(const Legroute_plan_report& report);
+// What learning knows about a trial placement.
+struct Trial {
+  std::string name;
+  double wire = 0;
+  std::optional<double> slack, tns, pressure;
+  double critical_path_ps = 0;
+  bool settled = false;
+  std::optional<Route_lack> lack;
+  // An earlier run of the same command started production here, and its placement failed. With the very same options it fails again. With
+  // others from the record of difficulties it may not.
+  bool failed = false, doubtful = false;
+  std::shared_ptr<const physical::Floorplan> seed;
+  std::shared_ptr<const std::string> chunk_plan;
+  Bank_metrics bank;
+  bool ready = false;
+
+  [[nodiscard]] bool lacks_room() const { return failed || doubtful || (lack && !lack->none()); }
+  // Another start may do better. None makes room in a full core.
+  [[nodiscard]] bool improvable() const { return failed || doubtful || (lacks_room() && !lack->full); }
+};
+// Whether the placement had better start from trial `t` than from `base`.
+bool improves(const Trial& t, const Trial& base, const Options& options, double wire_margin, double slack_margin);
 void promote_arrangement(const std::string& dir, const std::string& candidate, const std::string& backup);
 void isolate_trial(Options& options);
 struct Explore_scope {
@@ -415,6 +461,9 @@ struct Density_study {
   std::vector<Density_group> groups;
   std::vector<uint64_t> keys;
   absl::flat_hash_map<Name, int> members;
+  // In a plan of one chunk too, every trial starts its cells in the reservations of their colors, so that the trials differ in these alone.
+  // Else only a trial with other densities does. The cells of the others start freely, which gives shorter wires.
+  bool in_reservations = false;
   void collect(const View&, const Options&, const Chunk_model&, const Chunk_plan&, std::span<const int> owner);
 };
 std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options);
@@ -530,8 +579,8 @@ struct View {
   std::map<int, Ware_macro> ware_macros;
   size_t terminal_begin = 0;  // after cells and placement-only mask geometry
   std::set<std::string> constant_masters;
-  // Loads without a physical tie master. Keep their values out of the placement
-  // nets and export one single-pin DEF net per load for logical reconstruction.
+  // Constant loads without a tie cell: the library has none, or it comes later. Keep their values out of the
+  // placement nets and export one single-pin DEF net per load for logical reconstruction.
   std::map<Endpoint, int> logical_ties;
   std::vector<Endpoint> pins;
   std::shared_ptr<const Rc_layout> rc_layout;

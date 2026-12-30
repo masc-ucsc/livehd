@@ -20,9 +20,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_set>
 
 #include "core/diag.hpp"
 #include "cut_rules.hpp"
+#include "fnv1a.hpp"
 #include "routing_geometry.hpp"
 #include "metal_properties.hpp"
 #include "routing_rules.hpp"
@@ -37,13 +39,16 @@ std::mutex reader_mutex;
 // The last error text of a reader, for the exception about the file. The log
 // functions of the readers carry no caller data. The text goes to stderr too.
 std::string reader_message;  // guarded by reader_mutex
-void keep_reader_message(const char *text) {
-  std::fputs(text, stderr);
+void note_reader_message(const char *text) {
   reader_message.clear();
   std::istringstream words(text);
   for (std::string word; words >> word;) {
     reader_message += (reader_message.empty() ? "" : " ") + word;
   }
+}
+void keep_reader_message(const char *text) {
+  std::fputs(text, stderr);
+  note_reader_message(text);
 }
 struct FileCloser {
   void operator()(FILE *file) const noexcept { std::fclose(file); }
@@ -1569,11 +1574,76 @@ template <typename Context> void register_tracks() {
   });
 }
 
+// The wires of one net, in the order in which the parser hands them over. The
+// power grid is most of a frame, and a flow holds several frames with the same
+// one: while the wires are those of the known net they are only counted, and
+// the net then shares the known list.
+class Wire_reader {
+public:
+  explicit Wire_reader(const Shared_list<Wire> *known = nullptr) : known_(known) {}
+  // The next paths belong to a new wire; the parser holds `paths` of them.
+  void start(std::string type, size_t paths) {
+    if (known_ && whole_wires() && wires_ < known_->size() && (*known_)[wires_].type == type) {
+      ++wires_;
+      paths_ = 0;
+      return;
+    }
+    keep();
+    own_.push_back({std::move(type), {}});
+    own_.back().paths.reserve(paths);
+  }
+  void add(const Route_path &path) {
+    if (known_) {
+      const auto &wire = (*known_)[wires_ - 1].paths;
+      if (paths_ < wire.size() && wire[paths_] == path) {
+        ++paths_;
+        return;
+      }
+      keep();
+    }
+    own_.back().paths.push_back(path);
+  }
+  Shared_list<Wire> finish() {
+    if (known_ && whole_wires() && wires_ == known_->size()) {
+      return *known_;
+    }
+    keep();
+    for (auto &wire : own_) {
+      wire.paths.shrink_to_fit();
+    }
+    return std::move(own_);
+  }
+
+private:
+  bool whole_wires() const { return !wires_ || paths_ == (*known_)[wires_ - 1].paths.size(); }
+  // The net differs from the known one: store what was only counted.
+  void keep() {
+    if (!known_) {
+      return;
+    }
+    if (wires_) {
+      const auto last = known_->begin() + (wires_ - 1);
+      own_.assign(known_->begin(), last);
+      own_.push_back({
+          last->type, {last->paths.begin(), last->paths.begin() + paths_}
+      });
+    }
+    known_ = nullptr;
+  }
+  const Shared_list<Wire> *known_;
+  size_t wires_ = 0;  // read so far as in the known net, and the paths of the
+  size_t paths_ = 0;  // last one of them
+  std::vector<Wire> own_;
+};
 struct DefContext {
   Def_tracks tracks;
   Floorplan fp;
   std::string error;
   bool snapshot = false;
+  const Floorplan *known = nullptr;          // where nets may find their wires
+  std::optional<Wire_reader> special_wires;  // of the special net being read
+  bool open_wire = false;                    // more paths of its last wire can follow
+  Route_path path;                           // the one being read
 };
 int def_units_cb(defrCallbackType_e, double units, defiUserData data) {
   static_cast<DefContext *>(data)->fp.dbu = std::llround(units);
@@ -1767,8 +1837,123 @@ int nondefault_cb(defrCallbackType_e, defiNonDefault *source,
   c.fp.nondefault_rules.emplace(source->name(), std::move(widths));
   return 0;
 }
+// Never silently drop a route feature: doing so could open a FIXED net or
+// erase a power-grid obstruction while leaving the handoff apparently valid.
+bool supported_routing(DefContext &c, const defiNet &net, bool special) {
+  if (!net.hasSubnets() && (!net.hasNonDefaultRule() || (c.snapshot && !special)) && !net.numPolygons() && !net.numRectangles() && !net.numShields()
+      && !net.numNoShields() && !net.numPaths()) {
+    return true;
+  }
+  c.error = "unsupported DEF routing geometry on net " + plain_divider_name(net.name());
+  return false;
+}
+// Reads one path into c.path. False: c.error says why it can't be read.
+bool read_path(DefContext &c, const defiNet &net, defiPath &source) {
+  auto &path = c.path;
+  path.layer.clear();
+  path.width.reset();
+  path.shape.clear();
+  path.steps.clear();
+  path.taper_rule.clear();
+  path.taper = false;
+  source.initTraverse();
+  for (int token = source.next(); token != DEFIPATH_DONE; token = source.next()) {
+    switch (token) {
+      case DEFIPATH_TAPER:
+        if (!c.snapshot || !net.hasNonDefaultRule()) {
+          c.error = "DEF path TAPER needs a snapshot net with a nondefault rule";
+          return false;
+        }
+        path.taper = true;
+        break;
+      case DEFIPATH_TAPERRULE : path.taper_rule = source.getTaperRule(); break;
+      case DEFIPATH_LAYER     : path.layer = source.getLayer(); break;
+      case DEFIPATH_WIDTH     : path.width = source.getWidth(); break;
+      case DEFIPATH_SHAPE     : path.shape = source.getShape(); break;
+      case DEFIPATH_POINT     :
+      case DEFIPATH_FLUSHPOINT: {
+        int x, y, extension = 0;
+        Route_point point;
+        if (token == DEFIPATH_FLUSHPOINT) {
+          source.getFlushPoint(&x, &y, &extension);
+          point.extension = extension;
+        } else {
+          source.getPoint(&x, &y);
+        }
+        point.x = x;
+        point.y = y;
+        path.steps.emplace_back(point);
+        break;
+      }
+      case DEFIPATH_RECT: {
+        int xl, yl, xh, yh;
+        source.getViaRect(&xl, &yl, &xh, &yh);
+        path.steps.emplace_back(Route_rect{xl, yl, xh, yh});
+        break;
+      }
+      case DEFIPATH_VIA: path.steps.emplace_back(Route_via{source.getVia()}); break;
+      case DEFIPATH_VIAROTATION:
+        if (path.steps.empty() || !std::holds_alternative<Route_via>(path.steps.back())) {
+          c.error = "DEF via orientation without via on net " + plain_divider_name(net.name());
+          return false;
+        }
+        std::get<Route_via>(path.steps.back()).orientation = parse_orientation(source.getViaRotationStr());
+        break;
+      default: c.error = "unsupported DEF path token " + std::to_string(token) + " on net " + plain_divider_name(net.name()); return false;
+    }
+  }
+  return true;
+}
+// `continued`: the reader has the wire already, these are more of its paths.
+bool read_wire(DefContext &c, const defiNet &net, defiWire &input, bool continued, Wire_reader &wires) {
+  if (!continued) {
+    const std::string_view type = input.wireType();
+    if (type != "FIXED" && type != "ROUTED" && type != "COVER") {
+      c.error = "unsupported DEF wire type on net " + plain_divider_name(net.name());
+      return false;
+    }
+    wires.start(std::string(type), input.numPaths());
+  }
+  for (int i = 0; i < input.numPaths(); ++i) {
+    if (!read_path(c, net, *input.path(i))) {
+      return false;
+    }
+    wires.add(c.path);
+  }
+  return true;
+}
+// The wires of the net at the same place in the known frame, if it has this
+// name.
+const Shared_list<Wire> *known_wires(const DefContext &c, bool special, const std::string &name) {
+  if (!c.known) {
+    return nullptr;
+  }
+  const auto &known = special ? c.known->special_nets : c.known->nets;
+  const size_t i = special ? c.fp.special_nets.size() : c.fp.nets.size();
+  return i < known.size() && known[i].name == name ? &known[i].wires : nullptr;
+}
+// The parser hands over a special net wire by wire, a long wire in several
+// parts, and frees each part afterwards: a second copy of a power grid would
+// take as much memory as all the rest of a frame.
+int special_wire_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
+  if (!supported_routing(c, *net, true)) {
+    return 1;
+  }
+  if (!c.special_wires) {
+    c.special_wires.emplace(known_wires(c, true, plain_divider_name(net->name())));
+  }
+  for (int i = 0; i < net->numWires(); ++i) {
+    if (!read_wire(c, *net, *net->wire(i), c.open_wire, *c.special_wires)) {
+      return 1;
+    }
+    c.open_wire = kind == defrSNetPartialPathCbkType;
+  }
+  return 0;
+}
 int net_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
   auto &c = *static_cast<DefContext *>(data);
+  const bool special = kind == defrSNetCbkType;
   Net n;
   n.name = plain_divider_name(net->name());
   if (net->hasUse()) {
@@ -1784,109 +1969,28 @@ int net_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
     n.connections.push_back({plain_divider_name(net->instance(i)),
                              plain_divider_name(net->pin(i))});
   }
-  // Never silently drop a route feature: doing so could open a FIXED net or
-  // erase a power-grid obstruction while leaving the handoff apparently valid.
-  if (net->hasSubnets() ||
-      (net->hasNonDefaultRule() && (!c.snapshot || kind == defrSNetCbkType)) ||
-      net->numPolygons() || net->numRectangles() || net->numShields() ||
-      net->numNoShields() || net->numPaths()) {
-    c.error = "unsupported DEF routing geometry on net " + n.name;
+  if (!supported_routing(c, *net, special)) {
     return 1;
   }
   if (net->hasNonDefaultRule()) {
     c.fp.snapshot_ndr.net_rules.emplace(n.name.str(), net->nonDefaultRule());
   }
-  n.wires.reserve(net->numWires());
+  if (special) {
+    if (c.special_wires) {
+      n.wires = c.special_wires->finish();
+      c.special_wires.reset();
+    }
+    c.fp.special_nets.push_back(std::move(n));
+    return 0;
+  }
+  Wire_reader wires(known_wires(c, false, n.name.str()));
   for (int i = 0; i < net->numWires(); ++i) {
-    auto *input = net->wire(i);
-    Wire wire;
-    wire.type = input->wireType();
-    if (wire.type != "FIXED" && wire.type != "ROUTED" && wire.type != "COVER") {
-      c.error = "unsupported DEF wire type on net " + n.name;
+    if (!read_wire(c, *net, *net->wire(i), false, wires)) {
       return 1;
     }
-    wire.paths.reserve(input->numPaths());
-    for (int j = 0; j < input->numPaths(); ++j) {
-      auto *source = input->path(j);
-      Route_path path;
-      // Size the steps first: a routed design has millions of short paths.
-      size_t steps = 0;
-      source->initTraverse();
-      for (int token = source->next(); token != DEFIPATH_DONE;
-           token = source->next()) {
-        steps += token == DEFIPATH_POINT || token == DEFIPATH_FLUSHPOINT ||
-                 token == DEFIPATH_RECT || token == DEFIPATH_VIA;
-      }
-      path.steps.reserve(steps);
-      source->initTraverse();
-      for (int token = source->next(); token != DEFIPATH_DONE;
-           token = source->next()) {
-        switch (token) {
-        case DEFIPATH_TAPER:
-          if (!c.snapshot || !net->hasNonDefaultRule()) {
-            c.error =
-                "DEF path TAPER needs a snapshot net with a nondefault rule";
-            return 1;
-          }
-          path.taper = true;
-          break;
-        case DEFIPATH_TAPERRULE:
-          path.taper_rule = source->getTaperRule();
-          break;
-        case DEFIPATH_LAYER:
-          path.layer = source->getLayer();
-          break;
-        case DEFIPATH_WIDTH:
-          path.width = source->getWidth();
-          break;
-        case DEFIPATH_SHAPE:
-          path.shape = source->getShape();
-          break;
-        case DEFIPATH_POINT:
-        case DEFIPATH_FLUSHPOINT: {
-          int x, y, extension = 0;
-          Route_point point;
-          if (token == DEFIPATH_FLUSHPOINT) {
-            source->getFlushPoint(&x, &y, &extension);
-            point.extension = extension;
-          } else {
-            source->getPoint(&x, &y);
-          }
-          point.x = x;
-          point.y = y;
-          path.steps.emplace_back(point);
-          break;
-        }
-        case DEFIPATH_RECT: {
-          int xl, yl, xh, yh;
-          source->getViaRect(&xl, &yl, &xh, &yh);
-          path.steps.emplace_back(Route_rect{xl, yl, xh, yh});
-          break;
-        }
-        case DEFIPATH_VIA:
-          path.steps.emplace_back(Route_via{source->getVia()});
-          break;
-        case DEFIPATH_VIAROTATION:
-          if (path.steps.empty() ||
-              !std::holds_alternative<Route_via>(path.steps.back())) {
-            c.error = "DEF via orientation without via on net " + n.name;
-            return 1;
-          }
-          std::get<Route_via>(path.steps.back()).orientation =
-              parse_orientation(source->getViaRotationStr());
-          break;
-        default:
-          c.error = "unsupported DEF path token " + std::to_string(token) +
-                    " on net " + n.name;
-          return 1;
-        }
-      }
-      wire.paths.push_back(std::move(path));
-    }
-    n.wires.push_back(std::move(wire));
   }
-  (kind == defrSNetCbkType ? c.fp.special_nets : c.fp.nets)
-      .push_back(std::move(n));
+  n.wires = wires.finish();
+  c.fp.nets.push_back(std::move(n));
   return 0;
 }
 int via_cb(defrCallbackType_e, defiVia *source, defiUserData data) {
@@ -2025,14 +2129,24 @@ void validate_blockages(const Floorplan &fp) {
     throw std::invalid_argument(
         "placement cannot consume read-only DEF snapshot blockages");
   }
+  // The components that blockages name. A frame can have a thousand macros with
+  // a blockage each among hundreds of thousands of cells.
+  std::unordered_set<std::string_view> absent;
+  for (const auto &blockage : fp.blockages) {
+    if (!blockage.component.empty()) {
+      absent.insert(blockage.component);
+    }
+  }
+  if (!absent.empty()) {
+    for (const auto &c : fp.components) {
+      absent.erase(c.name.str());
+    }
+  }
   for (const auto &blockage : fp.blockages) {
     if (blockage.rectangles.empty()) {
       throw std::invalid_argument("placement blockage needs rectangles");
     }
-    if (!blockage.component.empty() &&
-        std::none_of(
-            fp.components.begin(), fp.components.end(),
-            [&](const auto &c) { return c.name == blockage.component; })) {
+    if (absent.contains(blockage.component)) {
       throw std::invalid_argument(
           "placement blockage references absent component: " +
           blockage.component);
@@ -2293,6 +2407,16 @@ std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology &tech,
   return tech.manufacturing_grid > 0 ? manufacturing_grid_dbu(tech, dbu)
                                      : std::nullopt;
 }
+double signal_track_pitch(const Technology &tech) {
+  const auto base = routing_stack_base(tech);
+  if (base >= tech.routing_layers.size()) {
+    return 0;
+  }
+  const auto &layer = tech.layers.at(tech.routing_layers[base]);
+  const double pitch = layer.direction == "VERTICAL" ? layer.pitch_x : layer.pitch_y;
+  return std::isfinite(pitch) && pitch > 0 ? pitch : 0;
+}
+
 size_t routing_stack_base(const Technology &tech) {
   std::set<std::string_view> pin_metals;
   for (const auto &[name, macro] : tech.macros) {
@@ -2661,16 +2785,84 @@ File open_text(const std::string &text, const std::string &name) {
   }
   return file;
 }
-Floorplan read_def_impl(const std::string &path, bool snapshot,
-                        const Technology *tech,
-                        const std::string *text = nullptr) {
-  std::scoped_lock lock(reader_mutex);
-  auto file = text ? open_text(*text, path) : open_file(path);
-  DefContext c;
-  c.snapshot = snapshot;
-  defrInit();
+// The lines of the special nets in a DEF file, and the identity of all of its
+// text that decides how they read: equal identities mean equal special nets.
+struct Special_section {
+  off_t begin = 0, end = 0;
+  uint64_t id = hash_util::kFnv1a64_offset;
+};
+// A line with one component, or with the head of their section, and no string,
+// which could reach beyond the line. These lines are most of what changes from
+// one placement to the next, and they say nothing about the special nets.
+bool component_line(const char *line, size_t size) {
+  return (std::strncmp(line, "- ", 2) == 0 || std::strncmp(line, "COMPONENTS ", 11) == 0) && std::strcspn(line, ";\"") + 2 == size
+         && std::strcmp(line + size - 2, ";\n") == 0;
+}
+// To hash a power grid takes a small part of the time that the parser needs
+// for it. The file is at its start before and after.
+std::optional<Special_section> find_special_section(FILE *file) {
+  if (std::fseek(file, 0, SEEK_SET) != 0) {
+    return std::nullopt;  // a pipe gives its text once
+  }
+  struct Line {
+    char *text = nullptr;
+    size_t room = 0;
+    ~Line() { std::free(text); }
+  } line;
+  Special_section section;
+  off_t at = 0;
+  bool inside = false, complete = false;
+  for (ssize_t n; !complete && (n = getline(&line.text, &line.room, file)) > 0; at += n) {
+    if (!inside && std::strchr(line.text, '&')) {
+      break;  // an alias can stand for any text
+    }
+    if (!inside && component_line(line.text, size_t(n))) {
+      continue;
+    }
+    section.id = hash_util::fnv1a64(std::string_view(line.text, size_t(n)), section.id);
+    if (!inside && std::strncmp(line.text, "SPECIALNETS ", 12) == 0) {
+      inside = true;
+      section.begin = at;
+    } else if (inside && std::strcmp(line.text, "END SPECIALNETS\n") == 0) {
+      complete = true;
+      section.end = at + n;
+    }
+  }
+  std::rewind(file);
+  return complete ? std::optional(section) : std::nullopt;
+}
+// What the parser reads of a file with a section that it must not see. Its read
+// function carries no caller data.
+struct Reader_gap {
+  off_t at = 0, begin = 0, end = 0;
+} reader_gap;  // guarded by reader_mutex
+size_t read_around_gap(FILE *file, char *buffer, size_t size) {
+  auto &gap = reader_gap;
+  if (gap.at == gap.begin) {
+    if (fseeko(file, gap.end, SEEK_SET) != 0) {
+      return 0;
+    }
+    gap.at = gap.end;
+  }
+  if (gap.at < gap.begin) {
+    size = std::min(size, size_t(gap.begin - gap.at));
+  }
+  const size_t n = std::fread(buffer, 1, size, file);
+  gap.at += off_t(n);
+  return n;
+}
+// One pass of the parser over the file, without the lines of `known_section`.
+int parse_def(FILE *file, const std::string &path, DefContext &c, const Special_section *known_section) {
+  struct Setup {
+    Setup() { defrInit(); }
+    ~Setup() { defrClear(); }  // also after an exception from a callback
+  } const setup;
   reader_message.clear();
-  defrSetLogFunction(keep_reader_message);
+  defrSetLogFunction(known_section ? note_reader_message : keep_reader_message);
+  if (known_section) {
+    reader_gap = {0, known_section->begin, known_section->end};
+    defrSetReadFunction(read_around_gap);
+  }
   defrSetUnitsCbk(def_units_cb);
   defrSetDesignCbk(def_design_cb);
   defrSetDieAreaCbk(die_cb);
@@ -2681,12 +2873,43 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
   defrSetPinCbk(terminal_cb);
   defrSetNetCbk(net_cb);
   defrSetSNetCbk(net_cb);
+  defrSetSNetWireCbk(special_wire_cb);
+  defrSetSNetPartialPathCbk(special_wire_cb);
   defrSetViaCbk(via_cb);
   defrSetNonDefaultCbk(nondefault_cb);
   defrSetAddPathToNet();
   defrSetBlockageCbk(blockage_cb);
-  const int rc = defrRead(file.get(), path.c_str(), &c, 1);
-  defrClear();
+  return defrRead(file, path.c_str(), &c, 1);
+}
+Floorplan read_def_impl(const std::string &path, bool snapshot, const Technology *tech, const std::string *text = nullptr, const Floorplan *known = nullptr) {
+  std::scoped_lock lock(reader_mutex);
+  auto file = text ? open_text(*text, path) : open_file(path);
+  const auto section = find_special_section(file.get());
+  DefContext c;
+  const auto start = [&] {
+    c = {};
+    c.snapshot = snapshot;
+    c.known = known;
+  };
+  start();
+  int rc = 0;
+  if (section && known && known->special_nets_text && known->special_nets_text->id == section->id) {
+    rc = parse_def(file.get(), path, c, &*section);
+    if (rc || !c.error.empty() || !reader_message.empty() || !c.fp.special_nets.empty()) {
+      // Read all of it: a message names the line in the whole file.
+      std::rewind(file.get());
+      start();
+    } else {
+      c.fp.special_nets = known->special_nets_text->nets;
+      c.fp.special_nets_text = known->special_nets_text;
+    }
+  }
+  if (!c.fp.special_nets_text) {
+    rc = parse_def(file.get(), path, c, nullptr);
+    if (section) {
+      c.fp.special_nets_text = std::make_shared<const Special_nets_text>(Special_nets_text{section->id, c.fp.special_nets});
+    }
+  }
   if (rc || !c.error.empty()) {
     throw std::runtime_error("DEF read failed: " + path + ": " +
                              (c.error.empty() ? reader_message : c.error));
@@ -2703,19 +2926,15 @@ Floorplan read_def_impl(const std::string &path, bool snapshot,
   return std::move(c.fp);
 }
 } // namespace
-Floorplan read_def(const std::string &path) {
-  return read_def_impl(path, false, nullptr);
-}
+Floorplan read_def(const std::string &path, const Floorplan *known) { return read_def_impl(path, false, nullptr, nullptr, known); }
 Floorplan read_def_snapshot(const std::string &path, const Technology *tech) {
   return read_def_impl(path, true, tech);
 }
 Floorplan read_def_text(const std::string &text, const std::string &name) {
   return read_def_impl(name, false, nullptr, &text);
 }
-Floorplan read_def_snapshot_text(const std::string &text,
-                                 const std::string &name,
-                                 const Technology *tech) {
-  return read_def_impl(name, true, tech, &text);
+Floorplan read_def_snapshot_text(const std::string &text, const std::string &name, const Technology *tech, const Floorplan *known) {
+  return read_def_impl(name, true, tech, &text, known);
 }
 bool snapshot_as_full_read(Floorplan &fp) {
   // The two readers differ only in the callbacks of BLOCKAGES, nondefault rules

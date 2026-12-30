@@ -288,10 +288,11 @@ public:
     tns_ = w_.tns();
     wns_start_ = wns_;
     // Only gates with more than this slack above the worst one are "non-critical"
-    // for down-sizing. A wide margin (40% of the shortest clock period) keeps
-    // the recovery safe where another timer's view of the worst path differs.
+    // for down-sizing. A wide margin (40% of the critical path delay) keeps the
+    // recovery safe where another timer's view of the worst path differs.
     period_ = w_.clock_period();
-    margin_ = std::max(25.0, period_ > 0 ? .4 * period_ : 0.0);
+    path_ = w_.critical_path();
+    margin_ = .4 * path_;
     Resize_plan plan;
     plan.wns_before = wns_;
     plan.tns_before = tns_;
@@ -355,7 +356,11 @@ private:
   std::vector<Resize_edit> edits_;
   unsigned group_ = 0, serial_ = 0;
   size_t start_mark_ = 0;
-  double wns_ = 0, tns_ = 0, margin_ = 25, period_ = 0, wns_start_ = 0;
+  double wns_ = 0, tns_ = 0, margin_ = 0, period_ = 0, wns_start_ = 0;
+  // The critical path delay when the plan starts, ps. Gains and margins are shares of it: a gain below kNoise is none, and one below
+  // kWorth is not worth a buffer or another wiring.
+  double path_ = 0;
+  static constexpr double kNoise = 1e-4, kWorth = 1e-3;
   // statistics
   Counters upsize_, isolate_, repeater_, shed_, bypass_, electrical_, recover_, batch_;
   std::unordered_set<std::string> rejected_;  // batched moves that failed alone
@@ -971,7 +976,7 @@ private:
   }
   // Repair these nets locally and probe them together. On rejection, harmful
   // (when given) lists the nets whose worst original sink (or driver) slack got
-  // worse by more than 1 ps.
+  // noticeably worse.
   bool electrical_batch(const std::vector<std::string>& drivers_in, std::vector<std::string>* harmful) {
     auto pins = touched(drivers_in);
     const auto before = w_.electrical(pins);
@@ -1025,7 +1030,7 @@ private:
         for (const auto& q : watched[i]) {
           worst = std::min(worst, w_.pin(q).slack.value_or(kInf));
         }
-        if (worst < worst_before[i] - 1) {
+        if (worst < worst_before[i] - kWorth * path_) {
           harmful->push_back(drivers_in[i]);
         }
       }
@@ -1092,7 +1097,7 @@ private:
     const auto td = w_.pin(driver);
     st.at_out = td.arrival.value_or(0);
     st.slew_out = td.slew.value_or(0);
-    st.at_sink = std::max(w_.pin(far).arrival.value_or(0), st.at_out + 3);
+    st.at_sink = std::max(w_.pin(far).arrival.value_or(0), st.at_out);
     // A net with ample slack only needs its Liberty limits met: the fewest
     // repeaters at the longest legal spacing, not the delay-optimal chain.
     double worst = kInf;
@@ -1336,7 +1341,7 @@ private:
     std::vector<std::string> keep;
     if (by_slack.front().first < 0) {
       for (const auto& [slack, s] : by_slack) {
-        if (keep.size() >= 2 || slack > by_slack.front().first + 10) {
+        if (keep.size() >= 2 || slack > by_slack.front().first + .01 * path_) {
           break;
         }
         keep.push_back(s);
@@ -1498,7 +1503,7 @@ private:
     }
     const double cin = pin_cap(st.input);
     Move best;
-    best.est = .05;
+    best.est = kNoise * path_;
     for (const auto* v : lib_.ladders.at(inst.cell->name)) {
       if (v == inst.cell || !electrical_limit_ok(*v, l)) {
         continue;
@@ -1540,7 +1545,7 @@ private:
       }
       const auto t = w_.pin(s);
       // A sink keeps margin for the repeater delay it will see.
-      if (!t.slack || *t.slack >= path_slack + 25) {
+      if (!t.slack || *t.slack >= path_slack + .025 * path_) {
         moved.push_back(s);
       }
     }
@@ -1564,7 +1569,7 @@ private:
     }
     const double l1 = std::max(cell_pin_cap(*b, b->inputs.front()), l - shed + cell_pin_cap(*b, b->inputs.front()));
     const double gain = -driver_delta(st, l, l1);
-    if (gain > 1) {
+    if (gain > kWorth * path_) {
       Move m;
       m.kind = Move::Kind::isolate;
       m.est = gain;
@@ -1582,7 +1587,7 @@ private:
   // count and cut; the incremental timer decides.
   void repeater_moves(const std::vector<Stage>& stages, size_t k, std::vector<Move>& moves) {
     const auto& st = stages[k];
-    if (lib_.buffers.empty() || blocked_drivers_.contains(st.driver) || st.at_sink - st.at_out < 3) {
+    if (lib_.buffers.empty() || blocked_drivers_.contains(st.driver)) {
       return;
     }
     const Point d = position(st.driver), s = position(st.sink);
@@ -1595,7 +1600,7 @@ private:
     const auto wire = [&](double l, double tail) { return r * l * (c * l / 2 + tail) * 1e-3; };
     const double t_old = wire(l0, cs);
     Move best;
-    best.est = 1;
+    best.est = kWorth * path_;
     // Up to four repeater sizes spread over the library, smallest to strongest.
     std::vector<const Buffer*> sizes;
     for (size_t i = 0; i < 4 && !lib_.buffers.empty(); ++i) {
@@ -1668,7 +1673,7 @@ private:
           }
           const double gain = ok ? t_old - t_new : 0;
           // Each extra repeater must pay for itself.
-          if (ok && gain - (n - 1) * 1.0 > best.est) {
+          if (ok && gain - (n - 1) * kWorth * path_ > best.est) {
             best.kind = Move::Kind::repeater;
             best.est = gain;
             best.driver = st.driver;
@@ -1715,7 +1720,7 @@ private:
       const double l0 = load(up.driver);
       const double at = up.at_out + driver_delta(up, l0, l0 + cs + c * dist) + r * dist * (c * dist / 2 + cs) * 1e-3;
       const double gain = st.at_sink - at;
-      if (gain > 1) {
+      if (gain > kWorth * path_) {
         Move m;
         m.kind = Move::Kind::bypass;
         m.est = gain;
@@ -1789,7 +1794,7 @@ private:
         up = driver_delta(stages[k - 1], ul, ul + pin_cap(ql) - pin_cap(st.input));
       }
       const double gain = before - after - up;
-      if (gain > .05) {
+      if (gain > kNoise * path_) {
         Move m;
         m.kind = Move::Kind::swap;
         m.est = gain;
@@ -1883,7 +1888,7 @@ private:
       }
       const double gain = clone_gain(stages, k, group, c);
       ++clone_skips_[2];
-      if (gain > 1) {
+      if (gain > kWorth * path_) {
         --clone_skips_[2];
         Move m;
         m.kind = Move::Kind::clone;
@@ -1943,11 +1948,12 @@ private:
       }
       const auto& inst = insts_.at(owner);
       const auto out = w_.pin(inst.output);
-      if (!out.slack || *out.slack < path_slack + 50 || !believable(*out.slack)) {
+      // Load shedding on a failing path: the gate keeps this much above the path.
+      const double kept = .05 * path_;
+      if (!out.slack || *out.slack < path_slack + kept || !believable(*out.slack)) {
         continue;
       }
-      // Load shedding on a failing path: the gate keeps 50 ps above the path.
-      const auto* small = smaller(owner, *out.slack - path_slack - 50);
+      const auto* small = smaller(owner, *out.slack - path_slack - kept);
       if (small) {
         dc += pin_cap(s) - cell_pin_cap(*small, pin_of(s));
         m.downs.emplace_back(owner, small);
@@ -1958,7 +1964,7 @@ private:
     }
     const double l = load(st.driver);
     m.est = -driver_delta(st, l, l - dc);
-    if (m.est > .2) {
+    if (m.est > 2 * kNoise * path_) {
       moves.push_back(std::move(m));
     }
   }
@@ -2096,18 +2102,18 @@ private:
     // The endpoint first (one incremental update); the design-wide WNS/TNS scan
     // only for moves that helped it.
     const double s1 = w_.pin(endpoint).slack.value_or(-kInf);
-    const double need = cells ? cells * std::max(1.0, .005 * std::abs(slack)) : .05;
+    const double need = least_gain(cells, slack);
     ++stats.probes;
     if (debug_ && debug_printed_ < 4 && m.kind == Move::Kind::bypass) {
       std::cout << std::format("resize-debug: bypass {} -> {} est {:.2f} endpoint {:.2f} -> {:.2f}\n", m.from, m.driver, m.est, slack, s1);
     }
     // Parallel near-critical paths (wide adders, counters): a bypass that speeds
-    // its own path up by more than 1 ps without hurting the endpoint is progress
+    // its own path up without hurting the endpoint is progress
     // even while a sibling path still sets the endpoint slack. It adds no cell.
     bool local = false;
     if (m.kind == Move::Kind::bypass && s1 >= slack - kWnsEps) {
       const auto a1 = w_.pin(m.sinks.front()).arrival;
-      local = a1 && *a1 < m.arrival - 1;
+      local = a1 && *a1 < m.arrival - kWorth * path_;
     }
     if (s1 < slack + need && !local) {
       ++probes_;
@@ -2168,7 +2174,9 @@ private:
         // stretches the wires again (sizing and fanout trees remain).
         if (options_.buffer_repair_allowed() && feasible && stage_ == Resize_stage::placed) {
           isolate_moves(stages, k, slack, moves);
-          repeater_moves(stages, k, moves);
+          if (stages[k].at_sink - stages[k].at_out >= 3 * kWorth * path_) {
+            repeater_moves(stages, k, moves);
+          }
         }
       }
       if (options_.resize_pin_swap) {
@@ -2192,6 +2200,10 @@ private:
   }
   [[nodiscard]] static unsigned cells_of(const Move& m) {
     return m.kind == Move::Kind::isolate || m.kind == Move::Kind::clone ? 1 : m.kind == Move::Kind::repeater ? std::max<unsigned>(1, m.chain.size()) : 0;
+  }
+  // What the endpoint of a path with this slack has to gain by a move that adds so many cells.
+  [[nodiscard]] double least_gain(unsigned cells, double slack) const {
+    return cells ? cells * std::max(kWorth * path_, .005 * std::abs(slack)) : kNoise * path_;
   }
   // Many failing endpoints (long macro wires, a slow block): the best estimated
   // move of each path, on disjoint nets, probed together; a rejected batch is
@@ -2222,7 +2234,7 @@ private:
             continue;
           }
           const unsigned cells = cells_of(m);
-          if (cells && m.est < 2 * cells * std::max(1.0, .005 * std::abs(slack))) {
+          if (cells && m.est < 2 * least_gain(cells, slack)) {
             continue;  // a batched repeater must clearly pay for itself
           }
           std::vector<std::string> keys{m.driver};
@@ -2304,7 +2316,7 @@ private:
           "{}/{}/{}\n",
           round, failing.size(), batch.size(), wns_, tns_, probes_, probe_s_, edits_.size(), batch_reject_tns_, batch_reject_wns_, batch_reject_electrical_)
                 << std::flush;
-      const bool slow = tns_ - tns_round < std::max(1.0, 2e-3 * std::abs(tns_round)) && wns_ - wns_round < .5;
+      const bool slow = tns_ - tns_round < std::max(kWorth * path_, 2e-3 * std::abs(tns_round)) && wns_ - wns_round < .5 * kWorth * path_;
       stall = slow ? stall + 1 : 0;
       if (stall >= 2) {
         break;
@@ -2347,7 +2359,7 @@ private:
       for (size_t i = 0; i < moves.size() && tries < 5; ++i) {
         // Probe only moves whose estimate could pass the acceptance gain.
         const unsigned cells = cells_of(moves[i]);
-        if (moves[i].est < .5 * (cells ? cells * std::max(1.0, .005 * std::abs(*slack)) : .05)) {
+        if (moves[i].est < .5 * least_gain(cells, *slack)) {
           continue;
         }
         ++tries;
@@ -2399,8 +2411,8 @@ private:
           reject_slack_, reject_wns_, reject_tns_, reject_electrical_, infeasible_paths_)
                 << std::flush;
       // Lack of progress: two consecutive rounds below 2% of the round's TNS and
-      // 1 ps of WNS end the phase, independent of any cell budget.
-      const bool slow = tns_ - tns_round < std::max(.1, .02 * std::abs(tns_round)) && wns_ - wns_round < 1;
+      // 0.1% of the critical path delay on WNS end the phase, independent of any cell budget.
+      const bool slow = tns_ - tns_round < std::max(kNoise * path_, .02 * std::abs(tns_round)) && wns_ - wns_round < kWorth * path_;
       stall = slow ? stall + 1 : 0;
       if (stall >= 2) {
         stop_reason_ = "no progress";
@@ -2442,7 +2454,7 @@ private:
         }
       }
       const auto slack = w_.pin(inst.output).slack;
-      if (!slack || *slack < floor + 10 || !believable(*slack)) {
+      if (!slack || *slack < floor + .01 * path_ || !believable(*slack)) {
         continue;
       }
       if (const auto* v = smaller(name, *slack - floor)) {
@@ -2552,7 +2564,7 @@ private:
       double saving;
     };
     // Every corner: the what-if pin slack is the worst over the setup corners.
-    guarded_margin_ = std::max(25.0, period_ > 0 ? .1 * period_ : 0.0);
+    guarded_margin_ = .1 * path_;
     std::vector<Candidate> candidates;
     for (const auto& [name, inst] : insts_) {
       if (!editable(name) || inst.added) {
@@ -2802,9 +2814,17 @@ Resize_trial place_edited(const Result& state, const Options& options, hhds::Gra
   return place_trial(state, final_cell_options(options), edited, state.net_weights, std::move(changed), evaluate, output_dir, floorplan, false);
 }
 
-physical::Component detail::with_master(physical::Component cell, const std::string& master, const physical::Technology& tech, bool legal) {
-  const auto width = std::llround(tech.macros.at(master).width * tech.dbu);
-  if (!legal && cell.place.status == Ann_place::Status::PLACED) {
+std::span<const Buffer* const> detail::drive_ladder(const std::string& master, const Options& options) {
+  const auto& ladders = library(options)->ladders;
+  const auto ladder = ladders.find(master);
+  return ladder == ladders.end() ? std::span<const Buffer* const>{} : std::span<const Buffer* const>(ladder->second);
+}
+
+physical::Component detail::with_master(physical::Component cell, const std::string& master, const physical::Technology& tech,
+                                        const physical::Floorplan& frame, bool legal) {
+  const auto& macro = tech.macros.at(master);
+  const auto width = std::llround(macro.width * tech.dbu);
+  if (!legal && !is_multirow_core(tech, macro, frame) && cell.place.status == Ann_place::Status::PLACED) {
     cell.place.x += (cell.place.width - width) / 2;
   }
   cell.macro = master;
@@ -2827,7 +2847,7 @@ Result with_masters(const Result& placed, std::shared_ptr<hhds::GraphLibrary> li
       continue;
     }
     auto& c = *at->second;
-    c = with_master(std::move(c), std::string(node.get_subnode_io()->get_name()), tech, placed.cells_legal);
+    c = with_master(std::move(c), std::string(node.get_subnode_io()->get_name()), tech, placed.floorplan, placed.cells_legal);
     node.attr(attrs::place).set(c.place);
   }
   refresh_changed_parasitics(result, placed.floorplan, options);
@@ -2960,6 +2980,21 @@ size_t return_masters(const Result& placed, hhds::Graph& edited, const std::func
   return back.size();
 }
 
+size_t return_misplaced_masters(const Result& placed, hhds::Graph& edited, const Options& options) {
+  const auto with_memories = technology_of_memories(placed, options);
+  const auto exchange = late_multirow_exchange(with_memories ? *with_memories : options.technology().lef, placed.floorplan, options);
+  Changed_masters masters(placed, edited);
+  size_t returned = 0;
+  for (size_t c = 0; c < masters.cells().size(); ++c) {
+    const auto& cell = masters.cells()[c];
+    if (cell.changed && !exchange.allows(c, std::string(cell.node.get_subnode_io()->get_name()))) {
+      masters.give_back(c);
+      ++returned;
+    }
+  }
+  return returned;
+}
+
 size_t return_crowded_masters(const Result& placed, hhds::Graph& edited, const Options& options) {
   const auto with_memories = technology_of_memories(placed, options);
   const auto& tech = with_memories ? *with_memories : options.technology().lef;
@@ -2976,7 +3011,7 @@ size_t return_crowded_masters(const Result& placed, hhds::Graph& edited, const O
         continue;
       }
       const auto& was = placed.floorplan.components[c];
-      const auto now = with_master(was, std::string(cell.node.get_subnode_io()->get_name()), tech, placed.cells_legal);
+      const auto now = with_master(was, std::string(cell.node.get_subnode_io()->get_name()), tech, placed.floorplan, placed.cells_legal);
       if ((now.place.width > was.place.width) != wider) {
         continue;
       }
@@ -3178,7 +3213,7 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
   }
 }
 
-bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after) {
+bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after, double regroup_wire_saved_fraction) {
   constexpr double eps = 1e-3;  // ps
   const double wb = scaled(before, before.wns), wa = scaled(after, after.wns);
   const double tb = scaled(before, before.tns), ta = scaled(after, after.tns);
@@ -3189,7 +3224,14 @@ bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after)
   if (!electrical_better && (after.violations > before.violations || after.electrical_excess > before.electrical_excess + 1e-6)) {
     return false;
   }
-  return wa > wb + eps || ta > tb + eps || electrical_better || after.electrical_excess + 1e-6 < before.electrical_excess || after.area + 1e-9 < before.area;
+  if (wa > wb + eps || ta > tb + eps || electrical_better || after.electrical_excess + 1e-6 < before.electrical_excess || after.area + 1e-9 < before.area) {
+    return true;
+  }
+  // Regrouping can select a stronger reset driver even when the gate sizer
+  // changed nothing. Charge that growth against the relative wiring gain.
+  return regroup_wire_saved_fraction > 1e-6 && before.area > 0 && after.area < before.area * (1 + regroup_wire_saved_fraction) && before.wns && after.wns
+         && wb >= 0 && wa >= 0
+         && (!before.hold_wns || (after.hold_wns && scaled(after, after.hold_wns) >= std::min(0., scaled(before, before.hold_wns)) - eps));
 }
 
 bool polish_accepts(const Timing_feedback& before, const Timing_feedback& after) {
@@ -3409,11 +3451,11 @@ Repair_result resize_placed(Result initial, const Options& requested, const Eval
     rounds += std::format(R"({}{{"round":{},"plan":{},"commits":[{}],"accepted":{}}})", rounds.empty() ? "" : ",", round, plan.report, trials, accepted);
     // Another round re-plans on the legalized result. Stop on lack of progress:
     // nothing proposed or confirmed, met timing, or a round that gained less
-    // than 5 ps WNS and 2% TNS.
+    // than 0.5% of the critical path delay on WNS and 2% TNS.
     const double wns_gain = scaled(score, score.wns) - scaled(round_start, round_start.wns);
     const double tns_gain = scaled(score, score.tns) - scaled(round_start, round_start.tns);
-    const double tns_ref = std::abs(scaled(round_start, round_start.tns));
-    if (!accepted || plan.edits.empty() || !score.wns || *score.wns >= 0 || (wns_gain < 5 && tns_gain < std::max(1.0, .02 * tns_ref))) {
+    const double tns_ref = std::abs(scaled(round_start, round_start.tns)), path = round_start.critical_path_ps();
+    if (!accepted || plan.edits.empty() || !score.wns || *score.wns >= 0 || (wns_gain < .005 * path && tns_gain < std::max(.001 * path, .02 * tns_ref))) {
       break;
     }
   }

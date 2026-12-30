@@ -1,4 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "ware_macro.hpp"
+
+#include <ranges>
+
 #include "place_internal.hpp"
 
 namespace livehd::placement::place_impl {
@@ -67,7 +71,237 @@ bool pack(Bank& b, const View& v, std::vector<Offset>& at) {
   b.y = std::clamp(b.y / b.area - b.height / 2, yl, yh);
   return true;
 }
+double nearest(std::vector<std::pair<double, double>>& intervals, double at, double lo, double hi, double origin, double pitch) {
+  std::ranges::sort(intervals);
+  double right = at, left = at;
+  for (const auto& [a, b] : intervals) {
+    if (a < right && right < b) {
+      right = origin + std::ceil((b - origin) / pitch) * pitch;
+    }
+  }
+  for (const auto& [a, b] : std::views::reverse(intervals)) {
+    if (a < left && left < b) {
+      left = origin + std::floor((a - origin) / pitch) * pitch;
+    }
+  }
+  if (left >= lo && (right > hi || at - left <= right - at)) {
+    return left;
+  }
+  return right <= hi ? right : std::numeric_limits<double>::infinity();
+}
+
+struct Block {
+  int id;
+  double width, height, hx, hy;
+};
+
+// With pinned banks a full-width row may not exist. The set of blocked
+// x intervals changes only at obstacle edges. Try those rows and the GP
+// row, nearest first, stopping when vertical displacement alone loses.
+bool seed_between_anchors(const dp::Design& frame, const std::vector<Block>& blocks, std::vector<dp::PositionBox>& obstacles, std::vector<double>& x,
+                          std::vector<double>& y) {
+  const auto& l = frame.layout;
+  const auto ceil_x = [&](double p) { return l.xl + std::ceil((p - l.xl) / l.site_width) * l.site_width; };
+  const auto floor_x = [&](double p) { return l.xl + std::floor((p - l.xl) / l.site_width) * l.site_width; };
+  const auto ceil_y = [&](double p) { return l.yl + std::ceil((p - l.yl) / l.row_height) * l.row_height; };
+  const auto floor_y = [&](double p) { return l.yl + std::floor((p - l.yl) / l.row_height) * l.row_height; };
+  std::vector<double> rows;
+  std::vector<std::pair<double, double>> blocked;
+  for (const auto& b : blocks) {
+    double xl = l.xl, xh = floor_x(l.xh - b.width), yl = l.yl, yh = floor_y(l.yh - b.height);
+    if (!frame.node_boxes.empty()) {
+      const auto& box = frame.node_boxes[b.id];
+      xl = std::max(xl, ceil_x(box.xl - b.hx));
+      xh = std::min(xh, floor_x(box.xh - b.hx));
+      yl = std::max(yl, ceil_y(box.yl - b.hy));
+      yh = std::min(yh, floor_y(box.yh - b.hy));
+    }
+    if (xl > xh || yl > yh) {
+      return false;
+    }
+    const auto gx = std::clamp(floor_x(x[b.id] - b.hx + l.site_width / 2), xl, xh);
+    const auto gy = std::clamp(floor_y(y[b.id] - b.hy + l.row_height / 2), yl, yh);
+    rows.clear();
+    rows.push_back(gy);
+    for (const auto& r : obstacles) {
+      const auto above = ceil_y(r.yh), below = floor_y(r.yl - b.height);
+      if (above > gy && above <= yh) {
+        rows.push_back(above);
+      }
+      if (below < gy && below >= yl) {
+        rows.push_back(below);
+      }
+    }
+    std::ranges::sort(rows, {}, [&](double row) { return std::pair{std::abs(row - gy), row}; });
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    double best = std::numeric_limits<double>::infinity();
+    for (const auto row : rows) {
+      if (std::abs(row - gy) >= best) {
+        break;
+      }
+      blocked.clear();
+      for (const auto& r : obstacles) {
+        if (row < r.yh && row + b.height > r.yl) {
+          blocked.emplace_back(r.xl - b.width, r.xh);
+        }
+      }
+      const double left = nearest(blocked, gx, xl, xh, l.xl, l.site_width);
+      const double cost = std::abs(row - gy) + std::abs(left - gx);
+      if (cost < best) {
+        best = cost;
+        x[b.id] = left + b.hx;
+        y[b.id] = row + b.hy;
+      }
+    }
+    if (!std::isfinite(best)) {
+      return false;
+    }
+    const auto left = x[b.id] - b.hx, bottom = y[b.id] - b.hy;
+    obstacles.push_back({left, bottom, left + b.width, bottom + b.height});
+  }
+  return true;
+}
 }  // namespace
+
+bool seed_macro_rows(dp::Design& frame) {
+  const auto& l = frame.layout;
+  std::vector<dp::PositionBox> obstacles;
+  std::vector<Block> blocks;
+  const auto up = [](double value, double pitch) { return std::ceil(value / pitch - 1e-9) * pitch; };
+  for (int i = 0; i < int(frame.node_x.size()); ++i) {
+    if ((!frame.legalization_fixed(i) && !frame.node_macro[i]) || frame.placement_mask(i) == dp::PlacementMask::soft || frame.node_size_x[i] <= 0
+        || frame.node_size_y[i] <= 0) {
+      continue;
+    }
+    const double hx = frame.node_halo_x.empty() ? 0 : up(frame.node_halo_x[i], l.site_width);
+    const double hy = frame.node_halo_y.empty() ? 0 : up(frame.node_halo_y[i], l.row_height);
+    if (frame.legalization_fixed(i)) {
+      obstacles.push_back(
+          {frame.node_x[i] - hx, frame.node_y[i] - hy, frame.node_x[i] + frame.node_size_x[i] + hx, frame.node_y[i] + frame.node_size_y[i] + hy});
+      continue;
+    }
+    const double w = up(frame.node_size_x[i], l.site_width) + 2 * hx;
+    const double h = up(frame.node_size_y[i], l.row_height) + 2 * hy;
+    if (w > l.xh - l.xl) {
+      return false;
+    }
+    blocks.push_back({i, w, h, hx, hy});
+  }
+  if (blocks.empty() || dp::macros_are_legal(frame)) {
+    return false;
+  }
+  // Group equal-height blocks by their GP ordinate. Order the rows
+  // by their mean ordinate and restore horizontal order within each.
+  std::ranges::stable_sort(
+      blocks, [&](const Block& a, const Block& b) { return a.height != b.height ? a.height > b.height : frame.node_y[a.id] < frame.node_y[b.id]; });
+  auto x = frame.node_x, y = frame.node_y;
+  if (!obstacles.empty()) {
+    if (!seed_between_anchors(frame, blocks, obstacles, x, y)) {
+      return false;
+    }
+  } else {
+    struct Row {
+      double height, used = 0, center = 0;
+      std::vector<Block> members{};
+    };
+    std::vector<Row> rows;
+    double total = 0;
+    for (const auto& b : blocks) {
+      if (rows.empty() || rows.back().used + b.width > l.xh - l.xl) {
+        total += b.height;
+        if (total > l.yh - l.yl) {
+          return false;
+        }
+        rows.push_back({b.height});
+      }
+      auto& row = rows.back();
+      row.used += b.width;
+      row.members.push_back(b);
+      row.center += (frame.node_y[b.id] - row.center) / row.members.size();
+    }
+    std::ranges::stable_sort(rows, {}, &Row::center);
+    const auto gap = [](double space, size_t count, double pitch) { return std::floor(space / (count + 1) / pitch) * pitch; };
+    const double dy = gap(l.yh - l.yl - total, rows.size(), l.row_height);
+    double bottom = l.yl + dy;
+    for (auto& row : rows) {
+      std::ranges::stable_sort(row.members, [&](const Block& a, const Block& b) { return x[a.id] < x[b.id]; });
+      const double dx = gap(l.xh - l.xl - row.used, row.members.size(), l.site_width);
+      double left = l.xl + dx;
+      for (const auto& b : row.members) {
+        x[b.id] = left + b.hx;
+        y[b.id] = bottom + b.hy;
+        if (!frame.node_boxes.empty()) {
+          const auto& box = frame.node_boxes[b.id];
+          if (x[b.id] < box.xl || x[b.id] > box.xh || y[b.id] < box.yl || y[b.id] > box.yh) {
+            return false;
+          }
+        }
+        left += b.width + dx;
+      }
+      bottom += row.height + dy;
+    }
+  }
+  frame.node_x.swap(x);
+  frame.node_y.swap(y);
+  if (dp::macros_are_legal(frame)) {
+    return true;
+  }
+  frame.node_x.swap(x);
+  frame.node_y.swap(y);
+  return false;
+}
+
+bool clear_ware_overlaps(dp::Design& frame) {
+  const auto& l = frame.layout;
+  auto x = frame.node_x;
+  auto y = frame.node_y;
+  // Track alignment moves a fixed anchor by a fraction of a placement
+  // site. Try the nearest free origin on the same row or column first.
+  for (int i = 0; i < frame.num_movable; ++i) {
+    const auto w = frame.node_size_x[i], h = frame.node_size_y[i];
+    const auto box = frame.node_boxes.empty() ? dp::PositionBox{l.xl, l.yl, l.xh - w, l.yh - h} : frame.node_boxes[i];
+    std::vector<std::pair<double, double>> blocked_x, blocked_y;
+    bool overlap = false;
+    for (size_t j = 0; j < x.size(); ++j) {
+      if (j == size_t(i) || !frame.node_size_x[j] || !frame.node_size_y[j] || frame.placement_mask(j) == dp::PlacementMask::soft) {
+        continue;
+      }
+      const auto hx = frame.node_halo_x.empty() ? 0 : std::ceil(frame.node_halo_x[j] / l.site_width) * l.site_width;
+      const auto hy = frame.node_halo_y.empty() ? 0 : std::ceil(frame.node_halo_y[j] / l.row_height) * l.row_height;
+      const double xl = x[j] - hx - w, xh = x[j] + frame.node_size_x[j] + hx;
+      const double yl = y[j] - hy - h, yh = y[j] + frame.node_size_y[j] + hy;
+      const bool in_x = x[i] > xl && x[i]<xh, in_y = y[i]> yl && y[i] < yh;
+      if (in_y) {
+        blocked_x.emplace_back(xl, xh);
+      }
+      if (in_x) {
+        blocked_y.emplace_back(yl, yh);
+      }
+      overlap |= in_x && in_y;
+    }
+    if (!overlap) {
+      continue;
+    }
+    const auto nx = nearest(blocked_x, x[i], std::max(l.xl, box.xl), std::min(l.xh - w, box.xh), l.xl, l.site_width);
+    const auto ny = nearest(blocked_y, y[i], std::max(l.yl, box.yl), std::min(l.yh - h, box.yh), l.yl, l.row_height);
+    if (!std::isfinite(nx) && !std::isfinite(ny)) {
+      return false;
+    }
+    if (std::abs(nx - x[i]) <= std::abs(ny - y[i])) {
+      x[i] = nx;
+    } else {
+      y[i] = ny;
+    }
+  }
+  x.swap(frame.node_x);
+  y.swap(frame.node_y);
+  if (dp::macros_are_legal(frame)) {
+    return true;
+  }
+  x.swap(frame.node_x);
+  y.swap(frame.node_y);
+  return false;
+}
 
 std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options) {
   v.ware_macros.clear();
@@ -296,10 +530,28 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
   if (control.observer) {
     reduced.observer = [&](const dp::Design& snapshot, dp::PlacementStage stage, int step) { control.observer(expand(snapshot), stage, step); };
   }
-  if (control.before_legalize) {
+  // A grid induced by two edges per macro on both axes can exceed a
+  // million search points per block. In a dense mixed-size frame give
+  // the native legalizer a feasible seed before it searches this grid.
+  double macro_area = 0;
+  if (control.macro_only_legalize && std::ranges::count(model.node_macro, 1) >= 512) {
+    for (size_t i = 0; i < model.node_x.size(); ++i) {
+      if ((model.node_macro[i] || model.legalization_fixed(i)) && model.placement_mask(i) != dp::PlacementMask::soft) {
+        macro_area += (model.node_size_x[i] + 2 * model.node_halo_x[i]) * (model.node_size_y[i] + 2 * model.node_halo_y[i]);
+      }
+    }
+  }
+  const auto& layout = model.layout;
+  const bool dense_macros = 2 * macro_area > (layout.xh - layout.xl) * (layout.yh - layout.yl);
+  if (control.before_legalize || dense_macros) {
     reduced.before_legalize = [&](dp::Design& snapshot) {
-      control.before_legalize(expand(snapshot));
-      snapshot.net_weights = d.net_weights;
+      if (control.before_legalize) {
+        control.before_legalize(expand(snapshot));
+        snapshot.net_weights = d.net_weights;
+      }
+      if (dense_macros && seed_macro_rows(snapshot)) {
+        diag::stat("pass.place", "ware-macro", "progress").msg("seeded legal rows for joint macro placement").emit();
+      }
     };
   }
   if (control.after_macro_legalize) {
@@ -354,7 +606,9 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
         repair.macro_snap_tolerance = control.macro_snap_tolerance;
         repair.macro_snap_regular = control.macro_snap_regular;
         repair.macro_snap_options = control.macro_snap_options;
-        dreamplace(frame, repair);
+        if (!clear_ware_overlaps(frame) && !(dense_macros && seed_macro_rows(frame))) {
+          dreamplace(frame, repair);
+        }
         for (size_t i = 0; i < temporary.size(); ++i) {
           snapshot.node_x[temporary[i]] = frame.node_x[i];
           snapshot.node_y[temporary[i]] = frame.node_y[i];

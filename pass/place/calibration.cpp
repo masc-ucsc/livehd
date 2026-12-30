@@ -129,8 +129,19 @@ double Calibration::spread(const std::string& name) const {
   if (it == owners.end()) {
     return 0;
   }
+  if (roomy.contains(it->second)) {
+    return 1;
+  }
   auto c = prior.find(it->second);
   return c == prior.end() ? 0 : c->second.spread;
+}
+
+bool Calibration::wants_room(const std::string& name) const {
+  if (escapes.contains(name)) {
+    return true;
+  }
+  const auto it = roomy.empty() ? owners.end() : owners.find(name);
+  return it != owners.end() && roomy.contains(it->second);
 }
 
 // A failed GR verdict never reaches the detailed router. Keep its pressure

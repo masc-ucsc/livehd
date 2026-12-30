@@ -103,18 +103,30 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
     // Keep the color attribution, but count every pin at the real driver
     // when the published crossing no longer needs an isolation stage.
     const bool direct = options.direct_data && !clock && !reset && !deferred && crossing && count <= cap
-                        && (primary || edge.remote == 1 || !needs_tree_isolation(bound, binding, cells, gates, driver, n, options.register_ladders));
-    const auto topology = direct ? Color_fanout{.source = edge.source, .local = count} : edge;
+                        && (primary || edge.remote == 1 || options.planned_crossings
+                            || !needs_tree_isolation(bound, binding, cells, gates, driver, n, options.register_ladders));
+    // Nor when a placement builds its tree.
+    const bool uncut = direct || (deferred && !clock && inputs.virtual_data_limits && !inputs.virtual_crossings);
+    const auto topology = uncut ? Color_fanout{.source = edge.source, .local = count} : edge;
     const auto tree = count && budget >= 2 && (deferred || crossing) ? topology.plan(budget) : std::vector<Color_fanout::Level>{};
     if (crossing) {
       result.single += !edge.broadcast;
       result.broadcast += edge.broadcast;
     }
     if (deferred && !tree.empty()) {
+      size_t drivers = 0;
       for (auto& stage : tree) {
-        result.virtual_buffers += stage.drivers;
+        drivers += stage.drivers;
       }
-      --result.virtual_buffers;  // the real root
+      --drivers;  // the real root
+      result.virtual_buffers += drivers;
+      if (clock) {
+        result.virtual_clock += drivers;
+      } else if (reset) {
+        result.virtual_reset += drivers;
+      } else {
+        result.virtual_data += drivers;
+      }
     }
     bool sound = true;
     const auto broke = [&](const auto& say) {
@@ -222,7 +234,7 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
                        quote(id), quote(cell.name), kind, role, bound.cell_color[c], crossing, limit, origin, modeled, count);
     if (crossing || deferred) {
       out << std::format(R"(,"context":{},"local":{},"remote":{},"boundary":"{}","budget":{},"levels":[)", edge.source.context, edge.local, edge.remote,
-                         direct            ? "direct"
+                         uncut             ? "direct"
                          : edge.broadcast  ? "driver"
                          : edge.remote > 1 ? "sink"
                                            : "direct",

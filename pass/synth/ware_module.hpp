@@ -23,7 +23,8 @@ std::vector<hhds::Source_span> ware_sites(std::string_view module);
 // instance name identifies the operation in the mapped hierarchy.
 struct Direct_ware {
   std::string recipe, instance;
-  bool source = false;  // the operation's own ::[synth.ware.direct] chose it: its other source pins do not keep it in place
+  bool source = false;  // the recipe takes the source policies of the operation into account: they do not keep it in place
+  bool asked = false;   // by the operation's own ::[synth.ware.direct]: also when it only computes the amount of a word select
 };
 using Direct_arithmetic = std::function<std::optional<Direct_ware>(const hhds::Node_class&)>;
 // The recipe build_ware_modules recorded on a module, empty without one.
@@ -31,6 +32,8 @@ std::string ware_recipe(const hhds::Graph& module);
 // Move each large operator (adders, multipliers, dividers, wide comparisons and runtime shifts, or what `direct` accepts)
 // into a module of its own, specialized by all operand/result widths and signs.
 // Constants and source section options belong to the specialization as well.
+// What computes the amount of a word select (`index*scale + bias`) stays in place for
+// that select, which only then shows which bits it reads or writes. Its other readers get the module.
 // The section COLOR is part of the identity only for a color with its own
 // options (an embedded coloring_info region_opts entry, or one listed in
 // `option_colors` -- the CLI region_opts keys): color numbers shift when an

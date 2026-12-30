@@ -6,7 +6,9 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 
@@ -1812,7 +1814,7 @@ END DESIGN
   write_def(fp, output.string());
   EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(output.string())));
   auto broken = fp;
-  std::get<Route_point>(broken.nets[0].wires[0].paths[1].steps[1]).x++;
+  std::get<Route_point>(broken.nets[0].wires.edit()[0].paths[1].steps[1]).x++;
   EXPECT_THROW(verify_def_roundtrip(fp, broken), std::runtime_error);
   broken = fp;
   broken.vias[0].shapes[0].rect.xh++;
@@ -1832,6 +1834,208 @@ TEST(Physical, DefUnsupportedRouteMustNotDisappear) {
     }
     EXPECT_THROW(read_def(path.string()), std::runtime_error) << route;
   }
+  // The parser drops what a special net has beside its wires with every wire that it hands over.
+  std::string rail = "+ ROUTED M1 20 ( 0 0 ) ( 100 0 )", via = " + VIA via12 ( 0 0 )", vias;
+  for (int i = 0; i < 1500; ++i) {
+    rail += std::format(" NEW M1 20 ( 0 {0} ) ( 100 {0} )", 100 * (i + 1));
+    vias += via;
+  }
+  const auto special = [&](const std::string& route) {
+    std::ofstream(path) << "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE MICRONS 1000 ;\nSPECIALNETS 1 ;\n- VDD " << route
+                        << " + USE POWER ;\nEND SPECIALNETS\nEND DESIGN\n";
+    return read_def(path.string());
+  };
+  for (const std::string other : {"+ RECT M1 ( 0 0 ) ( 10 10 )", "+ POLYGON M1 ( 0 0 ) ( 10 0 ) ( 10 10 )", "+ SHIELD VSS M1 20 ( 0 0 ) ( 100 0 )"}) {
+    EXPECT_THROW(special(other + " " + rail), std::runtime_error) << other;
+    EXPECT_THROW(special(rail + " " + other), std::runtime_error) << other;
+  }
+  const auto with_vias = special(rail + vias);  // more of them than the parser keeps: it hands over the net once more
+  ASSERT_EQ(with_vias.special_nets.at(0).wires.size(), 1);
+  EXPECT_EQ(with_vias.special_nets[0].wires[0].paths.size(), 1501);
+}
+namespace {
+Wire power_wire(const std::string& type, int paths, int64_t y) {
+  Wire wire{type, {}};
+  for (int i = 0; i < paths; ++i) {
+    wire.paths.push_back({
+        "M1", 20, i % 3 ? "STRIPE" : "", {Route_point{i, y, {}}, Route_point{i, y + 100, {}}},
+                 {},
+                 false
+    });
+  }
+  return wire;
+}
+Floorplan power_frame() {
+  Floorplan fp;
+  fp.design = "grid";
+  fp.die = {0, 0, 10000, 10000};
+  // The parser hands over at most 1000 paths at a time: more of them, exactly as many, and fewer.
+  fp.special_nets = {
+      {"VDD", {}, std::vector<Wire>{power_wire("ROUTED", 2500, 0), power_wire("FIXED", 1000, 200), power_wire("COVER", 1, 400)},  "POWER"},
+      {"VSS", {},                                                             std::vector<Wire>{power_wire("FIXED", 1001, 600)}, "GROUND"},
+      {"VNW", {},                                                                                                            {},  "POWER"},
+      {"VPW", {},                                                                std::vector<Wire>{power_wire("FIXED", 2, 800)}, "GROUND"},
+  };
+  return fp;
+}
+}  // namespace
+TEST(Physical, LongSpecialWiresReadWholeAndInOrder) {
+  const auto path = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "power_grid.def").string();
+  const auto fp = power_frame();
+  write_def(fp, path);
+  const auto read = read_def(path);
+  ASSERT_EQ(read.special_nets.size(), fp.special_nets.size());
+  for (size_t i = 0; i < fp.special_nets.size(); ++i) {
+    EXPECT_TRUE(read.special_nets[i] == fp.special_nets[i]) << fp.special_nets[i].name;
+  }
+}
+TEST(Physical, FramesShareTheSpecialWiresThatTheyHaveInCommon) {
+  const auto path = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "shared_grid.def").string();
+  const auto known = power_frame();
+  write_def(known, path);
+  const auto same = read_def(path, &known);
+  for (size_t i = 0; i < known.special_nets.size(); ++i) {
+    EXPECT_TRUE(same.special_nets.at(i).wires.shares(known.special_nets[i].wires)) << known.special_nets[i].name;
+  }
+  // Whatever differs, a net is read as the file has it, and only the other nets are shared.
+  const std::vector<std::function<void(Floorplan&)>> edits{
+      [](Floorplan& fp) {
+        fp.special_nets[0].wires.edit()[0].paths[0].steps = {
+            Route_point{5,   0, {}},
+            Route_point{5, 100, {}}
+        };
+      },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit()[0].paths[1700].width = 40; },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit()[0].paths.pop_back(); },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit()[0].paths.push_back(fp.special_nets[0].wires[0].paths[0]); },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit()[1].type = "ROUTED"; },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit().pop_back(); },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit().back().paths.push_back(fp.special_nets[0].wires[0].paths[0]); },
+      [](Floorplan& fp) { fp.special_nets[0].wires.edit().push_back(power_wire("COVER", 3, 900)); },
+      [](Floorplan& fp) { fp.special_nets[0].wires.clear(); },
+      [](Floorplan& fp) { fp.special_nets[0].name = "VDDA"; },
+  };
+  for (size_t e = 0; e < edits.size(); ++e) {
+    auto other = known;
+    edits[e](other);
+    write_def(other, path);
+    const auto read = read_def(path, &known);
+    ASSERT_EQ(read.special_nets.size(), other.special_nets.size()) << e;
+    for (size_t i = 0; i < other.special_nets.size(); ++i) {
+      EXPECT_TRUE(read.special_nets[i] == other.special_nets[i]) << e << ' ' << other.special_nets[i].name;
+      EXPECT_EQ(read.special_nets[i].wires.shares(known.special_nets[i].wires), i != 0 || known.special_nets[i].wires.empty()) << e << ' ' << i;
+    }
+  }
+  // A net more or less moves the others: they are read, not mixed up.
+  auto fewer = known;
+  fewer.special_nets.erase(fewer.special_nets.begin());
+  write_def(fewer, path);
+  EXPECT_TRUE(read_def(path, &known).special_nets == fewer.special_nets);
+  write_def(known, path);
+  EXPECT_TRUE(read_def(path, &fewer).special_nets == known.special_nets);
+}
+TEST(Physical, ARoutedFrameSharesTheWiresOfTheNetsThatStayAsTheyWere) {
+  auto routed = power_frame();
+  const auto metal = [](int x) { return Wire{"ROUTED", {{"M1", {}, {}, {Route_point{x, 0, {}}, Route_point{x, 100, {}}}}}}; };
+  for (int i = 0; i < 4; ++i) {
+    routed.nets.push_back({
+        "n" + std::to_string(i), {{"PIN", "p" + std::to_string(i)}},
+           {metal(i), metal(10 + i)}
+    });
+  }
+  auto repaired = routed;
+  repaired.nets[1].wires.edit()[1] = metal(50);
+  repaired.nets[2].name = "renamed";
+  std::ostringstream text;
+  write_def(repaired, text);
+  const auto read = read_def_snapshot_text(text.str(), "repaired.def", nullptr, &routed);
+  EXPECT_TRUE(read.nets == repaired.nets);
+  EXPECT_TRUE(read.nets == read_def_snapshot_text(text.str(), "repaired.def").nets);
+  for (size_t i = 0; i < read.nets.size(); ++i) {
+    EXPECT_EQ(read.nets[i].wires.shares(routed.nets[i].wires), i == 0 || i == 3) << i;
+  }
+}
+// A frame that was read hands its special nets on to the next text with the same ones, so that a power grid is parsed once. The
+// result must be what the text gives alone, also for a text that differs where it is easily overlooked.
+TEST(Physical, SpecialNetsOfTheSameTextAreNotParsedAgain) {
+  const auto path = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "known_grid.def").string();
+  auto fp = power_frame();
+  Ann_place at(100, 200, 0, 0);
+  at.status = Status::PLACED;
+  fp.components = {
+      {"u1", "INV", at},
+      {"u2", "INV", at}
+  };
+  fp.nets = {
+      {"n", {{"u1", "Y"}, {"u2", "A"}}}
+  };
+  write_def(fp, path);
+  const auto first = read_def(path);
+  ASSERT_TRUE(first.special_nets_text);
+  // Another placement with one cell more.
+  fp.components[0].place.x = 300;
+  fp.components.push_back({"u3", "BUF", at});
+  fp.nets.push_back({
+      "m", {{"u3", "A"}, {"u1", "A"}}
+  });
+  write_def(fp, path);
+  const auto next = read_def(path, &first);
+  EXPECT_EQ(next.special_nets_text, first.special_nets_text);
+  EXPECT_NO_THROW(verify_def_roundtrip(fp, next));
+  // Edits of the frame don't change what its text said.
+  auto edited = read_def_snapshot(path);
+  edited.special_nets[0].wires.edit()[0].paths.pop_back();
+  edited.special_nets.pop_back();
+  EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(path, &edited)));
+
+  const std::string plain
+      = "VERSION 5.5 ;\nDESIGN grid ;\nUNITS DISTANCE MICRONS 1000 ;\nDIEAREA ( 0 0 ) ( 1000 1000 ) ;\n"
+        "COMPONENTS 1 ;\n- u1 INV ;\nEND COMPONENTS\n"
+        "SPECIALNETS 1 ;\n- vdd + USE POWER + FIXED M1 20 + SHAPE STRIPE ( 0 0 ) ( 0 100 ) ;\nEND SPECIALNETS\n"
+        "NETS 1 ;\n- n ( u1 A ) ;\nEND NETS\nEND DESIGN\n";
+  const auto with = [](std::string text, std::string_view from, std::string_view to) { return text.replace(text.find(from), from.size(), to); };
+  const auto read = [&](const std::string& text, const Floorplan* known) {
+    std::ofstream(path) << text;
+    try {
+      auto got = read_def(path, known);
+      const bool same = known && known->special_nets_text && got.special_nets_text == known->special_nets_text;
+      got.special_nets_text.reset();
+      return std::tuple{std::move(got), std::string{}, same};
+    } catch (const std::exception& e) {
+      return std::tuple{Floorplan{}, std::string(e.what()), false};
+    }
+  };
+  // Net names from an alias whose lines look like those of a component.
+  const auto alias = with(with(plain, "DESIGN", "&ALIAS &RAIL =\n- vdd ;\n&ENDALIAS\nDESIGN"),
+                          "- vdd + USE POWER + FIXED M1 20 + SHAPE STRIPE ( 0 0 ) ( 0 100 ) ;", "&RAIL");
+  struct Case {
+    std::string known, text;
+    bool same;  // the special nets can be taken over
+  };
+  const std::vector<Case> cases{
+      {plain, plain, true},
+      {plain, with(plain, "- u1 INV ;", "- u7 BUF + PLACED ( 5 5 ) N ;"), true},
+      {plain, with(plain, "( 0 100 )", "( 0 101 )"), false},
+      {plain, with(plain, "DESIGN", "NAMESCASESENSITIVE OFF ;\nDESIGN"), false},
+      {plain, with(plain, "- u1 INV ;", "- u1 INV ; END COMPONENTS\nSPECIALNETS 1 ;\n- vss ;\nEND SPECIALNETS\nCOMPONENTS 0 ;"), false},
+      {plain, with(plain, "NETS 1 ;\n- n", "SPECIALNETS 1 ;\n- vss + USE GROUND ;\nEND SPECIALNETS\nNETS 1 ;\n- n"), false},
+      {plain, with(plain, "- n ( u1 A ) ;", "- n ( u1 A ) + ;"), false},
+      {plain, with(plain, "- n ( u1 A ) ;", "- n ( u1 A ) + FIXED M1 ( 0 0 ) ( 0 100 ) TAPER ;"), false},
+      {plain, with(plain, "END SPECIALNETS\n", "END SPECIALNETS "), false},
+      {plain, plain.substr(0, plain.find("END SPECIALNETS")), false},
+      {plain, with(plain, plain.substr(plain.find("SPECIALNETS"), plain.find("NETS 1 ;\n- n") - plain.find("SPECIALNETS")), ""), false},
+      {alias, alias, false},
+      {alias, with(alias, "- vdd ;", "- vss ;"), false},
+  };
+  for (size_t i = 0; i < cases.size(); ++i) {
+    std::ofstream(path) << cases[i].known;
+    const auto known = read_def(path);
+    const auto [alone, why, unused] = read(cases[i].text, nullptr);
+    const auto [got, reason, same] = read(cases[i].text, &known);
+    EXPECT_EQ(reason, why) << i;
+    EXPECT_NO_THROW(verify_def_roundtrip(alone, got)) << i;
+    EXPECT_EQ(same, cases[i].same) << i;
+  }
 }
 TEST(Physical, SignalPatchRoundtrip) {
   const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR"));
@@ -1850,10 +2054,10 @@ TEST(Physical, SignalPatchRoundtrip) {
   write_def(fp, output.string());
   EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(output.string())));
   auto invalid = fp;
-  invalid.nets[0].wires[0].paths[0].steps[1] = Route_rect{1, 0, 1, 10};
+  invalid.nets[0].wires.edit()[0].paths[0].steps[1] = Route_rect{1, 0, 1, 10};
   EXPECT_THROW(write_def(invalid, output.string()), std::runtime_error);
   invalid = fp;
-  invalid.nets[0].wires[0].paths[0].steps.erase(invalid.nets[0].wires[0].paths[0].steps.begin());
+  invalid.nets[0].wires.edit()[0].paths[0].steps.erase(invalid.nets[0].wires[0].paths[0].steps.begin());
   EXPECT_THROW(write_def(invalid, output.string()), std::runtime_error);
 }
 TEST(Physical, DefGeneratedViaRoundtrip) {
@@ -1906,12 +2110,12 @@ TEST(Physical, DefRejectsMalformedCustomWiresBeforeOpeningOutput) {
   std::string text;
   in >> text;
   EXPECT_EQ(text, "preserved");
-  fp.nets[0].wires[0].paths[0].steps = {Route_via{"v12"}};
+  fp.nets[0].wires.edit()[0].paths[0].steps = {Route_via{"v12"}};
   EXPECT_THROW(write_def(fp, output.string()), std::runtime_error);
-  fp.nets[0].wires[0].paths.clear();
+  fp.nets[0].wires.edit()[0].paths.clear();
   EXPECT_THROW(write_def(fp, output.string()), std::runtime_error);
-  fp.nets[0].wires[0] = wire;
-  fp.nets[0].wires[0].paths[0].steps = {
+  fp.nets[0].wires.edit()[0] = wire;
+  fp.nets[0].wires.edit()[0].paths[0].steps = {
       Route_point{  0, 0, {}},
       Route_point{100, 0, {}}
   };
@@ -1946,7 +2150,7 @@ TEST(Physical, ViaOnlySpecialPathHasZeroWidth) {
   const auto file = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "via_only.def";
   write_def(fp, file.string());
   EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(file.string())));
-  fp.special_nets[0].wires[0].paths[0].steps.push_back(Route_point{200, 100, {}});
+  fp.special_nets[0].wires.edit()[0].paths[0].steps.push_back(Route_point{200, 100, {}});
   EXPECT_THROW(write_def(fp, file.string()), std::runtime_error);
 }
 TEST(Physical, SnapshotPreservesCtsNetRulesAndPathTaper) {

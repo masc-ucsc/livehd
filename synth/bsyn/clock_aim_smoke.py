@@ -11,10 +11,10 @@ import subprocess
 root = Path(os.environ["TEST_TMPDIR"])
 lib = "tech/lhdfake2n/base/cells.lib"
 rtl = root / "m.v"
-# One slow path through three sums, beside logic that is far from critical but can also be made faster for more area.
-rtl.write_text("""module m(input clk, input [15:0] a, b, c, input [31:0] d, e, input [3:0] s, output reg [15:0] y, output reg [31:0] z,
+# One slow path through three sums, beside more logic that is far from critical but can also be made faster for more area.
+rtl.write_text("""module m(input clk, input [15:0] a, b, c, input [63:0] d, e, input [3:0] s, output reg [15:0] y, output reg [63:0] z,
                 output reg p, output reg [3:0] q);
-  reg [15:0] ra, rb, rc; reg [31:0] rd, re; reg [3:0] rs;
+  reg [15:0] ra, rb, rc; reg [63:0] rd, re; reg [3:0] rs;
   always @(posedge clk) begin
     ra <= a; rb <= b; rc <= c; rd <= d; re <= e; rs <= s;
     y <= ((ra + rb) ^ (rc + {rb[7:0], ra[15:8]} + ra)) + rc;
@@ -38,7 +38,10 @@ def synth(period_ns, aim, source=rtl, load=None, *settings):
     sdc, out, work = root / "m.sdc", root / "m.json", root / f"{source.stem}-{aim}-{period_ns}{'-set' if settings else ''}"
     sdc.write_text(f"create_clock -name clk -period {period_ns} [get_ports clk]\n"
                    + (f"set_load {load} [all_outputs]\n" if load else ""))
+    # This fixture measures moving the aim as successive real fanout trees
+    # shield the ports. Request those trees before the final cell rounds.
     log = run("synth", source, "--top", "m", "--workdir", work, "--stats", "--result-json", out, "--emit", f"verilog:{root}/net.v",
+              "--set", "synth.place.virtual_data_buffers.realize=true",
               "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", f"synth.backsynth.aim={aim}",
               "--set", "synth.backsynth.join=0", *settings)  # every color by itself, so only the aim differs
     aims = [(stage, float(reached), float(towards)) for stage, reached, towards

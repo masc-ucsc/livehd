@@ -60,14 +60,15 @@ struct Wire_trees {
 // (`sdc_empty`) and with `default_constraints`: every input port whose net reaches a Liberty clock pin through cells with
 // one input is an ideal clock of `default_period_ps` (a virtual clock for a combinational design). With
 // `default_constraints`, an output no constraint checks is checked against the first clock with a zero output delay, and a
-// pin of a memory against the clock of the memory. An output with no load sees `output_load_ff`.
+// pin of a memory against the clock of the memory. The latency of that clock counts, for a port as in a delay of the file and
+// for a memory as at a register. `clock_tree`: see resolve. An output with no load sees `output_load_ff`.
 void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
-                          float output_load_ff);
+                          float output_load_ff, bool clock_tree = false);
 
 // Crosstalk inputs and counters of Physical_ranker::set_si (synth.route.timing_si).
-struct Si_coupling {
-  Pin_label a, b;
-  float cap_ff = 0;
+struct Si_couplings {
+  std::vector<Pin_label> drivers;  // the physical driver of each net; empty for a net that no pair names
+  std::vector<Si_pair> pairs;      // of places in `drivers`
 };
 struct Si_options {
   unsigned rounds = 2;
@@ -101,6 +102,7 @@ public:
     float default_period_ps = 1e6f;
     // The load of an output port the constraints give none (synth.io_load, shared with the mappers), in fF.
     float output_load_ff = 0;
+    Timing_model model;
   };
   struct Statistics {
     size_t binds = 0, ranks = 0, evaluations = 0, remaps = 0, bad_trees = 0, unresolved_labels = 0;
@@ -155,6 +157,7 @@ public:
     std::string master;
     unsigned fanout = 16;
     std::vector<std::string> strengths;  // the default only: every buffer master the realization chooses from
+    Tree_order order = Tree_order::balanced;  // the default only: which loads the realization keeps on the driver
   };
   void set_virtual_roots(std::shared_ptr<const std::map<std::string, Virtual_root>> roots) { virtual_roots_ = std::move(roots); }
 
@@ -175,10 +178,10 @@ public:
   // factors; evaluate() runs up to `rounds` more evaluations (windows of the last timing, factors, evaluate again) and
   // stops early when no net's correction moves by more than `tolerance_ff`. The factors carry over to the next call
   // (warm start: a repeated evaluation usually costs one window pass). nullptr or rounds 0 turns it off.
-  using Si_coupling = fast::Si_coupling;
+  using Si_couplings = fast::Si_couplings;
   using Si_options = fast::Si_options;
   using Si_statistics = fast::Si_statistics;
-  void set_si(std::shared_ptr<const std::vector<Si_coupling>> couplings, Si_options options = {});
+  void set_si(std::shared_ptr<const Si_couplings> couplings, Si_options options = {});
   [[nodiscard]] const Si_statistics& si_statistics() const { return si_stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
   // Post-route hold repair (synth.dr.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
@@ -211,6 +214,7 @@ private:
     std::vector<uint32_t> layout_pin;  // per label of the layout
   };
 
+  static std::unique_ptr<Physical_ranker> read_checkpoint(std::string_view bytes, const Timing_model& model);
   void prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc, const std::set<std::string>& cuts);
   void bind(const std::shared_ptr<hhds::Graph>& graph);
   uint64_t binding_epoch(const hhds::Graph& graph) const;
@@ -227,7 +231,7 @@ private:
   void evaluate_engine();
   void install_net(Wire_model&, const physical::Rc_net&, std::span<const uint32_t> pins, uint32_t root, uint32_t driver, Net_solver::Solved&);
   livehd::timing::Feedback ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc);
-  void build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels, size_t nets);
+  void build_layout(Mapping& m, std::span<const Pin_label> labels, size_t nets);
   void remap_trees(const std::shared_ptr<const Tree_topology>& topology);
   Wire_model wire_model_trees(const Wire_trees& trees);
 
@@ -270,17 +274,17 @@ private:
   Virtual_root virtual_default_{};
   std::shared_ptr<const std::map<std::string, Virtual_root>> virtual_roots_;
   void fill_virtual(Wire_model& wire) const;
-  // Crosstalk state (set_si): the couplings resolved to engine nets for the binding `si_binds_` (stats_.binds), and
+  // Crosstalk state (set_si): the engine net of each driver of the couplings for the binding `si_binds_` (stats_.binds), and
   // the warm factors per coupling and direction ([2 * coupling + side]).
-  [[nodiscard]] bool si_active() const { return si_couplings_ && !si_couplings_->empty() && si_options_.rounds > 0; }
+  [[nodiscard]] bool si_active() const { return si_couplings_ && !si_couplings_->pairs.empty() && si_options_.rounds > 0; }
+  [[nodiscard]] Si_coupled si_coupled() const { return {si_couplings_->pairs, si_net_of_}; }
   void apply_si(Wire_model& wire);
   void iterate_si();
-  std::shared_ptr<const std::vector<Si_coupling>> si_couplings_;
+  std::shared_ptr<const Si_couplings> si_couplings_;
   Si_options si_options_{};
   Si_statistics si_stats_{};
-  std::vector<Si_pair> si_pairs_;
-  std::vector<uint32_t> si_index_, si_nets_;
-  std::vector<float> si_late_k_, si_early_k_;
+  std::vector<uint32_t> si_net_of_, si_nets_;  // si_nets_: the engine nets with a coupling
+  Si_factors si_k_;
   size_t si_binds_ = ~size_t{0};
 };
 

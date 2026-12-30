@@ -2188,6 +2188,46 @@ TEST(CpropMasks, StraddlingSlicePreservesSharedWord) {
   }
 }
 
+// A long constant field of a record arrives in several constant lanes. A window over them is one constant, also when other
+// readers keep the record: what asks for a constant operand does not look through the record.
+TEST(CpropMasks, WindowOfConstantLanesIsAConstantBesideASharedRecord) {
+  namespace gu = livehd::graph_util;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_constant_lanes");
+  auto io = lib.create_io("constant_lanes");
+  io->add_input("d", 1);
+  io->set_bits("d", 8);
+  io->set_unsign("d", true);
+  io->add_output("q", 2);
+  io->set_bits("q", 64);
+  io->add_output("w", 3);
+  io->set_bits("w", 80);
+  auto g = io->create_graph();
+  gu::set_ubits(g->get_input_pin("d"), 8);
+  auto record = gu::create_typed_node(*g, Ntype_op::Concat);
+  hhds::Port_id pid = 0;
+  const auto lane = [&](const hhds::Pin_class& value, int width) {  // the highest lane first
+    value.connect_sink(gu::setup_sink_pid(record, pid++));
+    gu::create_const(*g, *Dlop::create_integer(width)).connect_sink(gu::setup_sink_pid(record, pid++));
+  };
+  lane(g->get_input_pin("d"), 8);
+  lane(gu::create_const(*g, *Dlop::create_integer(2)), 2);
+  lane(gu::create_const(*g, *Dlop::create_integer(5)), 62);
+  lane(g->get_input_pin("d"), 8);
+  const auto word = record.create_driver_pin(0);
+  gu::set_ubits(word, 80);
+  word.connect_sink(g->get_output_pin("w"));
+  auto read = gu::create_get_mask(*g, word, 8, 72);
+  gu::set_ubits(read.create_driver_pin(0), 64);
+  read.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
+
+  livehd::aegraph::fold_with(g);
+
+  const auto q = g->get_output_pin("q").get_driver_pin();
+  ASSERT_TRUE(q.is_const());
+  EXPECT_TRUE(gu::const_of(q).same_repr(*Dlop::from_pyrope("0x8000000000000005")));
+  EXPECT_EQ(gu::type_op_of(g->get_output_pin("w").get_driver_pin().get_master_node()), Ntype_op::Concat);
+}
+
 // Each old version must retain its own overwritten value after later writes.
 TEST(CpropMasks, SharedOverwriteVersionsPreserveSignedSlices) {
   Mux_graph f("shared_overwrites", 0, 8, true);

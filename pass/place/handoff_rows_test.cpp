@@ -481,7 +481,7 @@ TEST(HandoffRows, RepeaterSearchSkipsWiresAndClearanceBoundary) {
   EXPECT_EQ((*different_layer)[0].place.x, 0);
   master.obstructions[0].layer = "M2";
   // A pin/OBS overhang flips with an FS row; the body itself stays in-row.
-  fp.nets[0].wires[0].paths[0].steps = {
+  fp.nets[0].wires.edit()[0].paths[0].steps = {
       ph::Route_point{  0, 16, 0},
       ph::Route_point{100, 16, 0}
   };

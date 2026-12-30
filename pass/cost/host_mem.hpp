@@ -211,7 +211,8 @@ inline constexpr uint64_t kDefaultParallelBytes = uint64_t{16} << 30;
 //   floor     = min(512 MiB, budget / 4)   (a tiny run can always start)
 //
 // A watchdog thread (start_memory_watchdog, ~every 400 ms, one process-table
-// scan) publishes the allowance -- configured_budget_bytes() returns it, so
+// scan; without lhd.ram_host_share it reads this process's own subtree only)
+// publishes the allowance -- configured_budget_bytes() returns it, so
 // every sampled admission (pass/abc, synth/bsyn, Job_manager,
 // fork_race child shares) refuses cleanly against the host-wide number -- and
 // re-arms the SOFT RLIMIT_AS to vsz + 1.25 * (allowance - mine), never above
@@ -271,14 +272,16 @@ enum class Lhd_role : uint8_t { none, mine, other };
 // A forked child's slice of the CURRENT allowance (not the static budget).
 [[nodiscard]] uint64_t child_share_bytes(uint64_t allowance, int nsiblings);
 
-// Read the host now (the watchdog's probe).
+// Read the host now (the watchdog's probe with lhd.ram_host_share).
 [[nodiscard]] Host_usage sample_host_usage();
+// This process and its descendants alone (the probe without it). nullopt where the kernel keeps no lists of children.
+[[nodiscard]] std::optional<uint64_t> own_tree_bytes();
 // Publish `usage`: compute the allowance, store it for configured_budget_bytes()
 // and the diagnostics, and re-arm the soft RLIMIT_AS when a backstop is
 // installed. Returns the allowance. The watchdog calls it with
 // sample_host_usage(); tests inject a usage directly.
 uint64_t apply_host_usage(const Host_usage& usage);
-// sample_host_usage() + apply_host_usage(), synchronously.
+// The probe + apply_host_usage(), synchronously.
 uint64_t refresh_memory_allowance();
 // Start the watchdog thread (idempotent; samples once synchronously first).
 // Called by lhd's main next to install_memory_backstop().

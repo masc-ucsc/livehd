@@ -47,12 +47,13 @@ struct Delay_cell {
   double setup_delay_ps = 0;          // what it costs setup; 0: delay_ps
 };
 struct Hold_plan_options {
-  double target_ps = 10;        // hold slack every endpoint should reach
-  double setup_margin_ps = 10;  // setup slack every delayed pin keeps
-  unsigned max_chain = 16;      // cells per chain at most
-  unsigned min_share = 2;       // failing endpoints a shared (start-net) chain must serve
-  size_t max_cells = 0;         // cells per round at most (0: no cap)
-  bool last_resort = false;     // start-net chains below min_share, for the endpoints without any other fix
+  double target_ps = 0;           // hold slack every endpoint should reach
+  double setup_margin_ps = 0;     // setup slack every delayed pin keeps
+  unsigned max_chain = 16;         // cells per chain at most
+  unsigned min_share = 2;          // failing endpoints a shared (start-net) chain must serve
+  size_t max_cells = 0;            // cells per round at most (0: no cap)
+  bool last_resort = false;        // start-net chains below min_share, for the endpoints without any other fix
+  bool after_last_resort = false;  // a start-only round has run, so newly exposed paths can be repaired too
 };
 struct Hold_fix {
   size_t net = 0;
@@ -69,8 +70,10 @@ std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, dou
 // Greedy: shared chains first (the start net that serves the most uncovered failing endpoints, at least min_share, with
 // setup room), then one chain per endpoint net for the rest. With last_resort, only the endpoints that leaves, each
 // at its start net, however few it serves; the plan above when there is none. `ends` are the failing endpoints (hold below target).
+// A path can get a chain at its start net and one at its end. `behind` gives the nets that the signal of a start net reaches before the
+// next register: a chain at the end of such a path has only the setup slack that the shared one leaves.
 std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, const std::vector<Hold_end>& ends, const std::vector<Delay_cell>& cells,
-                                           const Hold_plan_options& options);
+                                           const Hold_plan_options& options, const std::function<std::vector<size_t>(size_t)>& behind = {});
 
 // ---- One batch of chains in the routed floorplan
 struct Hold_trial_fix {
@@ -84,9 +87,13 @@ struct Hold_trial {
   std::vector<Hold_trial_fix> fixes;
   std::set<std::string> moved;  // nets whose metal is not that of the frame the batch went into, the new nets included
 };
-// After an incomplete extraction, retry the first half of the surviving fixes in planner order.
+// A setup retry keeps the planner's order. After an extraction failure
+// exclude fixes touching the conflict and retain the largest remaining
+// deficits, breaking ties in planner order. Retain at most half the active fixes.
 // The next trial starts from the restored floorplan, whose net indices differ from the planner's.
-std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, const Hold_trial& trial, const std::vector<size_t>& frame_net);
+enum class Hold_retry { setup, extraction };
+std::vector<Hold_fix> smaller_hold_batch(const std::vector<Hold_fix>& fixes, const Hold_trial& trial, const std::vector<size_t>& frame_net, Hold_retry reason,
+                                         const std::set<std::string>& conflicts = {});
 // Takes back what failed in a routed trial and leaves the rest where it was routed. `failed` are moved nets that found no way or
 // broke a rule. Each gets its metal of `before` back, and the fixes that moved it go, with the metal of the nets they cut; metal
 // routed since where these wires run goes too. Returns the nets left without metal, to be routed.
@@ -102,6 +109,7 @@ struct Post_route_hold_io {
   std::function<std::vector<std::vector<std::string>>(const std::vector<std::string>& endpoints)> starts;
 
   Route_trial_rcx extract_rcx;
+  bool complete_routed_baseline = false;  // no missing trees, even when the timer cut a metal loop
   Route_technology_rc model;
   std::string dir;
   unsigned rounds = 3;  // and as many again for the last resort, when endpoints are left that only it can serve
@@ -112,14 +120,16 @@ struct Post_route_hold_io {
   bool capture_after_shared = false;  // follow a kept launch-side delay with endpoint-local repair
   unsigned route_attempts = 8;        // bounded local routes per timing round while findings eliminate fixes
   size_t protect_fanout = 0;          // preserve routed signals with at least this many loads (0: off)
-  double setup_tolerance_ps = 1;      // setup WNS a round may lose to the reroute of its neighbours
+  // Cumulative setup loss as a fraction of the critical path measured before repair.
+  double setup_tolerance_frac = 0.001;
+  bool path_setup = false;            // synth.dr.hold_path_setup: chains at both ends of a path share its setup slack
   double max_area_frac = 0.05;        // delay cells add at most this share of the cell area (0: no cap)
   std::string buffer = "auto";        // delay cell master; auto: the smallest-area buffer the Liberty offers
   bool on_incomplete = false;         // synth.dr.hold_on_incomplete: repair a route with unrouted nets too
   // synth.dr.hold_skip_unfixable: no repair when the worst hold deficit (target less the hold WNS) exceeds what the
   // longest chain can add (max_chain times the delay cell's estimate): a clock-latency problem buffers cannot close.
   bool skip_unfixable = false;
-  // synth.dr.hold_min_gain_ps / hold_min_gain_frac: after a kept round that raised the hold WNS by less than
+  // synth.dr.hold_min_gain_percent / hold_min_gain_frac: after a kept round that raised the hold WNS by less than
   // min_gain_ps and cut the failing endpoints by less than min_gain_frac of them, no further round (0: off).
   double min_gain_ps = 0;
   double min_gain_frac = 0;
@@ -127,6 +137,8 @@ struct Post_route_hold_io {
 // synth.dr.hold_skip_unfixable: true when the worst deficit (target_ps - hold_wns_ps) is larger than max_chain cells
 // of delay_ps each can add.
 bool hold_deficit_unfixable(double hold_wns_ps, double target_ps, unsigned max_chain, double delay_ps);
+// The setup WNS a round has to keep: `wns_ps`, or the margin of the delayed pins when that is met, less the cumulative tolerance.
+double hold_setup_floor(double wns_ps, double margin_ps, double tolerance_frac, double critical_path_ps);
 // synth.dr.hold_min_gain_*: true when a kept round gained too little to run another (both thresholds missed).
 bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps, double min_gain_frac);
 struct Post_route_hold_result {

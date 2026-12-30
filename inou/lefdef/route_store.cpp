@@ -122,7 +122,7 @@ std::optional<Stored_route> load_route(const hhds::Pin_class& driver, int64_t db
       case wire: result.net.wires.push_back({text(r[1]), {}}); break;
       case path:
         require(!result.net.wires.empty() && (r[2] & ~path_flags) == 0);
-        result.net.wires.back().paths.push_back(
+        result.net.wires.edit().back().paths.push_back(
             {text(r[1]), (r[2] & kHasWidth) ? std::optional<int64_t>(r[3]) : std::nullopt, text(r[4]), {}, text(r[5]), (r[2] & kTaper) != 0});
         break;
       case rule:
@@ -131,7 +131,7 @@ std::optional<Stored_route> load_route(const hhds::Pin_class& driver, int64_t db
         break;
       default: {
         require(!result.net.wires.empty() && !result.net.wires.back().paths.empty());
-        auto& steps = result.net.wires.back().paths.back().steps;
+        auto& steps = result.net.wires.edit().back().paths.back().steps;
         if (r[0] == point) {
           require((r[3] == 0 || r[3] == 1) && (!r[3] || r[4] >= 0));
           steps.push_back(Route_point{r[1], r[2], r[3] ? std::optional<int64_t>(r[4]) : std::nullopt});

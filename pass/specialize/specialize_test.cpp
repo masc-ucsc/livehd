@@ -1,8 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "specialize.hpp"
 
+#include <array>
 #include <cstdint>
+#include <memory>
+#include <random>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -10,6 +14,7 @@
 #include "fold_engine.hpp"
 #include "gtest/gtest.h"
 #include "node_util.hpp"
+#include "random_graphs_test.hpp"
 
 namespace {
 namespace gu = livehd::graph_util;
@@ -275,6 +280,192 @@ TEST(SpecializeConstants, AnActivationTiedToOneDropsItsValidChain) {
     EXPECT_EQ(flops, 1u) << "only the payload flop is left";
     EXPECT_EQ(Bits_design::count(*child, Ntype_op::Flop), 2u) << "the original definition keeps its chain";
   }
+}
+
+// A one-hot selector, y = (select0 ? a : 0) | (select1 ? b : 0), three times in one parent: `both` is live, `one` never selects
+// `b`, `other` never selects `a`, and `again` is tied like `one`. All instances share no constant. A `wrap` around the selector
+// of `one` says which level it is at: a copy below a copy has to follow the instances of its own parent.
+struct Selectors {
+  hhds::GraphLibrary library;
+  std::vector<std::shared_ptr<hhds::Graph>> graphs;
+  std::shared_ptr<hhds::Graph> selector, wrap, parent;
+  hhds::Node_class both, one, other, again;
+
+  static void port(hhds::GraphIO& io, std::string_view name, int pid, int bits, bool input) {
+    input ? io.add_input(name, pid) : io.add_output(name, pid);
+    io.set_bits(name, bits);
+    io.set_unsign(name, true);
+  }
+  static std::shared_ptr<hhds::GraphIO> interface(hhds::GraphLibrary& library, std::string_view name) {
+    auto io = library.create_io(name);
+    port(*io, "select", 1, 2, true);
+    port(*io, "a", 2, 8, true);
+    port(*io, "b", 3, 8, true);
+    port(*io, "y", 4, 8, false);
+    return io;
+  }
+  Selectors() {
+    const auto body = [](hhds::GraphIO& io) {
+      auto graph = io.create_graph();
+      for (const auto& input : io.get_input_pin_decls()) {
+        gu::set_ubits(graph->get_input_pin(input.name), static_cast<int>(input.bits));
+      }
+      return graph;
+    };
+    selector = body(*interface(library, "selector"));
+    auto& g = *selector;
+    auto any = gu::create_typed_node(g, Ntype_op::Or);
+    for (int k = 0; k < 2; ++k) {
+      auto bit = gu::create_get_mask(g, g.get_input_pin("select"), k);
+      gu::set_ubits(bit.create_driver_pin(0), 1);
+      auto lane = gu::create_typed_node(g, Ntype_op::Mux);
+      bit.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(lane, "s"));
+      gu::create_const(g, *Dlop::create_integer(0)).connect_sink(lane.create_sink_pin(1));
+      g.get_input_pin(k == 0 ? "a" : "b").connect_sink(lane.create_sink_pin(2));
+      gu::set_ubits(lane.create_driver_pin(0), 8);
+      lane.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(any, "as"));
+    }
+    gu::set_ubits(any.create_driver_pin(0), 8);
+    any.create_driver_pin(0).connect_sink(g.get_output_pin("y"));
+
+    wrap = body(*interface(library, "wrap"));
+    auto inside = gu::create_typed_node(*wrap, Ntype_op::Sub);
+    inside.set_subnode(selector->get_io());
+    for (int k = 0; k < 3; ++k) {
+      wrap->get_input_pin(std::array{"select", "a", "b"}[k]).connect_sink(inside.create_sink_pin(k + 1));
+    }
+    gu::set_ubits(inside.create_driver_pin(4), 8);
+    inside.create_driver_pin(4).connect_sink(wrap->get_output_pin("y"));
+
+    auto io = library.create_io("parent");
+    port(*io, "s", 1, 2, true);
+    port(*io, "t", 2, 1, true);
+    port(*io, "a", 3, 8, true);
+    port(*io, "b", 4, 8, true);
+    for (int k = 0; k < 4; ++k) {
+      port(*io, std::array{"both", "one", "other", "again"}[k], 5 + k, 8, false);
+    }
+    parent = body(*io);
+    const auto make = [&](std::string_view output, const hhds::Pin_class& select) {
+      auto call = gu::create_typed_node(*parent, Ntype_op::Sub);
+      call.set_subnode(wrap->get_io());
+      select.connect_sink(call.create_sink_pin(1));
+      parent->get_input_pin("a").connect_sink(call.create_sink_pin(2));
+      parent->get_input_pin("b").connect_sink(call.create_sink_pin(3));
+      gu::set_ubits(call.create_driver_pin(4), 8);
+      call.create_driver_pin(4).connect_sink(parent->get_output_pin(output));
+      return call;
+    };
+    auto upper = gu::create_typed_node(*parent, Ntype_op::SHL);
+    parent->get_input_pin("t").connect_sink(gu::setup_sink_by_name(upper, "a"));
+    gu::create_const(*parent, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(upper, "b"));
+    gu::set_ubits(upper.create_driver_pin(0), 2);
+    both = make("both", parent->get_input_pin("s"));
+    one = make("one", parent->get_input_pin("t"));
+    other = make("other", upper.create_driver_pin(0));
+    again = make("again", parent->get_input_pin("t"));
+    graphs = {selector, wrap, parent};
+  }
+  // The selector below one of the parent's instances.
+  static std::shared_ptr<hhds::Graph> below(const hhds::Node_class& call) {
+    for (auto node : call.get_subnode_graph()->body().nodes()) {
+      if (gu::is_type_sub(node)) {
+        return node.get_subnode_graph();
+      }
+    }
+    return nullptr;
+  }
+  static bool reads(const std::shared_ptr<hhds::Graph>& g, std::string_view port) {
+    const auto pin = g->get_input_pin(port);
+    return pin.out_edges().begin() != pin.out_edges().end();
+  }
+};
+
+TEST(SpecializeBits, InstancesWithOtherConstantsGetTheirOwnCopy) {
+  {
+    Selectors d;  // one context for all: nothing is known of any input
+    livehd::specialize::specialize_constants(d.graphs, {.state_free_only = true});
+    EXPECT_EQ(d.one.get_subnode_graph().get(), d.both.get_subnode_graph().get());
+    EXPECT_TRUE(Selectors::reads(Selectors::below(d.one), "b"));
+  }
+  Selectors d;
+  livehd::specialize::specialize_constants(d.graphs, {.state_free_only = true, .max_splits = 16});
+  EXPECT_EQ(d.both.get_subnode_graph().get(), d.wrap.get());
+  EXPECT_EQ(d.one.get_subnode_graph().get(), d.again.get_subnode_graph().get()) << "the same ties share a copy";
+  EXPECT_NE(d.one.get_subnode_graph().get(), d.other.get_subnode_graph().get());
+  const std::tuple<hhds::Node_class, bool, bool> expected[] = {
+      { d.both,  true,  true},
+      {  d.one,  true, false},
+      {d.other, false,  true}
+  };
+  for (const auto& [call, a, b] : expected) {
+    const auto body = Selectors::below(call);
+    ASSERT_TRUE(body);
+    EXPECT_EQ(Selectors::reads(body, "a"), a) << body->get_name();
+    EXPECT_EQ(Selectors::reads(body, "b"), b) << body->get_name();
+  }
+}
+
+// The copies cost synthesis time, so their number has a limit; the instances that get none share one context as before.
+TEST(SpecializeBits, TheNumberOfCopiesIsLimited) {
+  Selectors d;
+  livehd::specialize::specialize_constants(d.graphs, {.state_free_only = true, .max_splits = 1});
+  EXPECT_NE(d.one.get_subnode_graph().get(), d.both.get_subnode_graph().get());
+  EXPECT_EQ(d.one.get_subnode_graph().get(), d.again.get_subnode_graph().get());
+  EXPECT_FALSE(Selectors::reads(Selectors::below(d.one), "b"));
+  EXPECT_EQ(d.other.get_subnode_graph().get(), d.both.get_subnode_graph().get());
+  EXPECT_TRUE(Selectors::reads(Selectors::below(d.both), "a") && Selectors::reads(Selectors::below(d.both), "b"));
+}
+
+// Whatever is copied, tied and folded, the outputs keep their value for every input: random definitions three levels deep, their
+// instances tied to random constants.
+TEST(SpecializeBits, RandomHierarchiesKeepTheirValue) {
+  size_t copies = 0;
+  for (unsigned round = 0; round < 150; ++round) {
+    for (const int splits : {0, 1, 16}) {
+      std::mt19937 random(round);
+      hhds::GraphLibrary library;
+      livehd::random_graphs::Maker make(random, library, /*cuts=*/false, /*instance_percent=*/45);
+      const auto leaf = make.definition("leaf",
+                                        {
+                                            {2,           true},
+                                            {3, round % 2 == 0}
+      },
+                                        2, 5, {});
+      const auto middle = make.definition("middle",
+                                          {
+                                              {2, true},
+                                              {2, true}
+      },
+                                          2, 5, {leaf});
+      const auto top = make.definition("top",
+                                       {
+                                           {2, true},
+                                           {2, true},
+                                           {3, true}
+      },
+                                       3, 7, {leaf, middle});
+      const auto outputs = [&] {
+        std::vector<int64_t> all;
+        for (int64_t v = 0; v < 128; ++v) {
+          livehd::random_graphs::Values values({
+              {1,        v & 3},
+              {2, (v >> 2) & 3},
+              {3,       v >> 4}
+          });
+          for (const auto& port : top->get_io()->get_output_pin_decls()) {
+            all.push_back(livehd::random_graphs::cut(values.of(top->get_output_pin(port.name).get_driver_pin()), static_cast<int>(port.bits), port.unsign));
+          }
+        }
+        return all;
+      };
+      const auto before = outputs();
+      std::vector<std::shared_ptr<hhds::Graph>> graphs{leaf, middle, top};
+      copies += static_cast<size_t>(livehd::specialize::specialize_constants(graphs, {.state_free_only = true, .max_splits = splits}));
+      ASSERT_EQ(outputs(), before) << "round " << round << " splits " << splits;
+    }
+  }
+  EXPECT_GT(copies, 150U);
 }
 
 TEST(SpecializeBits, AStatefulDefinitionIsSkippedOrRefinedInPlace) {

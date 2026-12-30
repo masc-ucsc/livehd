@@ -191,12 +191,12 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   // A ranking names every pin it knows as "instance:pin" (a terminal by its bare name): the pins a clock reaches are collected
   // once, instead of a string search over all its labels for every connection.
   const bool ranked_clocks = timing.ranking() && timing.ranking()->layout && timing.ranking()->layout->labels.size() == timing.ranking()->values.size();
-  Name_set clock_labels;
+  absl::flat_hash_set<std::string> clock_labels;
   if (ranked_clocks) {
     const auto& labels = timing.ranking()->layout->labels;
     for (size_t i = 0; i < labels.size(); ++i) {
       if (timing.ranking()->values[i].clock) {
-        clock_labels.insert(labels[i]);
+        clock_labels.insert(labels[i].str());
       }
     }
   }

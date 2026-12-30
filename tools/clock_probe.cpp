@@ -2,7 +2,7 @@
 // Builds the native clock tree on an already placed DEF, without running the flow: the planner, its
 // handoff report (pcrs_clock.json) and the buffered DEF (checkpoint.def) for tools/clock_timing_report.
 //   clock_probe --def placed.def --liberty cells.lib --sdc constraint.sdc --out DIR --wire-rc setRC.tcl
-//               --lef tech.lef --lef cells.lef ... [--layers auto|M6-M7|none] [--max-slew PS] [--fanout N]
+//               --lef tech.lef --lef cells.lef ... [--layers auto|M6-M7|none] [--max-slew-percent N] [--fanout N]
 //               [--balance | --balance-verified] [--timer] [--trunk-steps N] [--leaf-steps N]
 #include <fstream>
 #include <iostream>
@@ -68,8 +68,8 @@ int main(int argc, char** argv) {
         options.lefs.push_back(value);
       } else if (option == "--layers") {
         options.clock_layers = value == "none" ? "" : value;
-      } else if (option == "--max-slew") {
-        options.clock_max_slew_ps = std::stod(value);
+      } else if (option == "--max-slew-percent") {
+        options.clock_max_slew_percent = std::stod(value);
       } else if (option == "--legroute-pops") {
         route_pops = std::stoul(value);
       } else if (option == "--fanout") {
@@ -86,7 +86,7 @@ int main(int argc, char** argv) {
     }
     if (def.empty() || sdc.empty() || options.liberty.empty() || options.output_dir.empty() || options.lefs.empty()) {
       throw std::invalid_argument(
-          "usage: clock_probe --def F --liberty F --sdc F --out DIR --wire-rc F --lef F... [--layers L] [--max-slew PS] [--fanout "
+          "usage: clock_probe --def F --liberty F --sdc F --out DIR --wire-rc F --lef F... [--layers L] [--max-slew-percent N] [--fanout "
           "N]");
     }
     std::filesystem::create_directories(options.output_dir);

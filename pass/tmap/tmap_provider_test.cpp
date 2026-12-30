@@ -176,20 +176,33 @@ TEST_F(NativeTmap, TimesFromTheClockEdgeLeaveTheRegistersTheirShareOfThePeriod) 
   open("registers", {"a", "b", "c", "clk"}, {"q"});
   flop = gu::create_typed_node(*top, Ntype_op::Flop);
   flop.attr(hhds::attrs::name).set("state");
+  gu::set_color(flop, 1);
   top->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
   const auto state = flop.create_driver_pin(0);
   gu::set_ubits(state, 1);
   state.connect_sink(top->get_output_pin("q"));
-  gate(Ntype_op::Or, {gate(Ntype_op::And, {top->get_input_pin("a"), state}), gate(Ntype_op::And, {top->get_input_pin("b"), top->get_input_pin("c")})})
+  gate(Ntype_op::Or, {gate(Ntype_op::And, {top->get_input_pin("a"), state}, 1), gate(Ntype_op::And, {top->get_input_pin("b"), top->get_input_pin("c")}, 1)}, 1)
       .connect_sink(gu::setup_sink_by_name(flop, "din"));
   const auto apart = map_design(top, options);
   ASSERT_TRUE(apart.design) << apart.reason;
   ASSERT_EQ(apart.design->backsynth_seeds->places.size(), 1U);
-  const auto area = [&](float target) {
+  // `due`: when the register reads its input, in inverter delays. Zero: at the end of the period. `joined`: asked for the
+  // region as a group.
+  const auto area = [&](float target, int32_t due = 0, bool joined = false) {
+    const auto& [name, place] = *apart.design->backsynth_seeds->places.begin();
+    std::map<std::string, int32_t, std::less<>> registers;
+    if (due > 0) {
+      registers.emplace("=state", due);
+    }
     auto plan = std::make_shared<synth::Cone_plan>();
-    auto& choice = plan->regions[apart.design->backsynth_seeds->places.begin()->first];
-    choice.target = target;
-    choice.price = 0.01f;
+    if (joined) {
+      auto rest = std::make_shared<synth::Cone_plan>();
+      rest->groups.push_back(
+          {.definition = place.definition, .colors = {place.color}, .target = target, .price = 0.01f, .late = {}, .due = {}, .registers = registers});
+      plan->rest = rest;
+    } else {
+      plan->regions[name] = {.target = target, .due = registers, .price = 0.01f};
+    }
     options.cone_plan = plan;
     const auto mapped = map_design(top, options);
     EXPECT_TRUE(mapped.design) << mapped.reason;
@@ -202,6 +215,112 @@ TEST_F(NativeTmap, TimesFromTheClockEdgeLeaveTheRegistersTheirShareOfThePeriod) 
   const auto slow = area(1000);
   EXPECT_EQ(area(480), slow);
   EXPECT_GT(area(460), slow) << "50 + 400 ps is later than 460 - 20 ps";
+  const auto ready = static_cast<int32_t>(450 / Match_library(test::timed_library_of(text)).reference_delay_ps());
+  for (const bool joined : {false, true}) {
+    EXPECT_EQ(area(1000, ready + 1, joined), slow);
+    EXPECT_GT(area(1000, ready - 1, joined), slow) << "the register reads its input before the AO22 is ready";
+  }
+}
+
+// The design tells when a register reads its input by the name of the cell that it became.
+TEST_F(NativeTmap, TheTimeOfARegisterIsFoundByTheNameOfItsCell) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("AO22x1", 3, 1, {"A", "B", "C", "D"}, {400, 400, 400, 400}, 0, "(A&B)|(C&D)"));
+  for (const auto& [name, state, check, launch] : {
+           std::tuple{"DFFx1", "ff(IQ, IQN) { clocked_on : \"CLK\"; next_state : \"D\"; }",  "setup_rising", "rising_edge"},
+           {"LATx1",     "latch(IQ, IQN) { enable : \"CLK\"; data_in : \"D\"; }", "setup_falling", "rising_edge"}
+  }) {
+    text.insert(text.rfind('}'), std::format(R"(  cell({}) {{
+    area : 5;
+    {}
+    pin(CLK) {{ direction : input; capacitance : 1; clock : true; }}
+    pin(D) {{ direction : input; capacitance : 1;
+      timing() {{ related_pin : "CLK"; timing_type : {};
+        rise_constraint(t) {{ values("20, 20", "20, 20"); }}
+        fall_constraint(t) {{ values("20, 20", "20, 20"); }} }} }}
+    pin(Q) {{ direction : output; function : "IQ";
+      timing() {{ related_pin : "CLK"; timing_type : {};
+        cell_rise(t) {{ values("50, 50", "50, 50"); }}
+        cell_fall(t) {{ values("50, 50", "50, 50"); }}
+        rise_transition(t) {{ values("5, 5", "5, 5"); }}
+        fall_transition(t) {{ values("5, 5", "5, 5"); }} }} }}
+  }}
+)",
+                                             name, state, check, launch));
+  }
+  synth::Tmap_options options;
+  options.library = directory + "/registers.lib";
+  std::ofstream(options.library) << text;
+  options.backsynth_seed = "balanced";
+  const auto ready = static_cast<int32_t>(450 / Match_library(test::timed_library_of(text)).reference_delay_ps());
+  for (const auto& [name, type, bits, lsb, cells] : {
+           std::tuple{ "flop",  Ntype_op::Flop, 1, 0, std::vector<std::string>{"flop"}},
+           { "word",  Ntype_op::Flop, 2, 0,           {"word[0]", "word[1]"}},
+           { "part",  Ntype_op::Flop, 2, 3,           {"part[3]", "part[4]"}},
+           {  "bit",  Ntype_op::Flop, 1, 3,                       {"bit[3]"}},
+           { "gate", Ntype_op::Latch, 1, 0,                         {"gate"}},
+           {"gates", Ntype_op::Latch, 2, 0,         {"gates[0]", "gates[1]"}}
+  }) {
+    SCOPED_TRACE(name);
+    open(std::string("of_") + name, {"a", "b", "c", "clk"}, {"q"});
+    for (const auto* port : {"a", "b", "c", "q"}) {
+      top->get_io()->set_bits(port, bits);
+    }
+    auto state = gu::create_typed_node(*top, type);
+    state.attr(hhds::attrs::name).set(name);
+    gu::set_color(state, 1);
+    if (lsb) {
+      state.attr(attrs::packed_lsb).set(lsb);
+    }
+    top->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(state, type == Ntype_op::Flop ? "clock_pin" : "enable"));
+    const auto q = state.create_driver_pin(0);
+    gu::set_ubits(q, bits);
+    q.connect_sink(top->get_output_pin("q"));
+    const auto word = [&](Ntype_op op, const hhds::Pin_class& x, const hhds::Pin_class& y) {
+      const auto out = gate(op, {x, y}, 1);
+      gu::set_ubits(out, bits);
+      return out;
+    };
+    for (const auto* port : {"a", "b", "c"}) {
+      gu::set_ubits(top->get_input_pin(port), bits);
+    }
+    word(Ntype_op::Or, word(Ntype_op::And, top->get_input_pin("a"), q), word(Ntype_op::And, top->get_input_pin("b"), top->get_input_pin("c")))
+        .connect_sink(gu::setup_sink_by_name(state, "din"));
+    options.cone_plan = nullptr;
+    const auto apart = map_design(top, options);
+    ASSERT_TRUE(apart.design) << apart.reason;
+    std::set<std::string> found;
+    for (const auto gid : apart.design->library.all_gids()) {
+      if (const auto graph = apart.design->library.get_graph(gid)) {
+        for (const auto& node : graph->body().nodes()) {
+          if (const auto io = node.get_subnode_io(); io && (io->get_name() == "DFFx1" || io->get_name() == "LATx1")) {
+            found.insert(std::string(node.get_name()));
+          }
+        }
+      }
+    }
+    EXPECT_EQ(found, std::set<std::string>(cells.begin(), cells.end()));
+    const auto area = [&](const std::string& early) {
+      auto plan = std::make_shared<synth::Cone_plan>();
+      auto& choice = plan->regions[apart.design->backsynth_seeds->places.begin()->first];
+      choice = {.target = 1000, .price = 0.01f};
+      for (const auto& cell : cells) {
+        choice.due.emplace("=" + cell, cell == early ? ready / 2 : ready + 1);
+      }
+      options.cone_plan = plan;
+      const auto mapped = map_design(top, options);
+      EXPECT_TRUE(mapped.design) << mapped.reason;
+      double sum = 0;
+      for (const auto& row : mapped.design->regions) {
+        sum += row.area;
+      }
+      return sum;
+    };
+    const auto slow = area("");
+    for (const auto& cell : cells) {
+      EXPECT_EQ(area(cell), slow + 3) << cell << " reads its input before the AO22 is ready: NAND2s for this bit alone";
+    }
+  }
 }
 
 TEST_F(NativeTmap, AGroupOfColorsIsOneRegionWithTheTimesOfItsSourcePins) {
@@ -560,10 +679,10 @@ TEST_F(NativeTmap, RefusalsAndBadLibrariesAreResults) {
   }
   options.sharing_fanout = 0;
   for (const auto* margin : {"", "-1", "nan", "inf", "1ps"}) {
-    options.reg_margin = margin;
+    options.reg_margin_percent = margin;
     EXPECT_EQ(map_design(top, options).status, synth::Tmap_status::invalid);
   }
-  options.reg_margin = "auto";
+  options.reg_margin_percent = "auto";
   options.admission = [](std::string_view stage) { return stage != "native-map"; };
   const auto refused = map_design(top, options);
   EXPECT_FALSE(refused.design);

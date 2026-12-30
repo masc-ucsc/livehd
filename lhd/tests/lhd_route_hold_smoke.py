@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """synth.dr.hold_repair: hold repair after the route on the routed RC.
 
-A tiny Sky130HD design routed twice from the same placement: without the repair, and with it at a hold target far
-above what the design has (300 ps), so endpoints fail and get delay chains. The repair must keep the route complete,
+A tiny design routed twice from the same placement: without the repair, and with it at a hold target far
+above what the design has (10% of the critical path), so endpoints fail and get delay chains. The repair must keep the route complete,
 add cells, improve the hold slack the flow reports, keep setup WNS at or above min(before, margin), and write
 route/post_hold.json; the delay cells are in the delivered DEF and the netlist. On by default: a design that meets
 hold skips it (post_hold.json says 'hold met'); hold_repair=false writes no report."""
@@ -46,8 +46,8 @@ def run(name, extra=()):
 
 # On by default (2026-12-02). A design whose routed hold already meets the target skips the repair at no cost (no
 # re-timing, no router call): the report says so and the design is unchanged. The inputs of this design fail hold by
-# ~350 ps at the default 10 ps target, so a target below that shows the skip.
-skip = run('skip', ['--set', 'synth.dr.hold_target_ps=-1000'])
+# ~350 ps at the default 1% target, so a target below that shows the skip.
+skip = run('skip', ['--set', 'synth.dr.hold_target_percent=-1000'])
 skipped = json.loads((root / 'skip/synth/route/post_hold.json').read_text())
 assert skipped.get('stop') == 'hold met' and 'rounds' not in skipped, skipped
 assert '__pcrs_hold_' not in (root / 'skip_def/out.def').read_text(), 'no delay cell when hold is met'
@@ -55,8 +55,8 @@ off = run('off', ['--set', 'synth.dr.hold_repair=false'])
 assert not (root / 'off/synth/route/post_hold.json').exists(), 'hold_repair=false: no report'
 
 # This test library has no via resistance, so every net routed again is timed on the star estimate and the far-away
-# setup WNS moves by a few ps: hold_keep_wns=false keeps only the 10 ps margin for the check below.
-fixed = run('fixed', ['--set', 'synth.dr.hold_target_ps=300',
+# setup WNS moves by a few ps: hold_keep_wns=false keeps only the 1% margin for the check below.
+fixed = run('fixed', ['--set', 'synth.dr.hold_target_percent=10',
                       '--set', 'synth.dr.hold_repair_rounds=2', '--set', 'synth.dr.hold_keep_wns=false'])
 route = fixed['qor']['place']['route']
 assert route['complete'] and route['unrouted'] == 0 and route['findings'] == 0, route
@@ -68,8 +68,9 @@ assert kept, report
 assert report['added_cells'] > 0 and report['added_area_um2'] > 0, report
 first = kept[0]
 assert first['hold_tns_after_ps'] > first['hold_tns_ps'] or first['hold_wns_after_ps'] > first['hold_wns_ps'], first
-margin = 10
-assert first['setup_wns_after_ps'] >= min(first['setup_wns_ps'], margin) - 1, first
+path = 3600 - first['setup_wns_ps']
+assert abs(report['setup_floor_ps'] - 0.01 * path) < 0.01, report
+assert first['setup_wns_after_ps'] >= min(first['setup_wns_ps'], report['setup_floor_ps']) - 0.001 * path, first
 delivered = (root / 'fixed_def/out.def').read_text()
 assert '__pcrs_hold_' in delivered, 'the delay cells are in the delivered DEF'
 print('ok', report['added_cells'], first)
@@ -79,7 +80,7 @@ print('ok', report['added_cells'], first)
 # The last accepted round must already have timed the delivered wires.
 for stage in ('early', 'late'):
     settings = ['synth.clock.tree=true', f'synth.clock.tree.after_gr={str(stage == "late").lower()}',
-                'synth.clock.audit=true', f'synth.dr.spef={root}/{stage}.spef', 'synth.dr.hold_target_ps=100',
+                'synth.clock.audit=true', f'synth.dr.spef={root}/{stage}.spef', 'synth.dr.hold_target_percent=4',
                 'synth.dr.hold_keep_wns=false', 'synth.dr.hold_max_area_frac=0.8']
     design = run(stage, [arg for option in settings for arg in ('--set', option)])
     route = design['qor']['place']['route']
@@ -94,4 +95,4 @@ for stage in ('early', 'late'):
     domain, = json.loads((folder / 'route/clock_audit.json').read_text())['domains']
     for check in ('hold', 'setup'):
         assert abs(domain[check + '_wns_ps'] - accepted[-1][check + '_wns_after_ps']) <= 0.0051, (repair, domain)
-    assert domain['hold_wns_ps'] >= 100 and domain['setup_wns_ps'] > 0, domain
+    assert domain['hold_wns_ps'] >= 0.04 * (3600 - repair['rounds'][0]['setup_wns_ps']) and domain['setup_wns_ps'] > 0, domain

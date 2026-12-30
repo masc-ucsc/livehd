@@ -34,18 +34,26 @@ struct Si_window {
 // is invalid.
 [[nodiscard]] float si_overlap(const Si_window& victim, const Si_window& aggressor);
 
-// One coupling capacitor between two engine nets (each unordered pair once).
+// One coupling capacitor between two nets of a list (each unordered pair once).
 struct Si_pair {
   uint32_t a = 0, b = 0;
   float cap_ff = 0;
+};
+// The pairs as one netlist sees them. There can be a hundred pairs for every net of the design, so a netlist gets the engine net of each net
+// of the list (no_index: it has none) and not its own pairs. A pair that does not join two different engine nets is skipped.
+struct Si_coupled {
+  std::span<const Si_pair> pairs;
+  std::span<const uint32_t> nets;
+  [[nodiscard]] bool joins(const Si_pair& p) const { return nets[p.a] != no_index && nets[p.b] != no_index && nets[p.a] != nets[p.b] && p.cap_ff > 0; }
 };
 // The Miller factors less one of each pair, both directions: k[2 * i] with a as the victim, k[2 * i + 1] with b.
 struct Si_factors {
   std::vector<float> late, early;
 };
-[[nodiscard]] Si_factors si_factors(std::span<const Si_pair> pairs, const std::vector<std::array<Si_window, 2>>& windows);
+// Writes the factors of these windows; a skipped pair keeps the ones that it has.
+void si_factors(const Si_coupled& coupled, const std::vector<std::array<Si_window, 2>>& windows, Si_factors& factors);
 // The per-net capacitance the factors add on top of the extraction's 1x (Wire_model::si_late_cap_ff, si_early_cap_ff):
 // late = sum k_late * cap, early = -sum k_early * cap, over the pairs of each net.
-void si_caps(std::span<const Si_pair> pairs, const Si_factors& factors, size_t nets, std::vector<float>& late_ff, std::vector<float>& early_ff);
+void si_caps(const Si_coupled& coupled, const Si_factors& factors, size_t nets, std::vector<float>& late_ff, std::vector<float>& early_ff);
 
 }  // namespace livehd::timing::fast

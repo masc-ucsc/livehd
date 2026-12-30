@@ -41,9 +41,6 @@ multipliers on every run. Keep the generated memories.</li>
 <li id="pending-i"><strong>I — Use placed wires.</strong> The first parts <a href="#landed-i">landed</a>, and <a href="#landed-p">so did</a>
 the placement for the clock.
 <ul>
-<li><strong>Next: let the clock use the channels between memories.</strong> The margins of two memories fill a channel, so a
-clock buffer planned there ends up to 83 µm away. In <code>litepci</code> chains of small buffers then leave the channel sideways
-and come back, and the clock reaches some memories 1.6 ns late. Data repeaters may already stand in the outer part of a margin.</li>
 <li>A strip between a memory and the edge of the core is never widened, even when all wires of the memory's pins go through it.</li>
 <li>Keep the gains of individual nets when another tree spoils a buffer plan. See <a class="xref" href="2d-sizing.html">2d</a>.</li>
 <li>Map again only where the wires differ a lot from the estimate, and raise X to 15%.</li>
@@ -279,8 +276,9 @@ passes each place once.</li>
 <li>Cells for constants no longer pile up on one spot beside a memory. The last repair after global routing now also runs when some
 wires do not fit.</li>
 <li>The timer took a chain of planned buffers for a quarter slower than the real one. Now both agree.</li>
-<li>Repeaters may stand in the outer three quarters of the margin around a memory. Before, one full tile in a channel could take
-all repeaters from a wire several hundred microns long, which then crossed the memories bare.</li>
+<li>Repeaters and the buffers of the clock may stand in the margins around the memories, and every other cell once the global
+route is short of room. Before, one full tile in a channel could take all repeaters from a wire several hundred microns long,
+which then crossed the memories bare, and a clock buffer planned in a channel ended up to 83 µm away.</li>
 <li>In a nearly empty core the filler particles of the placer were larger than the bins of its grid. They made room for the cells
 too late, and the wires grew. There is at least one particle for each empty bin now, which makes the wires of
 <code>litepci</code> a third shorter.</li>

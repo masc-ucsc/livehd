@@ -2,6 +2,7 @@
 #include "gui_clock.hpp"
 
 #include <cmath>
+#include <format>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -208,6 +209,11 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"option","key":"windows","value":false})"));
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"option","key":"synth.clock.tree.balance","value":true})"));
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"clock","value":false})"));  // not a tree knob
+  // What the flow does on its own can be taken back for this tree.
+  for (const auto* choice : {R"("window_split","value":false)", R"("window_hold_loss","value":0)", R"("fast_trunk","value":false)",
+                             R"("bypass_buffers","value":false)", R"("cells","value":"marked")"}) {
+    EXPECT_TRUE(edit(std::format(R"({{"cmd":"clock_edit","op":"option","key":{}}})", choice))) << choice;
+  }
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"leaf_fanout","value":"1 --set x=y"})"));
 
   s.clock_arrival_targets["fa1:CLK"] = {12., 7.};
@@ -215,6 +221,8 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   const auto restart = clock_restart(s, edits, "/w/place");
   EXPECT_EQ(restart.set.at("synth.clock.tree.balance"), "true");
   EXPECT_EQ(restart.set.at("synth.clock.tree.windows"), "false");
+  EXPECT_EQ(restart.set.at("synth.clock.tree.window_hold_loss"), "0");
+  EXPECT_EQ(restart.set.at("synth.clock.tree.cells"), "marked");
   EXPECT_EQ(restart.set.at("synth.clock.tree.leaf_schedule"), "/w/place/gui_clock_leaf_schedule.json");
   EXPECT_EQ(restart.set.at("synth.clock.tree.arrival_targets"), "/w/place/gui_clock_arrival_targets.json");
   ASSERT_EQ(restart.files.size(), 2u);

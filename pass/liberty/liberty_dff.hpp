@@ -145,7 +145,7 @@ struct Dff_cell {
   // library's `time_unit`), read off the cell's own `timing()` groups: `clk_to_q_ps` = the larger of the Q pin's CLK
   // `rising_edge` `cell_rise`/`cell_fall` tables at (zero clock slew, the middle load), `setup_ps` = the larger of the D
   // pin's CLK `setup_rising` `rise_constraint`/`fall_constraint` tables at the table center. Zero when a timing table is
-  // missing. pass.abc uses clk_to_q_ps + setup_ps for reg_margin=auto.
+  // missing. pass.abc uses clk_to_q_ps + setup_ps for reg_margin_percent=auto.
   double clk_to_q_ps = 0;
   double setup_ps = 0;
   // Asynchronous clear/preset, stated in terms of the OUTPUT pin the netlist uses as Q (q_pin), never in the Liberty's

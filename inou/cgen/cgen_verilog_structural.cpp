@@ -46,7 +46,7 @@ bool Cgen_verilog::structural_wiring_graph(hhds::Graph* graph) {
       if (type.is_invalid() || !type.is_const() || !gu::const_of(type).is_just_i64() || gu::const_of(type).to_just_i64() == 2) {
         return false;
       }
-    } else if (op == Ntype_op::Get_mask) {
+    } else if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
       if (!gu::bit_range(node).has_value()) {
         return false;
       }
@@ -154,6 +154,34 @@ void Cgen_verilog::create_structural_wiring(std::shared_ptr<File_output> fout, h
       const auto [low, high] = *gu::bit_range(node);
       for (int bit = 0; bit < width; ++bit) {
         bits[bit] = bit < high - low ? structural_bit(source, low + bit) : "1'b0";
+      }
+    } else if (op == Ntype_op::Set_mask) {
+      // Updates of a bus that only the next one reads share its name (create_locals). The last one assigns the bits of all.
+      const auto shares_name = [&](const hhds::Node_class& other) {
+        return gu::type_op_of(other) == Ntype_op::Set_mask && other.has_out_edges()
+               && pin2var.at(other.get_driver_pin(0).get_class_index()) == pin2var.at(pin.get_class_index());
+      };
+      if (std::ranges::any_of(pin.out_edges(), [&](const auto& edge) { return shares_name(edge.sink.get_master_node()); })) {
+        continue;
+      }
+      for (auto update = node;;) {  // from the last one back, so a bit keeps its latest value
+        const auto [low, high] = *gu::bit_range(update);
+        const auto value = gu::get_driver_of_sink_name(update, "value"), bus = gu::get_driver_of_sink_name(update, "a");
+        for (int bit = low; bit < std::min(high, width); ++bit) {
+          if (bits[bit].empty()) {
+            bits[bit] = structural_bit(value, bit - low);
+          }
+        }
+        const bool more = !bus.is_const() && shares_name(bus.get_master_node());
+        for (int bit = more ? decl_bits_of(bus) : 0; bit < width; ++bit) {
+          if (bits[bit].empty()) {
+            bits[bit] = more ? "1'b0" : structural_bit(bus, bit);  // only unsigned updates grow
+          }
+        }
+        if (!more) {
+          break;
+        }
+        update = bus.get_master_node();
       }
     } else if (op == Ntype_op::Sext) {
       const auto source = gu::get_driver_of_sink_name(node, "a");

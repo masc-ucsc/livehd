@@ -127,7 +127,7 @@ struct Candidate {
   std::vector<std::string> successor_names, copied_inputs;
   Point divisor_center{}, intermediate_center{};
   Point center{};
-  std::vector<std::string> selected, boundary;
+  Shared_list<std::string> selected, boundary;  // all variants of one edit have the same pins
   std::set<std::string> touched;
   double gain = 0, area = 0;
 };
@@ -437,13 +437,24 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
     }
     report.EndArray();
     report.EndObject();
+    // The pins whose timing an edit of this root can change: its loads, the ends of its cone and the other pins of its input nets.
+    auto near = labels;
+    near.insert(near.end(), cone_outputs.begin(), cone_outputs.end());
+    for (const auto& [name, pins] : input_pins) {
+      for (const auto& [pin, xy] : nets.at(name).pins) {
+        if (!pins.contains(pin)) {
+          near.push_back(pin);
+        }
+      }
+    }
+    near.shrink_to_fit();
+    const Shared_list<std::string> affected = std::move(near);
     const auto propose = [&](size_t begin, size_t end, bool duplicate) {
       Candidate c;
       c.driver = driver;
       c.duplicate = duplicate;
       c.area = duplicate ? cell->area : 0;
-      c.boundary = labels;
-      c.boundary.insert(c.boundary.end(), cone_outputs.begin(), cone_outputs.end());
+      c.boundary = affected;
       c.touched.insert(driver);
       for (size_t i = begin; i < end; ++i) {
         auto k = indexes[i];
@@ -478,11 +489,6 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
         }
         c.gain += old.bounds.length() - next.length();
         c.touched.insert(name);
-        for (const auto& [pin, xy] : old.pins) {
-          if (!pins.contains(pin)) {
-            c.boundary.push_back(pin);
-          }
-        }
       }
       if (c.gain > 0) {
         candidates.push_back(c);
@@ -641,7 +647,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
             // The original root-to-inverter branches and their output nets
             // become a single distribution net to the old inverter sinks.
             pushed.gain += local.length() + saved - combined.length();
-            std::erase_if(pushed.boundary, [&](const auto& pin) { return direct.contains(pin); });
+            std::erase_if(pushed.boundary.edit(), [&](const auto& pin) { return direct.contains(pin); });
           }
           const auto area = mappable.at(pushed.push->root).area - cell->area
                             + labels.size() * ((pushed.push->bypass ? 0 : mappable.at(pushed.push->load).area) - next.area);
@@ -743,8 +749,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
         group.duplicate = true;
         group.gain = target.baseline_length;
         group.area = (clusters.size() - 1) * cell->area;
-        group.boundary = labels;
-        group.boundary.insert(group.boundary.end(), cone_outputs.begin(), cone_outputs.end());
+        group.boundary = affected;
         group.touched.insert(driver);
         const auto distance = [&](const auto& cluster) {
           auto box = cluster.box;
@@ -775,11 +780,6 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
           }
           group.gain -= box.length() - before;
           group.touched.insert(name);
-          for (const auto& [pin, pos] : nets.at(name).pins) {
-            if (!pins.contains(pin)) {
-              group.boundary.push_back(pin);
-            }
-          }
         }
         if (group.gain > 0) {
           candidates.push_back(std::move(group));
@@ -1055,37 +1055,18 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
   changed.push_back(original_name);
   return true;
 }
-std::optional<double> worst(const Timing_feedback& fb, const std::vector<std::string>& pins) {
-  std::optional<double> value;
-  for (const auto& pin : pins) {
-    if (const auto* p = fb.find_label(pin); p && p->slack) {
-      value = std::min(value.value_or(INFINITY), *p->slack);
-    }
-  }
-  return value;
-}
-}  // namespace
-Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate, const Evaluate& trial_evaluate,
-                                      Virtual_expansion& stats) {
-  namespace fs = std::filesystem;
-  const auto directory = fs::path(options.output_dir) / "wl_resynth";
-  fs::create_directories(directory);
-  if (!initial.graph || !initial.parasitics || initial.floorplan.rows.empty()
-      || (options.mutation_policy().no_buffer_edits || options.mutation_policy().no_resynthesis)) {
-    return expand_virtual_buffers(std::move(initial), options, evaluate, &stats);
-  }
-  auto baseline = expand_virtual_buffers(initial, options, evaluate, &stats);
-  const auto nets = geometry(initial);
-  auto before = trial_evaluate(initial);
-  const auto buffered = geometry(baseline.placed);
-  rapidjson::StringBuffer doc;
-  Writer report(doc);
-  report.StartObject();
-  report.Key("targets");
-  report.StartArray();
+struct Edit_choice {
+  std::vector<Candidate> batch;  // tried together: no two of them touch the same net
+  size_t proposed = 0;
+  double baseline_hpwl = 0;
+  bool baseline_complete = false;
+};
+// The pins of all nets and the edits that are not taken end here. On a large design they need more memory than anything else, and
+// the trial placements that follow are the peak of the step.
+Edit_choice choose_edits(const Result& initial, const Result& baseline, const Options& options, const Timing_feedback& before, Writer& report) {
+  const auto nets = geometry(initial), buffered = geometry(baseline);
   std::vector<Candidate> choices;
-  measure(initial, options, before, nets, buffered, baseline.placed, choices, report);
-  report.EndArray();
+  measure(initial, options, before, nets, buffered, baseline, choices, report);
   const auto added_cells = [](const Candidate& c) -> int {
     if (c.factor) {
       return 1 + c.duplicate + !c.factor->intermediate.empty();
@@ -1109,7 +1090,6 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     }
     return a.driver < b.driver;
   });
-  const auto& tech = options.technology().lef;
   auto room = choices.empty() ? 0. : free_area(initial, options);
   std::set<std::string> touched;
   std::vector<Candidate> batch;
@@ -1121,9 +1101,40 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     room -= c.area;
     batch.push_back(std::move(c));
   }
+  return {std::move(batch), choices.size(), hpwl(buffered), complete_geometry(buffered)};
+}
+std::optional<double> worst(const Timing_feedback& fb, const std::vector<std::string>& pins) {
+  std::optional<double> value;
+  for (const auto& pin : pins) {
+    if (const auto* p = fb.find_label(pin); p && p->slack) {
+      value = std::min(value.value_or(INFINITY), *p->slack);
+    }
+  }
+  return value;
+}
+}  // namespace
+Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate, const Evaluate& trial_evaluate,
+                                      Virtual_expansion& stats) {
+  namespace fs = std::filesystem;
+  const auto directory = fs::path(options.output_dir) / "wl_resynth";
+  fs::create_directories(directory);
+  if (!initial.graph || !initial.parasitics || initial.floorplan.rows.empty()
+      || (options.mutation_policy().no_buffer_edits || options.mutation_policy().no_resynthesis)) {
+    return expand_virtual_buffers(std::move(initial), options, evaluate, &stats);
+  }
+  auto baseline = expand_virtual_buffers(initial, options, evaluate, &stats);
+  auto before = trial_evaluate(initial);
+  rapidjson::StringBuffer doc;
+  Writer report(doc);
+  report.StartObject();
+  report.Key("targets");
+  report.StartArray();
+  auto choice = choose_edits(initial, baseline.placed, options, before, report);
+  report.EndArray();
+  auto& batch = choice.batch;
+  const auto baseline_hpwl = choice.baseline_hpwl;
+  const auto& tech = options.technology().lef;
   auto reference = baseline.timing ? *baseline.timing : (stats.expanded ? evaluate(baseline.placed) : std::move(before));
-  const auto baseline_hpwl = hpwl(buffered);
-  const bool baseline_complete = complete_geometry(buffered);
   bool accepted = false;
   double trial_hpwl = baseline_hpwl;
   std::optional<double> trial_wns;
@@ -1216,12 +1227,12 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       const bool trial_complete = complete_geometry(trial_geometry);
       trial_hpwl = hpwl(trial_geometry);
       trial_wns = measured.wns;
-      accepted = baseline_complete && trial_complete && !measured.ranking_only && measured.wns && *measured.wns >= *reference.wns
+      accepted = choice.baseline_complete && trial_complete && !measured.ranking_only && measured.wns && *measured.wns >= *reference.wns
                  && (trial_hpwl < baseline_hpwl
                      || (trial_hpwl == baseline_hpwl && alternative.placed.floorplan.components.size() < baseline.placed.floorplan.components.size()))
                  && measured.violations <= reference.violations && measured.electrical_excess <= reference.electrical_excess
                  && (!reference.tns || (measured.tns && *measured.tns >= *reference.tns));
-      if (!baseline_complete || !trial_complete) {
+      if (!choice.baseline_complete || !trial_complete) {
         rejected_by += " missing_coordinates";
       }
       if (!measured.wns || !reference.wns || *measured.wns < *reference.wns) {
@@ -1323,7 +1334,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     report.String(refusal.c_str());
   }
   report.Key("proposed");
-  report.Uint64(choices.size());
+  report.Uint64(choice.proposed);
   report.Key("trial_roots");
   report.Uint64(batch.size());
   report.Key("baseline_hpwl_um");

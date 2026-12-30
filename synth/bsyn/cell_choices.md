@@ -199,7 +199,8 @@ this when its ports
 or those of its cells differ, or when a net it shares would break a fanout rule: too many pins, or a reader that needs a
 buffer at the driver. The module around a memory counts with the nets that the memory drives. If the result is
 worse than the design the run started from, and the exchange of area for time does not pay either, the rounds start again
-from that design with every color open. A run ends with the same aim as the one that left the record.
+from that design with every color open. A run ends with the same aim as the one that left the record, which marks its last one
+(`last`). One that was stopped before that did not, and the next run goes on to the other aims.
 
 ## Results
 

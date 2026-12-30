@@ -44,9 +44,7 @@ double clock_buffer_sites(const Design& d, const Grid& g) {
   return std::ceil(proxy.width * g.dbu / g.site) * std::max(1., std::round(proxy.height * g.dbu / g.row_h));
 }
 
-static bool uses_margins(const Grid& g, const physical::Component& c) {
-  return !g.repeater_sites.empty() && c.name.view().starts_with(gcell::kRepeater_prefix);
-}
+static bool uses_margins(const Grid& g, const physical::Component& c) { return !g.repeater_sites.empty() && gcell::placed_late(c.name.view()); }
 
 Site_use site_use(const Design& d, const Grid& g, const Clock_charge& clock) {
   Site_use use{std::vector<bool>(d.fp.components.size(), false), std::vector<double>(g.size(), 0), std::vector<double>(g.size(), 0),
@@ -58,6 +56,7 @@ Site_use site_use(const Design& d, const Grid& g, const Clock_charge& clock) {
     const double sites = clock_buffer_sites(d, g);
     for (size_t t = 0; t < g.size(); ++t) {
       use.cells[t] += clock.buffers[t] * sites;
+      use.repeaters[t] += clock.buffers[t] * sites;  // they may stand in the margins once they exist
     }
   }
   for (size_t c = 0; c < d.fp.components.size(); ++c) {
@@ -130,6 +129,12 @@ bool Site_room::fits(const physical::Component& was, const physical::Component& 
   change(now, was);
   constexpr double rounding = 1e-9;
   return std::ranges::equal(after, before, [&](double a, double b) { return a <= std::max(1., b + rounding); });
+}
+
+std::optional<double> Site_room::fill(double x, double y) const {
+  const auto& g = state_->grid;
+  const int t = g.tile_of(x, y);
+  return g.placeable_sites[size_t(t)] > 0 ? state_->use.density(g, t, lr::kDensityReach) : std::nullopt;
 }
 
 void Site_room::change(const physical::Component& was, const physical::Component& now) {

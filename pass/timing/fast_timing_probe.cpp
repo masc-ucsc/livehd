@@ -195,6 +195,9 @@ int main(int argc, char** argv) {
     for (const auto& line : constraints.unsupported) {
       std::printf("  sdc unsupported: %s\n", line.c_str());
     }
+    for (const auto& line : constraints.approximated) {
+      std::printf("  sdc approximated: %s\n", line.c_str());
+    }
   } else {
     constraints.clocks.push_back({"clk", clock_port, static_cast<float>(period), static_cast<float>(uncertainty), 0.f});
     constraints.default_input_slew_ps = static_cast<float>(input_slew);

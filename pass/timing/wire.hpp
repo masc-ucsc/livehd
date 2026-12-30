@@ -29,6 +29,8 @@ public:
   // `edges` must form a tree over [0, cap_ff.size()) that is connected to `root`. Returns false (and leaves
   // the results zero) when it does not: a node unreachable from the root, or a cycle.
   bool solve(std::span<const float> cap_ff, std::span<const Wire_edge> edges, uint32_t root = 0);
+  // The loads and the delays of the tree that was solved last with other capacitances at its nodes. The impulses stay.
+  void reload(std::span<const float> cap_ff);
 
   [[nodiscard]] float total_cap_ff() const { return load_.empty() ? 0.0f : load_[root_]; }
   [[nodiscard]] float load_ff(uint32_t node) const { return load_[node]; }

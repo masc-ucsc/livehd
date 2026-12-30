@@ -13,6 +13,42 @@
 #include "rcx.hpp"
 
 namespace livehd::placement {
+std::optional<double> plan_load_limit_ff(const liberty::timing::Pin& output) {
+  auto limit = output.max_capacitance_ff;
+  if (!output.max_transition_ps || *output.max_transition_ps <= 0) {
+    return limit;
+  }
+  // Leave a quarter of the transition budget for wire detours. Project the
+  // NLDM tables once per library pin, outside the route and tree searches.
+  const double target = .75 * *output.max_transition_ps;
+  for (const auto& arc : output.arcs) {
+    if (!arc.unsupported.empty()) {
+      continue;
+    }
+    for (const auto& table : arc.slew) {
+      if (!table) {
+        continue;
+      }
+      const auto slice = table->output_load_slice({.input_slew_ps = .25 * *output.max_transition_ps});
+      for (size_t i = 1; i < slice.x.size(); ++i) {
+        const double lo = slice.values[i - 1], hi = slice.values[i];
+        if (hi < target && i + 1 != slice.x.size()) {
+          continue;
+        }
+        // As in Table::lookup, use the last segment for extrapolation.
+        if (hi > lo) {
+          const double load = std::lerp(slice.x[i - 1], slice.x[i], (target - lo) / (hi - lo));
+          if (load > 0 && (!limit || load < *limit)) {
+            limit = load;
+          }
+        }
+        break;
+      }
+    }
+  }
+  return limit;
+}
+
 Technology::Technology(const std::vector<std::string>& paths, const std::string& lib, const std::array<std::string, 2>& ties)
     : lefs(paths)
     , liberty_path(lib)

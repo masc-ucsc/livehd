@@ -50,6 +50,7 @@ struct Design {
   std::vector<Net> nets;
   int64_t flop_w = 0, widest = 0;  // widest single-row flop and widest movable cell (DBU)
   double wns = std::numeric_limits<double>::infinity();  // worst slack of a timed net (ps)
+  double path_ps = 0;                                    // the critical path delay, 0 without a timed net
 };
 Design build_design(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&);
 
@@ -69,7 +70,9 @@ struct Grid {
   std::vector<int64_t> placeable_sites;
   // Only exported to DR. Never count these extra sites for global placement or repairs.
   std::vector<int64_t> dr_placeable_sites;
-  // The sites open to repeaters: placeable_sites and the outer part of the macro margins (gcell::repeater_margin). Empty: no margin is open.
+  bool closed_margins = false;  // a macro has a margin here that cells keep out of
+  // The sites open to repeaters and the clock tree: placeable_sites and the macro margins. Empty: the same as placeable_sites, because no
+  // margin is open to them alone.
   std::vector<int64_t> repeater_sites;
   int64_t repeater_room(int t) const { return repeater_sites.empty() ? placeable_sites[t] : repeater_sites[t]; }
   // The buffer planner places its virtual repeaters at tile centers, even when a
@@ -84,10 +87,11 @@ struct Grid {
   std::string escape_layer;
   std::vector<Layer> layers;
   std::vector<std::vector<int16_t>> cap;
-  std::vector<std::vector<physical::Rect>> obstacles;  // per layer: power metal, macro bodies and macro pins (DBU)
-  // On layers with macro pins, obstacles are ordered across the tracks. Prefix maxima of their far
-  // edges bound the range that can intersect a pin escape, including obstacles spanning many tracks.
-  std::vector<std::vector<double>> obstacle_prefix_hi;
+  // The power metal, the macro bodies and the macro pins on each layer with macro pins (DBU), ordered across the tracks. A pin escape
+  // passes every group of neighbors whose farthest far edge ends before it, also behind an obstacle that spans many tracks.
+  std::vector<std::vector<physical::Rect>> obstacles;
+  static constexpr size_t obstacle_group = 64;
+  std::vector<std::vector<double>> obstacle_group_hi;
   int tile(int c, int r) const { return r * cols + c; }
   int col(int t) const { return t % cols; }
   int row(int t) const { return t / cols; }
@@ -155,11 +159,11 @@ void split_sites(const Grid& g, const Body& b, Visit&& visit) {
 }
 // Whether the density limits count this cell. What is FIXED has taken its sites from the supply.
 bool takes_sites(const Design&, size_t component);
-// Repeaters may also take the open part of the macro margins, other cells may not. So the other cells must fit in the free sites, and
-// all of them in both. Returns how full the fuller of the two is.
+// Repeaters and the cells of the clock tree may also take the macro margins, other cells may not. So the other cells must fit in the free
+// sites, and all of them in both. Returns how full the fuller of the two is.
 double site_fill(double all, double repeaters, double free, double margin);
 struct Site_use {
-  std::vector<bool> repeater;            // per component
+  std::vector<bool> repeater;            // per component: a cell that may stand in a margin (gcell::placed_late)
   std::vector<double> margin;            // per tile: the sites that only repeaters may take
   std::vector<double> cells, repeaters;  // per tile: every cell split over the tiles that it overlaps, and the repeaters among them
   // How full the tiles within `reach` of this one are together. None where no cell can be.
@@ -188,6 +192,8 @@ struct Global_net {
   const Global_tree* before = nullptr;  // its way in an earlier route with the same endpoints
   bool repeated = false;                // long enough for repeaters: pays the price of Crossing
   bool source_carries = false;          // its source may drive all of it within the Liberty limits
+  double source_max_ff = 0;             // the root also has a load limit after only some sinks are buffered
+  double source_max_ps = 0;
 };
 // What the way of a long net costs on top of its length where no buffer can stand, per edge (keyed by its left / lower tile): the delay of
 // the bare wire there against that of a wire with repeaters. So a net goes around a macro when that is sooner.
@@ -274,7 +280,7 @@ struct Standing_tree {
 };
 std::optional<Buffer_fit> choose_buffer_tree(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&,
                                              const std::vector<double>& sink_ff, double source_ohm, double base_area, size_t remaining, double area_budget,
-                                             double period_ps, Buffer_resources&, std::span<const double> sink_slack_ps = {},
+                                             Buffer_resources&, std::span<const double> sink_slack_ps = {},
                                              const Standing_tree& standing = {});
 // The worst slack of a net whose source drives it alone.
 double unbuffered_slack(const Grid&, const Global_net&, const Global_tree&, const Legroute_options::Buffer_drive&, const std::vector<double>& sink_ff,

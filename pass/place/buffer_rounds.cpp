@@ -11,8 +11,10 @@
 #include <print>
 #include <utility>
 
+#include "pass/timing/window.hpp"
 #include "placement_technology.hpp"
 #include "repair_internal.hpp"
+#include "stage_mem.hpp"
 
 namespace livehd::placement {
 Tree_drivers changed_trees(const gcell::Buffer_assignments& best, const gcell::Buffer_assignments& next) {
@@ -44,17 +46,21 @@ void Reached_slack::add(const Timing_feedback& kept) {
   hold = std::max(hold, lacking(kept.hold_wns));
 }
 
-std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const Reached_slack& reached, const Timing_feedback& next, double least_area) {
+Setup_noise::Setup_noise(double period, double missing_tns) : wns(5e-4 * period), tns(std::max(-2e-3 * missing_tns, .01 * period)) {}
+
+std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const Reached_slack& reached, const Timing_feedback& next, double least_area,
+                                            Plan_goal goal) {
   const auto unavailable
       = [](const std::optional<double>& before, const std::optional<double>& now) { return now ? !std::isfinite(*now) : before.has_value(); };
-  if (!std::isfinite(next.delay) || unavailable(best.wns, next.wns) || unavailable(best.tns, next.tns) || unavailable(best.hold_wns, next.hold_wns)) {
+  if (!std::isfinite(next.delay) || !std::isfinite(next.area) || unavailable(best.wns, next.wns) || unavailable(best.tns, next.tns)
+      || unavailable(best.hold_wns, next.hold_wns)) {
     return {"no_timing"};
   }
-  // Differences below these say nothing: the wires are estimates. The longest path anywhere may grow, as paths with slack pay for room.
-  constexpr double kSlackPart = 5e-4, kTotalPart = 2e-3, kPeriodPart = .01, kMaterialPart = .01, kHoldPs = 50, kHoldPart = .1;
+  // The longest path anywhere may grow, as paths with slack pay for room.
+  constexpr double kTotalPart = 2e-3, kPeriodPart = .01, kMaterialPart = .01, kHoldPart = .05, kHoldPrice = 4;
   const double period = best.clock_period > 0 ? best.clock_period : best.delay;
   const double wns = lacking(next.wns) - lacking(best.wns), tns = lacking(next.tns) - lacking(best.tns);
-  const double least_wns = kSlackPart * period, least_tns = std::max(-kTotalPart * lacking(best.tns), kPeriodPart * period);
+  const auto [least_wns, least_tns] = Setup_noise(period, lacking(best.tns));
   const bool faster = wns > least_wns || tns > least_tns;
   std::vector<std::string_view> refusals;
   if (lacking(next.wns) < (reached.setup < 0 ? reached.setup - least_wns : 0)) {  // a clock that was met stays met
@@ -63,16 +69,41 @@ std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const R
   if (lacking(next.tns) < reached.setup_total - least_tns) {
     refusals.emplace_back("setup_tns");
   }
-  // Hold is repaired later, on the routed wires, for area. So only a faster plan may cost some of it.
-  if (lacking(next.hold_wns) < (faster ? reached.hold - std::min(kHoldPs / best.time_unit_ps, kHoldPart * period) : lacking(best.hold_wns) - least_wns)) {
+  // Hold is repaired later, on the routed wires, for area. So only a faster plan may cost some of it, a share of the critical path delay. The
+  // trees of a joint plan can choose between speed and room at each net, so there a hold that was met stays met, and for more than a small
+  // part of the period the worst setup slack has to gain several times the loss.
+  const double hold = lacking(best.hold_wns);
+  double least_hold = hold - least_wns;
+  if (goal == Plan_goal::joint) {
+    least_hold = hold < 0 ? std::min(reached.hold - kPeriodPart * period, hold - wns / kHoldPrice) : 0;
+  } else if (faster) {
+    least_hold = reached.hold - kHoldPart * best.critical_path_ps() / best.time_unit_ps;
+  }
+  if (lacking(next.hold_wns) < least_hold) {
     refusals.emplace_back("hold_wns");
   }
   const bool material = (wns > least_wns && wns >= -kMaterialPart * lacking(best.wns)) || (tns > least_tns && tns >= -kMaterialPart * lacking(best.tns));
   if (!material && (next.violations > best.violations * (1 + kTotalPart) || next.electrical_excess > best.electrical_excess * (1 + kTotalPart) + 1e-6)) {
     refusals.emplace_back("electrical");
   }
-  if (!faster && !(next.area < best.area - least_area)) {
+  if ((!faster || goal == Plan_goal::room) && !(next.area < best.area - least_area)) {
     refusals.emplace_back("no_improvement");
+  }
+  return refusals;
+}
+
+std::vector<std::string_view> size_refusals(const Timing_feedback& before, const Timing_feedback& after) {
+  constexpr double kAreaPart = 1e-6, kDelayPart = .01;
+  Reached_slack reached;
+  reached.add(before);
+  auto refusals = plan_refusals(before, reached, after, kAreaPart * before.area, Plan_goal::joint);
+  const double period = before.clock_period > 0 ? before.clock_period : before.delay;
+  const double later = before.wns ? 0 : after.delay - before.delay;
+  if (after.violations < before.violations || after.electrical_excess < before.electrical_excess - 1e-6 || later < -kDelayPart * period) {
+    std::erase(refusals, "no_improvement");
+  }
+  if (later > kDelayPart * period) {
+    refusals.insert(refusals.begin(), "max_delay");
   }
   return refusals;
 }
@@ -158,19 +189,72 @@ Tree_drivers crowding_trees(const physical::Floorplan& frame, const gcell::Hints
   return crowding;
 }
 
+namespace {
+// After a timed batch only changed loads, margins, slews or nearby site
+// reservations justify another choice. The first visit covers every tree.
+// Never infer a load change from design WNS.
+Tree_drivers unchanged_trees(const Timing_feedback& before, const Timing_feedback& after, const gcell::Hints& old, const gcell::Hints& next,
+                             const Tree_drivers& changed) {
+  std::set<int> touched;
+  for (const auto& driver : changed) {
+    for (auto* plan : {&old, &next}) {
+      if (const auto it = plan->buffers.find(driver); it != plan->buffers.end()) {
+        for (const auto& branch : it->second.topology.branches) {
+          touched.insert(branch.tile);
+        }
+      }
+    }
+  }
+  const auto same = [&](const std::string& name) {
+    const auto* a = before.find_label(name);
+    const auto* b = after.find_label(name);
+    if (!a || !b) {
+      return false;
+    }
+    return a->slack == b->slack && a->hold_slack == b->hold_slack && a->slew == b->slew && a->load_ff == b->load_ff && a->capacitance_ff == b->capacitance_ff
+           && a->violations == b->violations && a->electrical_excess == b->electrical_excess;
+  };
+  Tree_drivers settled;
+  for (const auto& [name, tree] : next.buffers) {
+    if (changed.contains(name) || !same(name) || !std::ranges::all_of(tree.sinks, same)) {
+      continue;
+    }
+    if (std::ranges::none_of(tree.topology.branches, [&](const auto& b) { return touched.contains(b.tile); })) {
+      settled.insert(name);
+    }
+  }
+  return settled;
+}
+}  // namespace
+
 Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_ptr<const gcell::Hints> best, const Round_steps& steps, unsigned rounds,
-                                 bool log, Repair_result& expanded, Virtual_expansion& stats, std::deque<Repair_result>& replaced) {
-  constexpr double kRoomPart = .01;  // of the area of all planned repeaters
+                                 bool log, Repair_result& expanded, Virtual_expansion& stats) {
+  constexpr double kRoomPart = .01;    // of the area of all planned repeaters
+  constexpr double kLeastArea = 1e-6;  // of the design: more than its sum can be off
   Buffer_rounds report;
   Reached_slack reached;
   reached.add(*expanded.timing);
   for (const bool narrow : {false, true}) {
-    const char* kind = narrow ? "room" : "time";
-    Tree_drivers settled;                // no other tree for these
+    if (steps.local && narrow) {
+      break;
+    }
+    Tree_drivers settled;  // no other tree for these
+    Tree_drivers stable;
     unsigned realized = 0, crowded = 0;  // plans; one that lacks room is neither built nor timed
-    while (realized < rounds && crowded <= rounds && (narrow || lacking(expanded.timing->wns) < 0)) {
+    while (realized < rounds && crowded <= rounds && (steps.local || narrow || lacking(expanded.timing->wns) < 0)) {
       Legroute_plan_report checked;
-      auto next = std::make_shared<gcell::Hints>(steps.plan({best, settled, narrow}, *expanded.timing, checked));
+      auto fixed = settled;
+      fixed.insert(stable.begin(), stable.end());
+      // When every path clears the window, an extra stage only spends
+      // sites and tracks to improve a path that already has ample slack.
+      const auto& incumbent = *expanded.timing;
+      const bool outside = steps.local
+                           && (steps.window_percent <= 0
+                               || (incumbent.clock_period > 0 && incumbent.wns
+                                   && *incumbent.wns > livehd::timing::window_limit(incumbent.clock_period, *incumbent.wns, steps.window_percent)));
+      const bool room_only = narrow || outside;
+      const char* kind = room_only ? "room" : steps.local ? "time and room" : "time";
+      auto next = std::make_shared<gcell::Hints>(steps.plan({best, std::move(fixed), room_only, steps.local && !room_only}, incumbent, checked));
       const auto changed = changed_trees(best->buffers, next->buffers);
       if (changed.empty()) {
         break;
@@ -211,7 +295,11 @@ Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_p
       if (!trial.timing) {
         break;
       }
-      const auto refusals = plan_refusals(*expanded.timing, reached, *trial.timing, kRoomPart * steps.area(best->buffers));
+      const auto refusals
+          = plan_refusals(*expanded.timing, reached, *trial.timing, steps.local ? kLeastArea * expanded.timing->area : kRoomPart * steps.area(best->buffers),
+                          !steps.local ? Plan_goal::either
+                          : room_only  ? Plan_goal::room
+                                       : Plan_goal::joint);
       const bool better = refusals.empty();
       if (!better) {
         settled.merge(worse_trees(*expanded.timing, *trial.timing, best->buffers, next->buffers, changed, std::ranges::contains(refusals, "hold_wns")));
@@ -223,19 +311,23 @@ Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_p
           verdict += refusal;
         }
         const auto told = [](const Timing_feedback& timing, unsigned buffers) {
-          return std::format("{:.2f} ps (total {:.0f} ps, {} buffers, area {:.1f})", timing.wns.value_or(0) * timing.time_unit_ps,
-                             timing.tns.value_or(0) * timing.time_unit_ps, buffers, timing.area);
+          return std::format("{:.2f} ps (total {:.0f} ps, hold {:.2f} ps, {} pins over a limit, {} buffers, area {:.1f})",
+                             timing.wns.value_or(0) * timing.time_unit_ps, timing.tns.value_or(0) * timing.time_unit_ps,
+                             timing.hold_wns.value_or(0) * timing.time_unit_ps, timing.violations, buffers, timing.area);
         };
         tell(std::format("realized setup slack {} after {}: {}", told(*trial.timing, trial_stats.buffers), told(*expanded.timing, stats.buffers), verdict));
       }
       if (better) {
+        if (steps.local) {
+          stable = unchanged_trees(*expanded.timing, *trial.timing, *best, *next, changed);
+          settled.clear();  // the new timing and site reservations can make a refused alternative legal
+        }
         ++report.kept;
         reached.add(*trial.timing);
         std::swap(expanded, trial);
         stats = trial_stats;
         best = std::move(next);
       }
-      replaced.push_back(std::move(trial));
       if (!better && settled.size() == was_settled) {
         break;  // the same plan again
       }
@@ -246,7 +338,7 @@ Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_p
 }
 
 Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
-                                 Repair_result& expanded, Virtual_expansion& stats, std::deque<Repair_result>& replaced) {
+                                 Repair_result& expanded, Virtual_expansion& stats) {
   if (!rounds || !frame.buffer_plan || frame.buffer_plan->buffers.empty() || !expanded.timing) {
     return {};
   }
@@ -265,8 +357,11 @@ Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, co
     return clock_sited_buffer_plan(trial, guides, timing, evaluate, checked);
   };
   steps.realize = [&](std::shared_ptr<gcell::Hints> plan, Virtual_expansion& trial_stats) {
+    // The router and the last trial leave gigabytes of free memory behind, and a trial takes the most memory of the flow.
+    debug::phase_mem::trim(/*default_on=*/true);
     auto trial = frame;
     trial.buffer_plan = std::move(plan);
+    trial_stats.choices = stats.choices;
     return expand_virtual_buffers(std::move(trial), late, evaluate, &trial_stats);
   };
   steps.area = [&](const gcell::Buffer_assignments& trees) {
@@ -279,6 +374,8 @@ Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, co
     }
     return area;
   };
-  return revise_buffer_plan(frame.floorplan, frame.buffer_plan, steps, rounds, log, expanded, stats, replaced);
+  steps.local = options.local_sizing;
+  steps.window_percent = options.timing_max_cell_percent > 0 ? options.timing_window_percent : 0;
+  return revise_buffer_plan(frame.floorplan, frame.buffer_plan, steps, rounds, log, expanded, stats);
 }
 }  // namespace livehd::placement

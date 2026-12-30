@@ -235,8 +235,8 @@ private:
   // any region_opts. Constant for a backend session (its timing model is set
   // up once when it starts).
   [[nodiscard]] bool timing_requested() const;
-  // The register margin `reg_margin` resolves to, in ps (0 = none).
-  [[nodiscard]] double reg_margin_ps() const;
+  // The register margin `reg_margin_percent` resolves to, in ps (0 = none).
+  [[nodiscard]] double reg_margin_ps(double target_ps) const;
   // A region's delay budget: `target` minus the register margin when the
   // region holds flops, floored at 1 ps (a budget of 0 would read as "no
   // target" to a sizing step). <= 0 target => no budget (returns target).

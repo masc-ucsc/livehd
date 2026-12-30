@@ -168,6 +168,16 @@ for verdict, bounded in (("timeout-memory", False), ("proven-full", True), ("ref
     except ValueError:
         continue
     raise AssertionError((verdict, bounded))
+# A reserve in percent follows the critical path delay: the period less the worst slack.
+for period, setup, expected in ((400, 100, 3), (4000, 1000, 30), (4000, -1000, 50)):
+    assert driver["delay_ps"](driver["delay_option"]("1%"), {"period_ps": period, "setup_ps": setup}) == expected
+    assert driver["delay_ps"](driver["delay_option"]("2.5"), {"period_ps": period, "setup_ps": setup}) == 2.5 * expected
+for text in ("-1", "-1%", "nan%", "", "ps"):
+    try:
+        driver["delay_option"](text)
+    except ValueError:
+        continue
+    raise AssertionError(text)
 scope = {"verdict": "proven-full", "bounded": False, "trusted_definitions": [], "ignored_memories": []}
 for field in ("trusted_definitions", "ignored_memories"):
     for value in (["payload"], None):
@@ -300,7 +310,8 @@ if sys.argv[1:] != ["optional"]:
     # setup room holds only a part of the delay. The final audit must start SI from the same state as signoff
     # after a repair that kept some rounds and undid one.
     sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk -0.1 "))
-    after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
+    after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true", "--set", "synth.dr.hold_setup_margin_percent=3.5",
+                       "--set", "synth.dr.hold_target_percent=3.5", "--set", "synth.dr.hold_setup_tolerance_percent=0.35")
     assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
     assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
     repair = json.loads((work / "clock_fallback/work/short/synth/synth/route/post_hold.json").read_text())
@@ -330,12 +341,12 @@ loose = compare("ungated", *late)
 assert loose["ungated"]["control"] is None
 assert loose["ungated"]["setup_ps"] > loose["bypass"]["setup_ps"]
 previous = selected.resolve()
-rejected = compare(None, *late, "--set", "synth.clock.fallback.hold_ps=2000")
+rejected = compare(None, *late, "--set", "synth.clock.fallback.hold_percent=2000")
 assert list(rejected) == list(loose) and all("hold" in t["reject"] and t["physical_hit"] for t in rejected.values())
 assert selected.resolve() == previous
 # Invert the one-bit validity input. Force rejection even if the new timing closes.
 write(optional.replace("if valid_in", "if not valid_in"))
-failed = compare(None, *late, "--set", "synth.clock.fallback.hold_ps=2000")
+failed = compare(None, *late, "--set", "synth.clock.fallback.hold_percent=2000")
 assert not failed["keep"]["physical_hit"]
 assert all(t["estimated_nets"] or "hold" in t["reject"] for t in failed.values())
 assert selected.resolve() == previous

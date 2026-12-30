@@ -309,6 +309,48 @@ TEST(Multirow, RailTwinsServeBothParitiesOfAlternatingRows) {
   EXPECT_TRUE(contains(failure(flipped), "1 starts have the other PG rail parity and no rail twin fits"));
 }
 
+TEST(Multirow, AnotherMasterNeedsFreeSitesOnTheRight) {
+  Fixture f(40, 4);
+  f.two_row("slim", 2);
+  const auto beside_a_tap = f.cell(0, 0);
+  f.cell(5, 1, "tap", Status::FIXED);  // two sites are free in both rows
+  const auto beside_a_tall_cell = f.cell(8, 0);
+  const auto beside_a_low_cell = f.cell(12, 0);
+  f.cell(15, 0, "cell");  // makes room
+  const auto beside_a_macro = f.cell(22, 0);
+  f.cell(28, 0, "block", Status::FIXED);
+  const auto at_the_end = f.cell(37, 0);
+  const auto beside_a_blockage = f.cell(20, 2);
+  f.fp.blockages.push_back({false, "", {{2400, 300, 2500, 400}}});
+  const auto astray = f.cell(30, 2.5), low = f.cell(35, 3, "cell");
+  const Multirow_exchange exchange(f.tech, f.fp, f.options);
+  for (const auto c : {beside_a_tap, beside_a_tall_cell, beside_a_low_cell, beside_a_macro, at_the_end, beside_a_blockage}) {
+    EXPECT_TRUE(exchange.allows(c, "slim")) << c;
+    EXPECT_TRUE(exchange.allows(c, "dom")) << c;
+    EXPECT_EQ(exchange.allows(c, "wide"), c == beside_a_tap || c == beside_a_low_cell || c == beside_a_macro) << c;
+  }
+  EXPECT_FALSE(exchange.allows(astray, "slim"));  // it has no sites
+  EXPECT_TRUE(exchange.allows(low, "cell"));      // it has one row, and says nothing here
+  f.options.occupancy.macro_halo_x_dbu = 200;
+  const Multirow_exchange apart(f.tech, f.fp, f.options);
+  EXPECT_FALSE(apart.allows(beside_a_macro, "wide"));
+  EXPECT_TRUE(apart.allows(beside_a_macro, "slim"));
+}
+
+TEST(Multirow, AnotherMasterNeedsTheRailsOfTheRows) {
+  Fixture f(20, 4);
+  f.pg_rails();
+  f.twin_pair("pair", 3);
+  f.twin_pair("strong", 4);
+  const auto even = f.cell(2, 0, "pair"), odd = f.cell(10, 1, "pair_t1");
+  f.fp.components[odd].place.orientation = Orientation::FS;
+  const Multirow_exchange exchange(f.tech, f.fp, f.options);
+  for (const auto c : {even, odd}) {
+    EXPECT_EQ(exchange.allows(c, "strong"), c == even);
+    EXPECT_EQ(exchange.allows(c, "strong_t1"), c == odd);
+  }
+}
+
 TEST(Multirow, AllNRowsRestrictTheTemplateToEvenStarts) {
   Fixture f(12, 6, false);
   const auto c = f.cell(5, 3);

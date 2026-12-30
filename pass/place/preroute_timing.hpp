@@ -10,7 +10,7 @@ namespace livehd::placement {
 double preroute_hold_margin(timing::Whatif&, const std::string& master, const std::string& input, const std::string& output, double nominal_slew_ps,
                             double nominal_load_ff);
 struct Preroute_timing_limits {
-  double setup_margin_ps = 20;
+  double setup_margin_ps = -1;  // Resolved by the host from timing or Liberty.
   // Must be supplied from platform HOLD_BUF characterization or an explicit
   // option; absent characterization must never become a zero hold margin.
   double hold_margin_ps = -1;

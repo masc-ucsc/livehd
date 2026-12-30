@@ -292,7 +292,7 @@ line, what it does); it is the list. In short:
 
 | group | pattern rules (`.rules`) | native rules (`.cpp`) |
 | --- | --- | --- |
-| arith | `mult_pow2_shl`, `not_not`, `xor_bool_one` (30), `not_xor_alt` (5, an `alt` that ties) | `const_fold_bank` (100), `annihilate` (90), `ident_drop` (80), `single_operand` (70), `idempotent`, `xor_pair_cancel`, `sum_cancel` (60), `flatten` (50), `or_absorb`, `and_absorb`, `bool_complement` (40), `cmp_same`, `eq_bool_chain` (30), `and_mask_get_mask` (20) |
+| arith | `mult_pow2_shl`, `not_not`, `xor_bool_one` (30), `not_xor_alt` (5, an `alt` that ties) | `const_fold_bank` (100), `annihilate` (90), `ident_drop` (80), `single_operand` (70), `idempotent`, `xor_pair_cancel`, `sum_cancel` (60), `sum_cancel_offset` (55), `flatten` (50), `or_absorb`, `and_absorb`, `bool_complement` (40), `cmp_same`, `eq_bool_chain` (30), `and_mask_get_mask` (20) |
 | shift | `shl_shl`, `sra_sra`, `sext_sext`, `sext_getmask` (30) | `shift_zero` (40), `shift_compose` (30, the mixed SHL/SRA cases) |
 | mux | `mux_sel_arm`, `mux_sel_not` (30), the alt `mux_lane_vector` (20) | `mux_bool_const_arms`, `mux_const_arm_logic` (30), `mux_setmask_pair` (35), `mux_setmask_arm` (34), `mux_guard_accumulation` (25, loop bodies only), `cmp_mux_consts` (34), the alts `mux_oob_sel` (20) and `mux_priority_tree` (15) |
 | count | | `guarded_sum` (24), `popcount_sum` (45), `popcount_fields` (46), `first_one_index` (23), the alts `popcount_below_two`, `popcount_is_one` (34), `popcount_one_of` (33) |

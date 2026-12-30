@@ -112,7 +112,7 @@ struct Bbox_out {
   int port_id;
   int bits;
   bool sign;
-  bool abc_bits;
+  bool abc_bits;  // logic reads it itself, and not only what native wiring passes on
 };
 struct Bbox_in {
   int port_id;

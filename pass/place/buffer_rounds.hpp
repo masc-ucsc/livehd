@@ -2,7 +2,6 @@
 // The repeaters of the global route stay virtual as long as possible, and their first plan is made with estimated trees. These rounds
 // realize a plan, time it, and plan again from there: first the nets that miss their time, then the room that others can give back.
 #pragma once
-#include <deque>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -11,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "pass/timing/window.hpp"
 #include "repair.hpp"
 
 namespace livehd::placement {
@@ -23,9 +23,20 @@ struct Reached_slack {
   double setup = -std::numeric_limits<double>::infinity(), setup_total = setup, hold = setup;
   void add(const Timing_feedback& kept);
 };
+// What the setup slacks of two frames can differ by without saying anything, as their wires are estimates.
+struct Setup_noise {
+  double wns, tns;
+  Setup_noise(double period, double missing_tns);
+};
+// What a plan is made for: time or room, in plans of their own; both at once, net by net; or room alone, where a gain in time is worth nothing.
+enum class Plan_goal { either, joint, room };
 // Why a plan does not replace the best one so far: no_timing, setup_wns, setup_tns, hold_wns, electrical, no_improvement. Empty: it does. An
 // area gain below `least_area` is no improvement.
-std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const Reached_slack& reached, const Timing_feedback& next, double least_area);
+std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const Reached_slack& reached, const Timing_feedback& next, double least_area,
+                                            Plan_goal goal = Plan_goal::either);
+// The rule for a joint plan, for other cell sizes on one frame. A limit that holds again is worth its area. Without a clock the longest path is
+// all that there is to judge: max_delay.
+std::vector<std::string_view> size_refusals(const Timing_feedback& before, const Timing_feedback& after);
 // The changed trees that a refused plan got worse with: a failing pin of the net lost setup slack (with `hold` also hold slack), or a pin
 // of the net or behind its loads has more electrical trouble.
 Tree_drivers worse_trees(const Timing_feedback& best, const Timing_feedback& next, const gcell::Buffer_assignments& best_trees,
@@ -38,16 +49,17 @@ struct Buffer_rounds {
   std::shared_ptr<const gcell::Hints> plan;  // the one that is realized now; none: no round was made
 };
 // `expanded` is `frame` with its buffer plan realized as `late` says, and timed. It becomes the best of the plans tried, at most `rounds` for
-// time and as many for room. A plan that lacks room is made again without the trees that cause this, at most `rounds` times as well. The
-// results it replaces go to `replaced`: the timer may still be bound to their graphs.
+// time and as many for room. A plan that lacks room is made again without the trees that cause this, at most `rounds` times as well.
 struct Round_steps {
   // The trees planned again as `revision` says, for the timing of the best plan. `checked` tells what lacks room.
   std::function<gcell::Hints(Plan_revision revision, const Timing_feedback& timing, Legroute_plan_report& checked)> plan;
   std::function<Repair_result(std::shared_ptr<gcell::Hints> plan, Virtual_expansion& stats)> realize;  // built and timed
   std::function<double(const gcell::Buffer_assignments&)> area;                                        // of all repeaters, in the unit of the timing
+  bool local = false;  // reopen a settled choice only on an input or site change
+  double window_percent = timing::kDefaultWindowPercent;
 };
 Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_ptr<const gcell::Hints> best, const Round_steps& steps, unsigned rounds,
-                                 bool log, Repair_result& expanded, Virtual_expansion& stats, std::deque<Repair_result>& replaced);
+                                 bool log, Repair_result& expanded, Virtual_expansion& stats);
 Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
-                                 Repair_result& expanded, Virtual_expansion& stats, std::deque<Repair_result>& replaced);
+                                 Repair_result& expanded, Virtual_expansion& stats);
 }  // namespace livehd::placement

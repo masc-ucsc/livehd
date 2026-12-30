@@ -60,6 +60,9 @@ hhds::GraphLibrary& Hhds_graph_library::instance(std::string_view path) {
   auto& r = registry();
   auto it = r.find(key);
   if (it != r.end()) {
+    if (!it->second) {
+      it->second = load_library(key);
+    }
     return *it->second;
   }
 
@@ -70,13 +73,13 @@ hhds::GraphLibrary& Hhds_graph_library::instance(std::string_view path) {
   return *raw;
 }
 
-Hhds_graph_library::Scoped_instance::Scoped_instance(std::string_view path) : key_(canonical_path(path)) {
+Hhds_graph_library::Scoped_instance::Scoped_instance(std::string_view path, Load load) : key_(canonical_path(path)) {
   std::lock_guard<std::mutex> guard(registry_mu());
   auto& r = registry();
   if (r.contains(key_)) {
     throw std::logic_error("cannot scope an already registered graph library: " + key_);
   }
-  r.emplace(key_, load_library(key_));
+  r.emplace(key_, load == Load::now ? load_library(key_) : nullptr);
 }
 
 Hhds_graph_library::Scoped_instance::~Scoped_instance() {
@@ -99,7 +102,7 @@ void Hhds_graph_library::save(std::string_view path) {
   std::lock_guard<std::mutex> guard(registry_mu());
   auto& r = registry();
   auto it = r.find(key);
-  if (it == r.end()) {
+  if (it == r.end() || !it->second) {
     return;
   }
   std::error_code ec;

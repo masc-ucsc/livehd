@@ -14,6 +14,29 @@
 #include "repair_internal.hpp"
 
 namespace livehd::placement {
+TEST(PlacementTechnology, PlannedLoadObeysBothTransitionsAndCapacitance) {
+  using namespace liberty::timing;
+  liberty::timing::Pin output;
+  output.max_capacitance_ff = 50;
+  EXPECT_EQ(plan_load_limit_ff(output), 50);
+  output.max_transition_ps = 80;
+  auto& arc = output.arcs.emplace_back();
+  arc.slew[0] = Table{
+      Variable::output_load, Variable::none, {5, 15},
+        {},
+        {20, 40}
+  };
+  EXPECT_EQ(plan_load_limit_ff(output), 25);  // extrapolate to the slew budget of 60 ps
+  arc.slew[1] = Table{
+      Variable::input_slew, Variable::output_load, {10, 30},
+        {5, 15},
+        {30, 70, 50, 90}
+  };
+  EXPECT_EQ(plan_load_limit_ff(output), 10);  // interpolate at 20 ps input slew
+  output.max_capacitance_ff = 8;
+  EXPECT_EQ(plan_load_limit_ff(output), 8);
+}
+
 TEST(PlacementTechnology, SharedSnapshotNeedsNoFilesDuringCheckpoints) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   Options options;

@@ -130,4 +130,23 @@ Multirow_report anchor_multirow_cells(const physical::Technology&, physical::Flo
 // FIXED -> PLACED for every anchor; throws std::invalid_argument when one is
 // no longer FIXED.
 void release_multirow_anchors(physical::Floorplan&, const Multirow_report&);
+// PLACED -> FIXED for the multi-row CORE cells among the first `count` components, so that another cell keeps off their sites.
+void reserve_multirow_anchors(const physical::Technology&, physical::Floorplan&, size_t count);
+
+// Which other masters the placed multi-row cells of a frame can have. They got their sites before the cells of one row, and nothing moves
+// them again. Each therefore keeps its corner. The sites that a wider one needs on its right have to be free of everything but movable
+// cells of one row, which make room. Two such cells never compete for a site: only the one on the left can grow into the gap between them.
+class Multirow_exchange {
+public:
+  // The technology and what `options` point to have to outlive the result.
+  Multirow_exchange(const physical::Technology&, const physical::Floorplan&, Multirow_options);
+  ~Multirow_exchange();
+  Multirow_exchange(Multirow_exchange&&) noexcept;
+  // `component` as an index into Floorplan::components. A cell of one row can have every master.
+  [[nodiscard]] bool allows(size_t component, const std::string& master) const;
+
+private:
+  struct State;
+  std::unique_ptr<State> state_;  // none without a multi-row cell
+};
 }  // namespace livehd::placement

@@ -62,8 +62,8 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
 Resize_trial place_edited(const Result& state, const Options& options, hhds::Graph& edited, const Evaluate& evaluate, const std::string& output_dir,
                           const std::string& floorplan);
 // The placement with `edited`, a copy of its netlist that `library` owns, in which cells have other masters of the same height. Nothing
-// moves: a cell on its sites keeps its corner, so that a narrower one stays legal, and any other cell keeps its center. The wires of
-// these cells are estimated again. The global route is still the one of the masters before.
+// moves: a cell on its sites keeps its corner, so that a narrower one stays legal, and any other cell keeps its center. Cells of several
+// rows are always on their sites. The wires of these cells are estimated again. The global route is still the one of the masters before.
 Result with_masters(const Result& placed, std::shared_ptr<hhds::GraphLibrary> library, std::shared_ptr<hhds::Graph> edited, const Options& options);
 // In `edited`, such a copy, the cells that can have spoiled the pins that `spoiled` names get back the master that they have in `placed`.
 // These are the cell of the pin and the one that drives its net. If neither has another master, the search goes on up the gates in
@@ -71,6 +71,8 @@ Result with_masters(const Result& placed, std::shared_ptr<hhds::GraphLibrary> li
 // the registers. Without any on the way to these pins, every second cell of the netlist with another master gets its old one back.
 // Returns how many cells changed.
 size_t return_masters(const Result& placed, hhds::Graph& edited, const std::function<bool(const Pin_label&)>& spoiled, bool whole_cones = false);
+// The same for the cells of several rows that cannot have their new master at their corner (Multirow_exchange).
+size_t return_misplaced_masters(const Result& placed, hhds::Graph& edited, const Options& options);
 // The same for the cells of `edited` that got wider than the density limit of the global route allows where they are.
 size_t return_crowded_masters(const Result& placed, hhds::Graph& edited, const Options& options);
 // The same for every second changed cell, as long as the netlist grows beyond its budget with the allowance for electrical repairs.
@@ -92,8 +94,9 @@ std::vector<std::string> buffer_strengths(const Options& options);
 std::vector<std::vector<std::string>> symmetric_inputs(const liberty::Comb_cell& cell);
 // Full-evaluation acceptance: setup WNS/TNS and electrical violations never worse
 // (hold is reported, not gated, as pre-CTS), and some improvement (timing,
-// electrical or area).
-bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after);
+// electrical or area). For a pure regroup, the fraction of wire saved may
+// pay for a smaller fractional area increase if setup and hold permit.
+bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after, double regroup_wire_saved_fraction = 0);
 // Post-legal-placement engine: plan, materialize, ECO-legalize, confirm; repeat
 // while it improves. Writes resize.json in options.output_dir.
 Repair_result resize_placed(Result initial, const Options& options, const Evaluate& evaluate);

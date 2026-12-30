@@ -20,7 +20,7 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   narrowest interval sets the local budget for a timing trial. This works
   with an explicit mapping delay and before placement. A missing interval
   falls back to the mapping target adjusted by the measured slack.
-  A setup violation or a path inside `synth.timing.window_percent` (10% by
+  A setup violation or a path inside `synth.timing.window_percent` (15% by
   default) advances the affected block from `smallest` to `auto`, then to
   `fastest` if it remains critical. A failing `fastest` operator can return to
   `logic`. A failing register file first tries two other read structures. The window uses each launch and capture relation, even when
@@ -45,9 +45,10 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   physical cells. If both meet setup, the smaller design wins. The final
   decision is in the `synth.ware.auto` recipe entry. A leading
   generated trial saves its block keys, objectives, arrival, required time,
-  local budget and measured slack in `W/synth/ware_plan.json`. A compatible
-  incremental search tries that plan first and can step down a block with
-  spare slack. An unchanged invocation can reuse the whole result.
+  local budget and measured slack in `W/synth/ware_plan.json`. An
+  incremental search with the same options tries that plan first and can
+  step down a block with spare slack. An unchanged invocation can reuse the
+  whole result.
   Use `-d ware-window` to inspect the intervals of individual trials.
 
   For an unplaced, single-clock design whose only logic is a registered
@@ -77,7 +78,8 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   eligible Liberty buffer area. The smallest feasible candidate wins. When all
   candidates miss, the least late one wins. An explicit source delay takes
   precedence over the default budget. Measured port times from a prior
-  placement can refine local timing on a remap.
+  placement can refine local timing on a remap, also after
+  [another option](../bsyn/README.md#after-another-option).
 * **smallest** minimizes area and **fastest** maximizes setup slack,
   even for a clock that both alternatives meet. With timed BSYN covers
   the driver compares the native implementation against the generated
@@ -99,6 +101,9 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   block attribute applies to every such operation inside it. The attribute wins
   over the option, over every plan of the `auto` search and over the
   operation's other source attributes. `false` keeps the block generic.
+  Without an attribute, an addition or product that only computes the place of a
+  word in an array (`index * width + offset`) gets no circuit: the select decodes
+  the index itself, and behind an adder it would be a shifter over all the bits.
 * **synth.ware.seed** defaults to true. Set it to false to measure the same
   generated design with the ordinary initial placement. On a fresh cell placement
   the placer can apply relative positions after the quadratic seed. A supplied

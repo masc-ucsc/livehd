@@ -2947,6 +2947,64 @@ TEST(Placement, PartitionGridsAreValidatedUpFront) {
     EXPECT_THROW((void)place(*graph, scratch, options), std::invalid_argument);
   }
 }
+TEST(Placement, AStageSharesThePowerGridOfThePlacementThatItGoesOnFrom) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "shared_grid";
+  std::filesystem::create_directories(root);
+  hhds::GraphLibrary source;
+  auto io = source.create_io("shared_grid");
+  io->add_input("a", 0);
+  io->set_bits("a", 1);
+  io->add_output("y", 0);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  auto inv = source.create_io("sky130_fd_sc_hd__inv_1");
+  inv->add_input("A", 0);
+  inv->add_output("Y", 0);
+  auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
+  node.set_name("cell");
+  node.set_subnode(inv);
+  gu::set_bits(graph->get_input_pin("a"), 1);
+  node.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
+  auto y = node.create_driver_pin("Y");
+  gu::set_bits(y, 1);
+  graph->get_output_pin("y").connect_driver(y);
+  Ann_place place_of_cell(1380, 0, 1380, 2720);
+  place_of_cell.status = Ann_place::Status::PLACED;
+  node.attr(attrs::place).set(place_of_cell);
+  auto frame = std::make_shared<physical::Floorplan>();
+  frame->design = "shared_grid";
+  frame->die = {0, 0, 4600, 2720};
+  frame->rows.push_back({"row", "unithd", 0, 0, 10, 460, Ann_place::Orientation::N});
+  frame->components.push_back({"cell", "sky130_fd_sc_hd__inv_1", place_of_cell});
+  frame->terminals.push_back({"a", "a", "INPUT", 0, 1360, Ann_place::Orientation::N, Ann_place::Status::FIXED, {}});
+  frame->terminals.push_back({"y", "y", "OUTPUT", 4600, 1360, Ann_place::Orientation::N, Ann_place::Status::FIXED, {}});
+  physical::Wire rail{"ROUTED", {{"met1", 480, "FOLLOWPIN", {physical::Route_point{0, 0, {}}, physical::Route_point{4600, 0, {}}}, {}, false}}};
+  frame->special_nets.push_back({"VGND", {}, std::vector<physical::Wire>{rail}, "GROUND"});
+  auto options = plain_options();
+  options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  options.floorplan = (root / "input.def").string();
+  physical::write_def(*frame, options.floorplan);
+  options.iterations = 0;
+  const auto run = [&](const std::string& name, const Options& o) {
+    auto stage = o;
+    stage.output_dir = (root / name).string();
+    hhds::GraphLibrary flat;
+    return place(*graph, flat, stage).floorplan;
+  };
+  const auto alone = run("alone", options);
+  auto from_seed = options, from_previous = options;
+  from_seed.restart_seed = frame;
+  from_previous.previous = frame;
+  for (const auto& [name, stage] : {
+           std::pair{    "seed",     from_seed},
+           std::pair{"previous", from_previous}
+  }) {
+    const auto placed = run(name, stage);
+    EXPECT_EQ(placed.special_nets, alone.special_nets) << name;
+    EXPECT_TRUE(placed.special_nets.at(0).wires.shares(frame->special_nets[0].wires)) << name;
+  }
+  EXPECT_FALSE(alone.special_nets.at(0).wires.shares(frame->special_nets[0].wires));
+}
 TEST(Placement, TechnologyClockPinsAreExcludedOnlyFromPlacementCost) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "clock_cost";
   std::filesystem::create_directories(root);
@@ -5227,6 +5285,17 @@ TEST(Placement, AMacroLimitsTheShapeOfAGeneratedCore) {
     EXPECT_NEAR(wide * high, 1.2 * 6.048 / o.utilization, .6) << aspect;
     EXPECT_GE(high, 6.048) << aspect;
   }
+
+  // The automatic search must also leave room to pack the padded footprint.
+  o.aspect = 1;
+  o.halo_x = .48;
+  o.halo_y = .504;
+  o.area_search = true;
+  hhds::GraphLibrary placed;
+  const auto rows = place(*graph, placed, o).floorplan.rows;
+  ASSERT_FALSE(rows.empty());
+  const double core_area = rows.front().count * .048 * rows.size() * .168;
+  EXPECT_GE(core_area + 1e-9, (1.2 + 2 * o.halo_x) * (6.048 + 2 * o.halo_y) / o.utilization);
 }
 
 // After an edit the core and the memories stay where the last placement has them. A version that would fill this core clearly more gets
@@ -5508,6 +5577,126 @@ TEST(Placement, TheTieCellsOfAClosedChannelDoNotShareASite) {
   // The option that keeps imported ties as they are leaves these ones no farther away.
   o.preserve_imported_ties = true;
   EXPECT_EQ(run(far).components, first.components);
+}
+
+// While the cells move, their constant inputs need no tie cells. Those that end up side by side then share one.
+TEST(Placement, CellsShareTieCellsOnceTheyHavePlaces) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "shared_ties";
+  std::filesystem::create_directories(root);
+  hhds::GraphLibrary source;
+  const auto io = source.create_io("shared_ties");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->add_output("k", 1);
+  for (const auto* port : {"a", "y", "k"}) {
+    io->set_bits(port, 1);
+  }
+  const auto graph = io->create_graph();
+  gu::set_bits(graph->get_input_pin("a"), 1);
+  physical::Floorplan frame;
+  frame.design = "shared_ties";
+  frame.dbu = 1000;
+  frame.die = {0, 0, 200 * 48, 60 * 168};
+  for (int row = 0; row < 60; ++row) {
+    frame.rows.push_back({"row" + std::to_string(row), "reed", 0, row * 168, 200, 48, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  auto last = graph->get_input_pin("a");
+  std::map<std::string, int> expected;  // the constant of input B of each cell
+  const auto gate = [&](const char* master, int value, int site, int row) {
+    auto cell_io = source.find_io(master);
+    if (!cell_io) {
+      cell_io = source.create_io(master);
+      cell_io->add_input("A", 0);
+      cell_io->add_input("B", 1);
+      cell_io->add_output("Y", 0);
+    }
+    const auto name = "gate" + std::to_string(expected.size());
+    auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+    cell.set_subnode(cell_io);
+    cell.set_name(name);
+    cell.create_sink_pin("A").connect_driver(last);
+    cell.create_sink_pin("B").connect_driver(gu::create_const(*graph, *Dlop::create_integer(value)));
+    last = cell.create_driver_pin("Y");
+    gu::set_bits(last, 1);
+    expected.emplace(name, value);
+    Ann_place place(site * 48, row * 168, 4 * 48, 168);
+    place.status = physical::Status::FIXED;
+    place.orientation = frame.rows[row].orientation;
+    frame.components.push_back({name, master, place});
+  };
+  for (int i = 0; i < 20; ++i) {
+    gate("AND2", 1, 10 + 8 * (i % 5), 4 + i / 5);  // more than one tie cell may drive
+  }
+  gate("OR2", 0, 12, 10);  // among them, but it needs the other value
+  for (int i = 0; i < 3; ++i) {
+    gate("AND2", 1, 150 + 8 * i, 45);  // far from the others
+  }
+  graph->get_output_pin("y").connect_driver(last);
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(graph->get_output_pin("k"));
+
+  auto o = plain_options();
+  o.lefs = {"tech/lhdfake2n/base/tech.lef", "tech/lhdfake2n/base/cells.lef"};
+  o.liberty = "tech/lhdfake2n/base/cells.lib";
+  o.output_dir = root.string();
+  o.iterations = 0;
+  o.bins = 2;
+  o.floorplan = (root / "frame.def").string();
+  physical::write_def(frame, o.floorplan);
+  o.restart_seed = std::make_shared<physical::Floorplan>(frame);
+  o.cell_constants = Cell_constants::logical;
+  hhds::GraphLibrary flat;
+  const auto moving = place(*graph, flat, o);
+  EXPECT_EQ(moving.floorplan.components.size(), expected.size() + 1);  // the port has its tie cell
+  size_t logical = 0;
+  for (const auto& net : moving.floorplan.nets) {
+    if (net.tie >= 0) {
+      ++logical;
+      ASSERT_EQ(net.connections.size(), 1U);
+      EXPECT_EQ(net.tie, expected.at(net.connections.front().instance.str()));
+    }
+  }
+  EXPECT_EQ(logical, expected.size());
+
+  auto finish = o;
+  finish.cell_constants = Cell_constants::shared;
+  const auto finished = finalize_placement(moving, finish, [](const Result&) { return Timing_feedback{}; });  // it owns the graph
+  const auto& result = finished.placed;
+  std::map<std::string, Ann_place> places;
+  for (const auto& c : result.floorplan.components) {
+    places.emplace(c.name.str(), c.place);
+  }
+  std::string ties;
+  for (const auto& [name, place] : places) {
+    ties += std::format("{} {} {}\n", name, place.x, place.y);
+  }
+  // The port, two for the first cells, one for the other value and one for the far cells.
+  EXPECT_EQ(places.size(), expected.size() + 5) << ties;
+  std::map<std::string, std::vector<std::string>> loads;
+  for (auto node : result.graph->body().nodes()) {
+    const std::string name(node.get_name());
+    if (!expected.contains(name)) {
+      continue;
+    }
+    const auto drivers = node.get_sink_pin("B").get_driver_pins();
+    ASSERT_EQ(drivers.size(), 1U);
+    ASSERT_FALSE(drivers.front().is_const()) << name;
+    const auto tie = drivers.front().get_master_node();
+    EXPECT_EQ(tie.get_subnode_io()->get_name(), expected.at(name) ? "T1" : "T0") << name;
+    loads[std::string(tie.get_name())].push_back(name);
+  }
+  EXPECT_EQ(loads.size(), 4U);
+  for (const auto& [tie, users] : loads) {
+    EXPECT_LE(users.size(), 16U) << tie;
+    const auto& at = places.at(tie);
+    for (const auto& user : users) {
+      EXPECT_LE(std::abs(places.at(user).x - at.x) + std::abs(places.at(user).y - at.y), 20 * 168) << tie << ' ' << user;
+    }
+    const auto net = std::ranges::find_if(
+        result.floorplan.nets, [&](const auto& n) { return std::ranges::any_of(n.connections, [&](const auto& pin) { return pin.instance == tie; }); });
+    ASSERT_NE(net, result.floorplan.nets.end());
+    EXPECT_EQ(net->connections.size(), 1 + users.size()) << tie;
+    EXPECT_EQ(net->tie, -1);
+  }
 }
 
 // Somebody else edits a copy of the placed netlist. Its other cells stay where they are.
@@ -7702,6 +7891,33 @@ TEST(Placement, WarmAreaRecoveryRanksPeriodicallyAfterDensityMilestonesAreConsum
   EXPECT_GT(after.physical.layout.yh, before.physical.layout.yh);
   EXPECT_EQ(resumed.floorplan.components.size(), initial.floorplan.components.size());
   EXPECT_FALSE(after.optimizer.convergence.timing_observed);
+}
+
+TEST(Placement, ACachedPlacementStandsForEveryByteOfItsFrame) {
+  hhds::GraphLibrary source, frame_library;
+  auto graph = tie_graph(source, false);
+  auto options = plain_options();
+  options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/whole_frame";
+  options.iterations = 10;
+  options.bins = 4;
+  auto frame = place(*graph, frame_library, options).floorplan;
+  frame.components.clear();
+  frame.nets.clear();
+  for (auto& terminal : frame.terminals) {
+    terminal.status = physical::Status::FIXED;
+  }
+  options.floorplan = options.output_dir + "/frame.def";
+  options.cache_dir = options.output_dir + "/cache";
+  const auto reused = [&](const char* last) {
+    physical::write_def(frame, options.floorplan);
+    std::ofstream(options.floorplan, std::ios::app) << std::string(200000, '#') << '\n' << last << '\n';  // more than is read at once
+    hhds::GraphLibrary flat;
+    return place(*graph, flat, options).qor.contains("\"hit\":true");
+  };
+  EXPECT_FALSE(reused("# one"));
+  EXPECT_TRUE(reused("# one"));
+  EXPECT_FALSE(reused("# two"));
 }
 
 TEST(Placement, ObservationalGpSamplingPreservesPlacementAndTimingSchedule) {

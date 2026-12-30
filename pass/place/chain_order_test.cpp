@@ -88,7 +88,7 @@ TEST(ChainOrder, OnlyFreeStagesOfOneMasterTradePlaces) {
   }
   {
     Chain chain(xs);  // the wires of the net between the first two stages end at their pins
-    chain.f.fp.nets[1].wires.emplace_back();
+    chain.f.fp.nets[1].wires.edit().emplace_back();
     chain.order({chain.move(4, 2000)});
     EXPECT_EQ(chain.places(), (std::vector<double>{0, 6000, 1000, 2000, 5000, 9000}));
   }

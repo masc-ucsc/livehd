@@ -56,3 +56,17 @@ cc_test(
         "@hhds//hhds:graph",
     ],
 )
+
+# The state sweep against simulation: random registers and memories.
+cc_test(
+    name = "state_test",
+    srcs = ["state_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":sweep",
+        "//graph",
+        "//pass/specialize:random_graphs_test_lib",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)

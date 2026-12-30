@@ -152,6 +152,8 @@ compile cache, `abc_cache/`, `bsyn_cache/`,
 `sta_cache/`, the formal verdict cache) lives under a
 user-named `--workdir` and follows the ONE switch `--set
 lhd.incremental=true|false` (default true) — there is no per-tier cache flag.
+`bsyn_cache/` belongs to one set of mapping options. `bsyn_cache_others/` keeps those of two earlier ones. A run without adaptive
+replay (`synth.backsynth.replay`) works in a copy, which the others do not see.
 Internally lhd drives the registered EPRP methods (conceptually the pipe
 `inou.yosys.tolg |> pass.aegraph |> inou.cgen.verilog`); pass/inou names in
 `--set` and the step logs use that vocabulary.

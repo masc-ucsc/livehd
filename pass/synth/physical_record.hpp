@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hhds {
@@ -175,6 +176,10 @@ struct Physical_record {
 
 // The port bits of a mapped region body that a cell of the body is on directly (Physical_sample::ports).
 [[nodiscard]] std::vector<Physical_sample::Port> region_ports(hhds::Graph& body);
+
+// The other output bits of a mapped region body that carry a signal: each is a bit of an input, given with it. No cell of
+// the body is on the way.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> passed_bits(hhds::Graph& body);
 
 // The name of a memory's pin among the ports of the region around it, without the bit. Empty for a memory without a name.
 [[nodiscard]] std::string memory_port(const hhds::Node_class& memory, uint32_t port, bool input);

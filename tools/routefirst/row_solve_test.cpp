@@ -218,7 +218,7 @@ TEST(RouteFirstRow, JitteredTwoAndThreePinNetsRecoverConnectedWitness) {
   auto local = connect("two", "A", 50, 2), branch = connect("three", "Y", 150, 3);
   EXPECT_TRUE(ph::check_route_connectivity(tech, frame, local).connected);
   EXPECT_TRUE(ph::check_route_connectivity(tech, frame, branch).connected);
-  branch.wires.front().paths.pop_back();
+  branch.wires.edit().front().paths.pop_back();
   EXPECT_FALSE(ph::check_route_connectivity(tech, frame, branch).connected);
 }
 }  // namespace

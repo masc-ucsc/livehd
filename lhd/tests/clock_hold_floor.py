@@ -53,16 +53,16 @@ def run(margin, edit, winner="fastest", late=False, rcx=False):
         # The hold windows below are a few ps wide: keep the mapped structure they were measured on,
         # and the slack the reset arrival leaves the D pins.
         "pass.bsyn.topology=xag",
-        *placement(hold=3),
+        *placement(hold=1.5),
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
         "synth.place.iterations=46",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.8",
-        "synth.dr.hold_target_ps=1",
+        "synth.dr.hold_target_percent=1",
         "synth.clock.tree.skew_period_fraction=0.06",
-        f"synth.clock.tree.skew_hold_margin_ps={margin}",
+        f"synth.clock.tree.skew_hold_margin_percent={margin}",
     ]
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", "synth.clock.fallback.plan_first=true"]
     if rcx:
@@ -82,8 +82,12 @@ def run(margin, edit, winner="fastest", late=False, rcx=False):
             folder = path.parent / (prefix + trial["mode"])
             tree = json.loads((folder / "pcrs_clock.json").read_text())
             hold = trial["pcrs_hold"]
-            assert hold["margin_ps"] == tree["useful_skew"]["hold_margin_ps"] == report["pcrs_hold_margin_ps"]
-            assert hold["margin_ps"] > 7 if margin == "auto" else hold["margin_ps"] == float(margin)
+            skew = tree["useful_skew"]
+            assert hold["margin_ps"] == skew["hold_margin_ps"]
+            if margin == "auto":
+                assert hold["margin_ps"] == report["pcrs_hold_margin_ps"] > 7
+            else:
+                assert hold["margin_ps"] == float(margin) / 100 * skew["reference_path_ps"]
             assert hold["checks"] == (24 if trial["mode"] == "ungated" else 17)
             if prefix:
                 audit = json.loads((folder / "synth.json").read_text())["qor"]["clock_audit"]
@@ -103,7 +107,7 @@ def run(margin, edit, winner="fastest", late=False, rcx=False):
 
 # The automatic reserve is 7.8 ps here. The replacement gate moves the clock of
 # the D pins and leaves them 5.5 ps or more.
-for setting in sys.argv[1:] or ("auto", "4.5"):
+for setting in sys.argv[1:] or ("auto", "2.25"):
     initial = run(setting, False, "keep" if setting == "auto" else "fastest")
     assert not initial["keep"]["pcrs_hold"]["violations"]
     # The late valid_in alone keeps the source, so that the edit after it can reuse the placement.

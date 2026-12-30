@@ -14,6 +14,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "file_utils.hpp"
 #include "hhds/graph.hpp"
+#include "mask_tracer.hpp"
 #include "node_util.hpp"
 #include "pass/timing/wire.hpp"
 #include "physical_rc.hpp"
@@ -690,6 +691,38 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
     }
   }
   return ports;
+}
+
+std::vector<std::pair<std::string, std::string>> passed_bits(hhds::Graph& body) {
+  const auto& io = *body.get_io();
+  const auto name_of = [](std::string_view port, int bits, int bit) { return bits == 1 ? std::string(port) : std::format("{}[{}]", port, bit); };
+  gu::Mask_tracer tracer;
+  absl::flat_hash_map<int, std::string> inputs;
+  for (const auto& decl : io.get_input_pin_decls()) {
+    const auto pin = body.get_input_pin(decl.name);
+    const int bits = std::max(1, static_cast<int>(io.get_bits(decl.name)));
+    if (pin.is_invalid() || std::max(1, gu::bits_of(pin)) != bits) {  // the tracer reads the width of the pin
+      continue;
+    }
+    for (int bit = 0; bit < bits; ++bit) {
+      inputs.emplace(tracer.trace(pin, bit), name_of(decl.name, bits, bit));
+    }
+  }
+  std::vector<std::pair<std::string, std::string>> passed;
+  for (const auto& decl : io.get_output_pin_decls()) {
+    const auto sink = body.get_output_pin(decl.name);
+    if (sink.is_invalid() || sink.get_driver_pins().empty()) {
+      continue;
+    }
+    const auto driver = sink.get_driver_pins().front();
+    const int bits = std::max(1, static_cast<int>(io.get_bits(decl.name)));
+    for (int bit = 0; bit < bits; ++bit) {
+      if (const auto from = inputs.find(tracer.trace(driver, bit)); from != inputs.end()) {
+        passed.emplace_back(name_of(decl.name, bits, bit), from->second);
+      }
+    }
+  }
+  return passed;
 }
 
 std::string memory_port(const hhds::Node_class& memory, uint32_t port, bool input) {

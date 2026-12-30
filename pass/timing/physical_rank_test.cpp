@@ -1,10 +1,17 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "physical_rank.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "cell.hpp"
 #include "critical_targets.hpp"
@@ -19,11 +26,12 @@ namespace lt = livehd::liberty::timing;
 namespace ph = livehd::physical;
 
 namespace {
-// d -> ua(FF) -> inv -> ub(FF) -> q, both flops on clk.
+// d -> ua(FF) -> inv -> ub(FF) -> q, both flops on clk. With a tree the clock of the flops is the output of a buffer `root`. A
+// memory on it takes its data and its address from ua, and a third flop uc what it reads.
 struct Design {
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
-  Design() {
+  explicit Design(bool tree = false) {
     auto ff = library.create_io("FF");
     ff->add_input("CLK", 1);
     ff->add_input("D", 2);
@@ -44,9 +52,29 @@ struct Design {
       return node;
     };
     const auto ua = make(ff, "ua"), ub = make(ff, "ub"), ui = make(inv, "inv");
+    auto clock = g.get_input_pin("clk");
+    if (tree) {
+      auto buf = library.create_io("BUF");
+      buf->add_input("A", 1);
+      buf->add_output("Y", 2);
+      const auto root = make(buf, "root"), uc = make(ff, "uc"), words = gu::create_typed_node(g, Ntype_op::Memory);
+      clock.connect_sink(root.create_sink_pin("A"));
+      clock = root.create_driver_pin("Y");
+      clock.connect_sink(uc.create_sink_pin("CLK"));
+      // Port 0 writes and port 1 reads.
+      constexpr hhds::Port_id port = Ntype::Memory_port_stride, addr = 0, sampled_by = 2, din = 3;
+      words.attr(hhds::attrs::name).set("words");
+      clock.connect_sink(words.create_sink_pin(sampled_by));
+      clock.connect_sink(words.create_sink_pin(port + sampled_by));
+      ua.create_driver_pin("Q").connect_sink(words.create_sink_pin(din));
+      ua.create_driver_pin("Q").connect_sink(words.create_sink_pin(port + addr));
+      const auto word = words.create_driver_pin(1);
+      gu::set_ubits(word, 1);
+      word.connect_sink(uc.create_sink_pin("D"));
+    }
     g.get_input_pin("d").connect_sink(ua.create_sink_pin("D"));
-    g.get_input_pin("clk").connect_sink(ua.create_sink_pin("CLK"));
-    g.get_input_pin("clk").connect_sink(ub.create_sink_pin("CLK"));
+    clock.connect_sink(ua.create_sink_pin("CLK"));
+    clock.connect_sink(ub.create_sink_pin("CLK"));
     ua.create_driver_pin("Q").connect_sink(ui.create_sink_pin("A"));
     ui.create_driver_pin("Y").connect_sink(ub.create_sink_pin("D"));
     ub.create_driver_pin("Q").connect_sink(g.get_output_pin("q"));
@@ -86,6 +114,17 @@ fast::Physical_ranker::Options options() {
   o.sdc_text = std::format("create_clock -name clk -period {} [get_ports clk]\n", 1000.0 / unit);
   return o;
 }
+
+// The ways to give the timer a wire agree, whether the driver of a solved wire sees the whole load or the effective part.
+class PhysicalRankLoad : public testing::TestWithParam<bool> {
+protected:
+  static fast::Physical_ranker::Options load_options() {
+    auto o = options();
+    o.model.effective_load = GetParam();
+    return o;
+  }
+};
+INSTANTIATE_TEST_SUITE_P(TotalAndEffective, PhysicalRankLoad, testing::Bool());
 }  // namespace
 
 TEST(PhysicalRank, BufferPlanningSeesResolvedPortDriveAndOutputLoad) {
@@ -147,9 +186,9 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_EQ(wire.ranking()->layout->net_pins.size(), 4u);
 }
 
-TEST(PhysicalRank, WiresThatTheCallerSolvedGiveTheSameTiming) {
+TEST_P(PhysicalRankLoad, WiresThatTheCallerSolvedGiveTheSameTiming) {
   Design design;
-  fast::Physical_ranker whole(options()), given(options());
+  fast::Physical_ranker whole(load_options()), given(load_options());
   for (auto* ranker : {&whole, &given}) {
     ranker->set_virtual_default({"BUF", 16, {"BUF"}});  // for the load of the second net, which is too much for its driver
   }
@@ -198,11 +237,16 @@ TEST(PhysicalRank, WiresThatTheCallerSolvedGiveTheSameTiming) {
   EXPECT_GT(given.engine()->report().wns_ps, with_wires + 10);
 }
 
-TEST(PhysicalRank, ATwinTimesTheSameWithoutTheOther) {
+TEST_P(PhysicalRankLoad, ATwinTimesTheSameWithoutTheOther) {
   Design design;
-  auto first = std::make_unique<fast::Physical_ranker>(options());
+  auto first = std::make_unique<fast::Physical_ranker>(load_options());
   first->set_virtual_default({"BUF", 16, {"BUF"}});
-  first->set_si(std::make_shared<std::vector<fast::Si_coupling>>(1, fast::Si_coupling{livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:Y"), 4.f}), {3, 0.01f});
+  auto couplings = std::make_shared<fast::Si_couplings>();
+  couplings->drivers = {"ua:Q", "inv:Y"};
+  couplings->pairs = {
+      {0, 1, 4.f}
+  };
+  first->set_si(couplings, {3, 0.01f});
   const auto placed = std::make_shared<ph::Parasitics>(*rc(5, 2000));
   placed->nets[1].nodes[1].capacitance_ff = 60;
   (void)first->evaluate(design.graph, placed, {});
@@ -419,10 +463,10 @@ TEST(PhysicalRank, VirtualRootWithoutAMasterIsTimedWithTheDefaultBuffer) {
   EXPECT_DOUBLE_EQ(slack(true, true), slack(true, false));
 }
 
-TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
+TEST_P(PhysicalRankLoad, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   const std::set<std::string> no_cuts;
   Design design;
-  fast::Physical_ranker ranker(options());
+  fast::Physical_ranker ranker(load_options());
   const auto base = ranker.evaluate(design.graph, rc(5, 2000), no_cuts);
   auto& w = ranker.whatif();
   const double wns0 = w.wns();
@@ -440,8 +484,16 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
 
   // A resize against the full evaluation of a design that has the other cell.
   const auto m = w.mark();
+  const std::vector<std::string> pins{"ua:Q", "inv:A", "inv:Y"};
+  const auto original = w.electrical(pins);
+  w.resize("inv", "INV2");
+  const auto local = w.electrical(pins);
+  w.rollback(m);
+  EXPECT_EQ(w.electrical(pins), original);
+  EXPECT_EQ(w.wns(), wns0);
   w.resize("inv", "INV2");
   const double resized = w.wns();
+  EXPECT_EQ(w.electrical(pins), local);
   EXPECT_NE(resized, wns0);
   {
     Design other;
@@ -453,7 +505,7 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
         node.set_subnode(inv2);
       }
     }
-    fast::Physical_ranker fresh(options());
+    fast::Physical_ranker fresh(load_options());
     const auto fb = fresh.evaluate(other.graph, rc(5, 2000), no_cuts);
     EXPECT_NEAR(resized, *fb.wns, 1e-3);
     EXPECT_NEAR(*w.pin("ub:D").slack, *fb.find_label("ub:D")->slack, 1e-3);
@@ -490,6 +542,22 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   EXPECT_EQ(failing.front().first, "ub:D");
   EXPECT_NEAR(failing.front().second, buffered, 1e-3);
   EXPECT_GT(w.pin("buf1:Y").arrival.value_or(0), 0);
+
+  // Collapse the new branch in two edits, then undo just the collapse.
+  const auto branch = w.mark();
+  const auto buffered_load = w.load("buf1:Y");
+  ASSERT_TRUE(buffered_load);
+  auto empty = out;
+  empty.nodes.resize(1);
+  empty.edges.clear();
+  w.set_net(empty);
+  w.set_net(net1->nets[0]);
+  EXPECT_NEAR(w.wns(), wns0, 1e-4);
+  EXPECT_NEAR(*w.load("ua:Q"), 7.0, 1e-3);
+  w.rollback(branch);
+  EXPECT_NEAR(w.wns(), buffered, 1e-4);
+  EXPECT_EQ(w.load("buf1:Y"), buffered_load);
+
   w.rollback(m);
   EXPECT_NEAR(w.wns(), wns0, 1e-4);
   EXPECT_FALSE(w.pin("buf1:Y").arrival.has_value());
@@ -497,6 +565,70 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   const auto again = ranker.evaluate(design.graph, rc(5, 2000), no_cuts);
   EXPECT_NEAR(*again.wns, wns0, 1e-4);
   EXPECT_THROW(w.resize("nothing", "INV2"), std::invalid_argument);
+}
+
+// A repeater leaves a path when its loads join another net: that one set_net is all it takes, and nothing in between is timed.
+TEST(PhysicalRank, JoiningTheLoadsOfARepeaterTakesItOutOfThePath) {
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto wires = rc(5, 2000);
+  ASSERT_TRUE(ranker.evaluate(design.graph, wires, {}).wns);
+  auto& w = ranker.whatif();
+  const double direct = w.wns(), load = *w.load("ua:Q");
+  w.add_cell("buf1", "BUF");
+  auto front = wires->nets[0], behind = wires->nets[0];
+  front.nodes[1].pin = "buf1:A";
+  behind.nodes[0].pin = behind.driver = "buf1:Y";
+  w.set_net(front);
+  w.set_net(behind);
+  ASSERT_LT(w.wns(), direct);
+  const auto mark = w.mark();
+  const auto work = w.work();
+  {
+    const livehd::timing::Whatif::Group group(w);
+    w.resize("inv", "INV2");
+    w.set_net(wires->nets[0]);
+    EXPECT_EQ(w.work(), work);
+  }
+  EXPECT_NE(w.wns(), direct);
+  EXPECT_GT(w.work(), work);
+  w.resize("inv", "INV");
+  EXPECT_NEAR(w.wns(), direct, 1e-4);
+  EXPECT_NEAR(*w.load("ua:Q"), load, 1e-4);
+  w.rollback(mark);
+  EXPECT_LT(w.wns(), direct);
+}
+
+// The weak driver needs a repeater and the strong one does not. The next full timing sees that, so a trial on the virtual trees has to.
+TEST(PhysicalRank, ATrialOnVirtualTreesPlansTheTreeOfItsNetAgain) {
+  auto wide = std::make_shared<ph::Parasitics>(*rc(0, 0));
+  wide->nets[1].nodes[1].capacitance_ff = 5.5;
+  const auto timed = [&](fast::Physical_ranker& ranker, const Design& design) {
+    ranker.set_virtual_default({"BUF", 16, {"BUF"}});
+    return ranker.evaluate(design.graph, wide, {}).wns.value();
+  };
+  Design weak, strong;
+  auto inv2 = strong.library.create_io("INV2");
+  inv2->add_input("A", 1);
+  inv2->add_output("Y", 2);
+  for (auto node : strong.graph->body().nodes()) {
+    if (node.get_name() == "inv") {
+      node.set_subnode(inv2);
+    }
+  }
+  fast::Physical_ranker ranker(options()), other(options());
+  const double before = timed(ranker, weak), after = timed(other, strong);
+  auto& w = ranker.whatif();
+  const auto mark = w.mark();
+  w.resize("inv", "INV2");
+  EXPECT_GT(std::abs(w.wns() - after), 1.);  // it still has the repeater of the weak driver
+  w.rollback(mark);
+  w.replan_trees(true);
+  w.resize("inv", "INV2");
+  EXPECT_NEAR(w.wns(), after, 1e-3);
+  w.rollback(mark);
+  w.replan_trees(false);
+  EXPECT_NEAR(w.wns(), before, 1e-4);
 }
 
 // synth.io_load is the load of a primary output of the top. A bit a native memory samples is an endpoint inside the
@@ -580,6 +712,345 @@ TEST(PhysicalRank, AMemoryPinIsSampledByTheClockOfTheMemory) {
   }));
 }
 
+// An end without a delay is checked as set_output_delay 0 would check it: with the latency of its clock, which the registers
+// launch with.
+TEST(PhysicalRank, ACheckWithoutADelayHasTheLatencyOfItsClock) {
+  const auto library = lt::parse(fast::test::library_text(1.0));
+  const lt::Library* pointers[] = {&library};
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(pointers, names);
+  fast::Netlist netlist(types);
+  const auto clk = netlist.pin(netlist.add_input_port("clk"), 0u), other = netlist.pin(netlist.add_input_port("other"), 0u),
+             data = netlist.pin(netlist.add_input_port("d"), 0u);
+  for (const auto& [name, clock] : {
+           std::pair{"near",   clk},
+           std::pair{ "far", other}
+  }) {
+    const auto flop = netlist.add_cell(types.find("FF"));
+    const auto q = netlist.pin(flop, "Q");
+    netlist.connect(clock, netlist.pin(flop, "CLK"));
+    netlist.connect(data, netlist.pin(flop, "D"));
+    netlist.connect(q, netlist.pin(netlist.add_output_port(std::string(name) + ":in_3[0]", true, clock), 0u));
+    if (clock == clk) {
+      for (const char* port : {"free", "loaded"}) {
+        netlist.connect(q, netlist.pin(netlist.add_output_port(port), 0u));
+      }
+    }
+  }
+  netlist.finalize();
+  const auto slacks = [&](const std::string& latency) {
+    auto constraints = fast::read_constraints(
+        "create_clock -name clk -period 100 [get_ports clk]\ncreate_clock -name other -period 100 [get_ports other]\n"
+        "set_input_delay 0 -clock clk [get_ports d]\nset_false_path -from [get_clocks clk] -to [get_clocks other]\nset_load 3 [get_ports loaded]\n"
+            + latency,
+        {}, netlist);
+    EXPECT_TRUE(constraints.unsupported.empty());
+    fast::complete_constraints(constraints, netlist, false, true, 1000, 12);
+    fast::Engine engine(netlist, constraints);
+    engine.evaluate();
+    std::map<std::string, std::pair<float, float>> out;
+    for (const auto& port : netlist.ports()) {
+      if (!port.input) {
+        const auto pin = netlist.pin(port.cell, 0u);
+        out[port.name] = {engine.endpoint_setup_slack(pin), engine.hold_slack(pin)};
+      }
+    }
+    return out;
+  };
+  const auto plain = slacks("");
+  EXPECT_EQ(plain.size(), 4u);
+  for (const char* latency : {"set_clock_latency 30 [get_clocks clk]\n", "set_clock_latency -source 30 [get_clocks other]\n",
+                              "set_clock_latency 20 [all_clocks]\nset_clock_latency -source 10 [all_clocks]\n"}) {
+    for (const auto& [name, slack] : slacks(latency)) {
+      ASSERT_TRUE(std::isfinite(slack.first)) << name;
+      EXPECT_NEAR(slack.first, plain.at(name).first, 1e-3) << name << " setup, " << latency;
+      EXPECT_EQ(std::isfinite(slack.second), std::isfinite(plain.at(name).second)) << name;
+      if (std::isfinite(slack.second)) {
+        EXPECT_NEAR(slack.second, plain.at(name).second, 1e-3) << name << " hold, " << latency;
+      }
+    }
+  }
+}
+
+namespace {
+// Every kind of start with a path to every kind of end: registers of clk, behind an inverter, of the falling edge and of the
+// clock g made from clk, ports with and without a delay, and the pins of memories.
+struct Every_path : fast::Design_names {
+  lt::Library library = lt::parse(fast::test::library_text(1.0));
+  fast::Cell_types types;
+  std::unique_ptr<fast::Netlist> netlist;
+  std::map<std::string, uint32_t, std::less<>> instances;
+
+  Every_path() {
+    const lt::Library* pointers[] = {&library};
+    const std::string names[] = {"typ"};
+    types = fast::Cell_types::build(pointers, names);
+    netlist = std::make_unique<fast::Netlist>(types);
+    auto& n = *netlist;
+    const auto place = [&](const char* type, const std::string& name) { return instances[name] = n.add_cell(types.find(type)); };
+    const auto clk = n.pin(n.add_input_port("clk"), 0u);
+    const auto root = place("BUF", "root"), inverter = place("INV", "inverter");
+    n.connect(clk, n.pin(root, "A"));
+    n.connect(clk, n.pin(inverter, "A"));
+    const auto made = n.pin(root, "Y"), inverted = n.pin(inverter, "Y");
+    const std::array registers{
+        std::tuple{"clk",    "FF",      clk},
+        std::tuple{"inv",    "FF", inverted},
+        std::tuple{"neg", "NEGFF",      clk},
+        std::tuple{"gen",    "FF",     made}
+    };
+    const auto flop = [&](const auto& kind, const std::string& name) {
+      const auto cell = place(std::get<1>(kind), name);
+      n.connect(std::get<2>(kind), n.pin(cell, "CLK"));
+      return cell;
+    };
+    std::vector<std::pair<std::string, uint32_t>> starts;
+    for (const auto& kind : registers) {
+      starts.emplace_back(std::get<0>(kind), n.pin(flop(kind, std::string("start_") + std::get<0>(kind)), "Q"));
+    }
+    for (const char* name : {"i_open", "i_slew", "i_clk", "i_gen"}) {
+      starts.emplace_back(name, n.pin(n.add_input_port(name), 0u));
+    }
+    for (const auto& [name, clock] : {
+             std::pair{"mem_clk",  clk},
+             std::pair{"mem_gen", made}
+    }) {
+      starts.emplace_back(name, n.pin(n.add_input_port(std::string(name) + ":out_1[0]", true, clock), 0u));
+    }
+    for (const auto& [name, start] : starts) {
+      for (const auto& kind : registers) {
+        n.connect(start, n.pin(flop(kind, std::format("{}_to_{}", name, std::get<0>(kind))), "D"));
+      }
+      for (const char* port : {"o_open", "o_load", "o_clk", "o_gen"}) {
+        n.connect(start, n.pin(n.add_output_port(std::format("{}_{}", port, name)), 0u));
+      }
+      for (const auto& [memory, clock] : {
+               std::pair{"mem_clk",  clk},
+               std::pair{"mem_gen", made}
+      }) {
+        n.connect(start, n.pin(n.add_output_port(std::format("{}:in_3[{}]", memory, name), true, clock), 0u));
+      }
+    }
+    n.finalize();
+  }
+  [[nodiscard]] uint32_t cell(std::string_view instance) const override {
+    const auto it = instances.find(instance);
+    return it == instances.end() ? fast::no_index : it->second;
+  }
+  void cells(const std::function<void(std::string_view, uint32_t)>& visit) const override {
+    for (const auto& [name, c] : instances) {
+      visit(name, c);
+    }
+  }
+  [[nodiscard]] uint32_t net_driver(std::string_view) const override { return fast::no_index; }
+  void nets(const std::function<void(std::string_view, uint32_t)>&) const override {}
+
+  // The setup and hold slack of every end. `tree`: once the flow times every clock through its tree.
+  std::map<uint32_t, std::pair<float, float>> slacks(const std::string& text, bool tree = false) const {
+    auto c = fast::read_constraints(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+create_generated_clock -name g -source [get_ports clk] -divide_by 1 [get_pins root/Y]
+set_input_transition 20 [get_ports i_slew]
+set_input_delay 10 -clock clk [get_ports i_clk]
+set_input_delay 10 -clock g [get_ports i_gen]
+set_output_delay 10 -clock clk [get_ports o_clk*]
+set_output_delay 10 -clock g [get_ports o_gen*]
+set_load 3 [get_ports o_load*]
+)" + text,
+                                    {}, *netlist, this, tree);
+    fast::complete_constraints(c, *netlist, false, true, 1000, 12, tree);
+    for (const auto& what : c.unsupported) {
+      ADD_FAILURE() << text << what;
+    }
+    for (auto& clock : c.clocks) {
+      clock.propagated |= tree;
+    }
+    fast::Engine engine(*netlist, c);
+    engine.evaluate();
+    std::map<uint32_t, std::pair<float, float>> out;
+    for (const auto pin : engine.endpoint_pins()) {
+      out.emplace(pin, std::pair{engine.endpoint_setup_slack(pin), engine.hold_slack(pin)});
+    }
+    return out;
+  }
+  [[nodiscard]] std::string name(uint32_t pin) const {
+    const auto cell = netlist->cell_of(pin);
+    for (const auto& port : netlist->ports()) {
+      if (port.cell == cell) {
+        return port.name;
+      }
+    }
+    return std::ranges::find(instances, cell, &std::pair<const std::string, uint32_t>::second)->first;
+  }
+};
+}  // namespace
+
+// Only the difference of two latencies is visible to a check. The same latency on every clock moves all launches and all
+// captures alike, whatever starts and ends a path.
+TEST(PhysicalRank, ALatencyOfAllClocksChangesNoCheck) {
+  const Every_path d;
+  const std::string propagated = "set_propagated_clock [all_clocks]\n", zero = "set_clock_latency -source 0 [get_clocks g]\n",
+                    source = "set_clock_latency -source 30 [all_clocks]\n";
+  struct Case {
+    std::string before, after;
+    float moves = 0;
+  };
+  for (const auto& [before, after, moves] : {
+           Case{"", "set_clock_latency 30 [all_clocks]\n"},
+           Case{"", source},
+           Case{"", "set_clock_latency -min 10 [all_clocks]\nset_clock_latency -max 30 [all_clocks]\n", -20},
+           Case{propagated, propagated + "set_clock_latency -source 30 [get_clocks clk]\n"}, // g derives from clk
+           Case{propagated + zero, propagated + source}
+  }) {
+    const auto a = d.slacks(before), b = d.slacks(after);
+    EXPECT_EQ(a.size(), 10u * 10u + 4u);
+    ASSERT_EQ(a.size(), b.size());
+    size_t setup = 0, hold = 0;
+    for (const auto& [pin, slack] : a) {
+      const auto& [new_setup, new_hold] = b.at(pin);
+      ASSERT_EQ(std::isfinite(slack.first), std::isfinite(new_setup)) << d.name(pin) << " after " << after;
+      ASSERT_EQ(std::isfinite(slack.second), std::isfinite(new_hold)) << d.name(pin) << " after " << after;
+      if (std::isfinite(slack.first)) {
+        ++setup;
+        EXPECT_NEAR(new_setup, slack.first + moves, 1e-2) << "setup of " << d.name(pin) << " after " << after;
+      }
+      if (std::isfinite(slack.second)) {
+        ++hold;
+        EXPECT_NEAR(new_hold, slack.second + moves, 1e-2) << "hold of " << d.name(pin) << " after " << after;
+      }
+    }
+    EXPECT_EQ(setup, 100u);
+    EXPECT_GE(hold, 50u);
+  }
+}
+
+// A propagated clock has the delay of its tree in place of the network latency, at the registers and at the pins of a memory.
+// The ports keep the latency of the file.
+TEST(PhysicalRank, ATreeReplacesTheNetworkLatencyOfAMemory) {
+  const Every_path d;
+  const std::string latency = "set_clock_latency 30 [all_clocks]\n", propagated = "set_propagated_clock [all_clocks]\n";
+  for (const bool built : {false, true}) {
+    const auto clocks = built ? std::string{} : propagated;
+    const auto a = d.slacks(clocks, built), b = d.slacks(latency + clocks, built);
+    ASSERT_EQ(a.size(), b.size());
+    for (const auto& [pin, slack] : a) {
+      const auto name = d.name(pin);
+      const int from_port = name.contains("i_"), to_port = name.starts_with("o_");
+      if (std::isfinite(slack.first)) {
+        EXPECT_NEAR(b.at(pin).first, slack.first + 30 * (to_port - from_port), 1e-2) << "setup of " << name << (built ? ", built" : "");
+      }
+      if (std::isfinite(slack.second)) {
+        EXPECT_NEAR(b.at(pin).second, slack.second - 30 * (to_port - from_port), 1e-2) << "hold of " << name << (built ? ", built" : "");
+      }
+    }
+  }
+}
+
+// A deadline without end points is the time to the capture edge of every clock, so it needs no check of its own at a memory. A
+// path from another start keeps the check against the clock of the memory.
+TEST(PhysicalRank, ADeadlineLeavesTheCheckOfAMemoryToItsClock) {
+  const Every_path d;
+  const auto free = d.slacks("");
+  for (const auto& [starts, paths] : {
+           std::pair<std::string, size_t>{        "[get_clocks clk]", 8},
+            {"[get_pins start_clk/CLK]", 2},
+            {       "[get_ports i_clk]", 2},
+            {      "[get_ports i_open]", 2}
+  }) {
+    const auto deadline = "set_max_delay 300 -from " + starts + "\n";
+    const auto a = d.slacks(deadline), b = d.slacks("set_clock_latency 30 [all_clocks]\n" + deadline);
+    size_t moved = 0;
+    for (const auto& [pin, slack] : free) {
+      const auto name = d.name(pin);
+      if (!name.starts_with("mem_") || name.contains("_to_")) {
+        continue;
+      }
+      ASSERT_TRUE(std::isfinite(a.at(pin).first)) << name << " under " << deadline;
+      const bool covered = std::abs(a.at(pin).first - slack.first) > 1;
+      moved += covered;
+      // The latency counts at both ends, but for the launch of a port without a delay.
+      EXPECT_NEAR(b.at(pin).first, a.at(pin).first + (covered && name.contains("i_open") ? 30 : 0), 1e-2) << name << " under " << deadline;
+    }
+    EXPECT_EQ(moved, paths) << deadline;
+  }
+}
+
+// Under a deadline a port without a delay has no latency, also where the deadline names the clock that checks it. A false path
+// wins over the deadline there as well.
+TEST(PhysicalRank, ADeadlineToAClockCountsNoLatencyAtAPortWithoutADelay) {
+  const Every_path d;
+  const std::string latency = "set_clock_latency 30 [all_clocks]\n", to_clk = "-to [get_clocks clk]\n";
+  const auto free = d.slacks("");
+  for (const auto& [starts, paths] : {
+           std::pair<std::string, size_t>{                               "", 70},
+            {        "-from [get_clocks clk] ", 28},
+            {"-from [get_pins start_clk/CLK] ",  7},
+            {      "-from [get_ports i_open] ",  7}
+  }) {
+    const auto deadline = "set_max_delay 300 " + starts + to_clk;
+    const auto a = d.slacks(deadline), b = d.slacks(latency + deadline),
+               cut = d.slacks(latency + "set_max_delay 300 " + to_clk + "set_false_path " + starts + to_clk);
+    size_t moved = 0;
+    for (const auto& [pin, slack] : a) {
+      if (!std::isfinite(slack.first)) {
+        continue;
+      }
+      const auto name = d.name(pin);
+      const bool covered = std::abs(slack.first - free.at(pin).first) > 1;
+      moved += covered;
+      const int from = name.contains("i_open") || name.contains("i_slew"), to = name.starts_with("o_open") || name.starts_with("o_load");
+      EXPECT_NEAR(b.at(pin).first, slack.first + (covered ? 30 * (from - to) : 0), 1e-2) << name << " under " << deadline;
+      EXPECT_EQ(std::isfinite(cut.at(pin).first), !covered) << name << " without the paths of " << deadline;
+    }
+    EXPECT_EQ(moved, paths) << deadline;
+  }
+}
+
+// The ranker reads the constraints again for a tree that is built. The registers of a generated clock have the source latency of
+// its master through the tree, so its ports and memories get it as well. Of a network latency only the ports keep something.
+TEST(PhysicalRank, ABuiltTreeChangesHowTheConstraintsAreRead) {
+  const Design design(true);
+  using Slacks = std::map<std::string, std::pair<float, float>>;
+  const auto slacks = [&](const std::string& latency) {
+    auto opt = options();
+    opt.default_constraints = true;
+    opt.sdc_text += "create_generated_clock -name g -source [get_ports clk] -divide_by 1 [get_pins root/Y]\n"
+                    "set_input_delay 5 -clock g [get_ports d]\nset_output_delay 5 -clock g [get_ports q]\n"
+                    + latency;
+    fast::Physical_ranker ranker(std::move(opt));
+    std::array<Slacks, 2> out;  // before and after the tree is built
+    for (auto& checks : out) {
+      (void)ranker.evaluate(design.graph, rc(0, 0), {});
+      EXPECT_TRUE(ranker.unsupported().empty());
+      const auto& netlist = *ranker.bound()->netlist;
+      for (const auto pin : ranker.engine()->endpoint_pins()) {
+        const auto cell = netlist.cell_of(pin);
+        const auto port = std::ranges::find(netlist.ports(), cell, &fast::Port::cell);
+        checks.emplace(port == netlist.ports().end() ? std::string(ranker.bound()->name(cell)) : port->name,
+                       std::pair{ranker.engine()->endpoint_setup_slack(pin), ranker.engine()->hold_slack(pin)});
+      }
+      ranker.propagate_clocks();
+    }
+    return out;
+  };
+  const auto plain = slacks("");
+  for (const auto& [latency, of_ports] : {
+           std::pair{"set_clock_latency -source 30 [get_clocks clk]\n",  0.f},
+           std::pair{            "set_clock_latency 30 [all_clocks]\n", 30.f}
+  }) {
+    const auto late = slacks(latency);
+    for (const bool built : {false, true}) {
+      ASSERT_EQ(plain[built].size(), 6u);
+      ASSERT_EQ(late[built].size(), 6u);
+      for (const auto& [end, slack] : plain[built]) {
+        const auto gain = !built ? 0.f : end == "q" ? of_ports : end == "ua" ? -of_ports : 0.f;
+        EXPECT_NEAR(late[built].at(end).first, slack.first + gain, 1e-2) << "setup of " << end << (built ? ", built, " : ", ") << latency;
+        EXPECT_NEAR(late[built].at(end).second, slack.second - gain, 1e-2) << "hold of " << end << (built ? ", built, " : ", ") << latency;
+      }
+    }
+  }
+}
+
 TEST(PhysicalRank, InputTransitionsAndPathGroupsSurviveFrozenCheckpoint) {
   Design design;
   auto config = options();
@@ -630,6 +1101,62 @@ TEST(PhysicalRank, MinimumOutputDelaySurvivesFrozenCheckpoint) {
   }
 }
 
+// The delays of the ports hold the latency of their clock, so a restored clock has to have it as well.
+TEST(PhysicalRank, ClockLatencySurvivesFrozenCheckpoint) {
+  Design design;
+  auto config = options();
+  const double unit = lt::parse(config.liberty_texts.front()).time_unit_ps;
+  config.sdc_text += std::format(
+      "set_input_delay {0} -clock clk [get_ports d]\nset_output_delay {0} -clock clk [get_ports q]\n"
+      "set_clock_latency {1} [get_clocks clk]\nset_clock_latency -source -rise -max {2} [get_clocks clk]\n",
+      30.0 / unit, 60.0 / unit, 25.0 / unit);
+  fast::Physical_ranker ranker(config);
+  const auto live = ranker.evaluate(design.graph, rc(5, 2000), {});
+  ASSERT_TRUE(live.wns && live.hold_wns);
+  ASSERT_TRUE(ranker.unsupported().empty());
+  const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+  const auto &before = *ranker.engine(), &after = *frozen->engine();
+  EXPECT_FLOAT_EQ(after.report().wns_ps, before.report().wns_ps);
+  EXPECT_FLOAT_EQ(after.report().tns_ps, before.report().tns_ps);
+  const auto &a = before.constraints().clocks.at(0), &b = after.constraints().clocks.at(0);
+  EXPECT_EQ(b.source_latency, a.source_latency);
+  EXPECT_EQ(b.network_latency, a.network_latency);
+  EXPECT_EQ(b.source_given, a.source_given);
+  // The restored netlist has the same cells and pins, numbered alike.
+  ASSERT_EQ(after.endpoint_pins().size(), 3u);
+  for (const auto pin : before.endpoint_pins()) {
+    EXPECT_FLOAT_EQ(after.endpoint_setup_slack(pin), before.endpoint_setup_slack(pin)) << pin;
+    EXPECT_FLOAT_EQ(after.hold_slack(pin), before.hold_slack(pin)) << pin;
+  }
+}
+
+// The frozen timer counts what the one that it was taken from counts, and has the same wires, also what they hide from their drivers.
+TEST(PhysicalRank, TheTimingModelSurvivesFrozenCheckpoint) {
+  using Model = fast::Timing_model;
+  for (const Model& model : {
+           Model{},
+           Model{.default_arcs = true},
+           Model{.effective_load = true},
+           Model{.opposite_credit = true},
+           Model{true, true, true}
+  }) {
+    Design design;
+    auto config = options();
+    config.model = model;
+    fast::Physical_ranker ranker(config);
+    ASSERT_TRUE(ranker.evaluate(design.graph, rc(5, 2000), {}).wns);
+    const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+    EXPECT_EQ(frozen->bound()->netlist->types().model(), model);
+    const auto& wire = ranker.engine()->wire();
+    EXPECT_EQ(std::ranges::count_if(wire.far_res_kohm, [](float kohm) { return kohm > 0; }), model.effective_load ? 1 : 0);
+    EXPECT_EQ(frozen->engine()->wire().near_cap_ff, wire.near_cap_ff);
+    EXPECT_EQ(frozen->engine()->wire().far_res_kohm, wire.far_res_kohm);
+    for (uint32_t pin = 0; pin < ranker.bound()->netlist->pins(); ++pin) {
+      EXPECT_EQ(frozen->engine()->arrival(pin, 0, 0), ranker.engine()->arrival(pin, 0, 0)) << pin;
+    }
+  }
+}
+
 TEST(PhysicalRank, IncompleteMappingCannotPredictFrequencyAfterFreezing) {
   Design design;
   auto unknown = gu::create_typed_node(*design.graph, Ntype_op::Sub);
@@ -642,6 +1169,55 @@ TEST(PhysicalRank, IncompleteMappingCannotPredictFrequencyAfterFreezing) {
   auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
   EXPECT_FALSE(frozen->whatif().setup_analysis().full_cycle);
   EXPECT_EQ(frozen->unsupported(), ranker.unsupported());
+}
+
+// The trees and the latency of the clocks are both optional in a checkpoint, and neither may hide the other.
+TEST(PhysicalRank, PlannedBufferTreesSurviveFrozenCheckpoint) {
+  Design design;
+  const auto placed = std::make_shared<ph::Parasitics>(*rc(5, 2000));
+  placed->nets[1].nodes[1].capacitance_ff = 60;  // too much for its driver: the engine times it as a tree
+  auto late = options();
+  late.sdc_text += std::format("set_clock_latency -source -max {} [get_clocks clk]\n", 25.0 / lt::parse(late.liberty_texts.front()).time_unit_ps);
+  for (const auto order : {fast::Tree_order::balanced, fast::Tree_order::shield}) {
+    std::vector<float> slacks;
+    for (const auto& config : {options(), late}) {
+      fast::Physical_ranker ranker(config);
+      const auto direct = ranker.evaluate(design.graph, placed, {}).wns;
+      ranker.set_virtual_default({"BUF", 16, {"BUF"}, order});
+      const auto buffered = ranker.evaluate(design.graph, placed, {}).wns;
+      ASSERT_NE(direct, buffered);
+      const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+      const auto &before = *ranker.engine(), &after = *frozen->engine();
+      EXPECT_EQ(after.wire().virtual_order, order);
+      EXPECT_EQ(after.constraints().clocks.at(0).source_latency, before.constraints().clocks.at(0).source_latency);
+      EXPECT_EQ(after.report().wns_ps, before.report().wns_ps);
+      EXPECT_EQ(after.report().tns_ps, before.report().tns_ps);
+      slacks.push_back(before.report().wns_ps);
+      // A snapshot also times the wires that change after it.
+      const auto moved = std::make_shared<ph::Parasitics>(*placed);
+      moved->nets[1].nodes[1].capacitance_ff = 90;
+      EXPECT_EQ(frozen->evaluate_frozen({moved->nets[1]}).wns, ranker.evaluate(design.graph, moved, {}).wns);
+    }
+    EXPECT_NEAR(slacks.at(0) - slacks.at(1), 25, 1e-2);
+  }
+}
+
+// What the timer only does in a simpler form stays listed. No step stops for it, before or after.
+TEST(PhysicalRank, ApproximatedConstraintsSurviveFrozenCheckpoint) {
+  Design design;
+  auto config = options();
+  const double unit = lt::parse(config.liberty_texts.front()).time_unit_ps;
+  config.sdc_text
+      += std::format("set_propagated_clock [all_clocks]\nset_max_delay {} -ignore_clock_latency -from [get_clocks clk] -to [get_clocks clk]\n", 900.0 / unit);
+  fast::Physical_ranker ranker(config);
+  ASSERT_TRUE(ranker.evaluate(design.graph, rc(5, 2000), {}).wns);
+  const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+  const auto listed = ranker.whatif().setup_analysis().constraint_issues;
+  ASSERT_EQ(listed.size(), 1u);
+  EXPECT_EQ(frozen->whatif().setup_analysis().constraint_issues, listed);
+  EXPECT_TRUE(ranker.unsupported().empty());
+  EXPECT_TRUE(frozen->unsupported().empty());
+  EXPECT_EQ(frozen->engine()->report().wns_ps, ranker.engine()->report().wns_ps);
 }
 
 TEST(PhysicalRank, FixedSetupDelayCannotPredictClockFrequencyEvenWhenItEqualsThePeriod) {
@@ -842,10 +1418,10 @@ TEST(PhysicalRank, SetupPathAndTotalFollowAnEditThatMakesTheOtherTransitionWorst
   EXPECT_DOUBLE_EQ(trial.tns_below(limit), start);
 }
 
-TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
+TEST_P(PhysicalRankLoad, RankingFromNumericTreesEqualsRankingFromParasitics) {
   const std::set<std::string> no_cuts;
   Design design;
-  fast::Physical_ranker ranker(options());
+  fast::Physical_ranker ranker(load_options());
   const auto from_rc = ranker.rank(design.graph, rc(5, 2000), no_cuts);
 
   auto topology = std::make_shared<fast::Tree_topology>();
@@ -865,7 +1441,7 @@ TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
   skeleton->nets.resize(2);
   skeleton->nets[0].driver = "ua:Q";
   skeleton->nets[1].driver = "inv:Y";
-  fast::Physical_ranker numeric(options());
+  fast::Physical_ranker numeric(load_options());
   const auto from_trees = numeric.rank_trees(design.graph, trees, skeleton, no_cuts);
   ASSERT_TRUE(from_trees.ranking());
   EXPECT_EQ(from_trees.ranking()->parasitics, skeleton);
@@ -892,9 +1468,12 @@ TEST(PhysicalRank, CrosstalkWindowsMakeSetupAndHoldMorePessimisticAndOffIsExact)
   const auto base = ranker.evaluate(design.graph, parasitics, {});
   ASSERT_TRUE(base.wns && base.hold_wns);
   // The flop's Q net and the inverter's output net run side by side (4 fF); a pair with an unknown driver is skipped.
-  auto couplings = std::make_shared<std::vector<fast::Si_coupling>>();
-  couplings->push_back({livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:Y"), 4.f});
-  couplings->push_back({livehd::Pin_label("ua:Q"), livehd::Pin_label("nosuch:Y"), 1.f});
+  auto couplings = std::make_shared<fast::Si_couplings>();
+  couplings->drivers = {"ua:Q", "inv:Y", "nosuch:Y"};
+  couplings->pairs = {
+      {0, 1, 4.f},
+      {0, 2, 1.f}
+  };
   ranker.set_si(couplings, {3, 0.01f});
   const auto si = ranker.evaluate(design.graph, parasitics, {});
   ASSERT_TRUE(si.wns && si.hold_wns);

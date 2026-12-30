@@ -2,11 +2,16 @@
 #include "sdc.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "sdc_tcl.hpp"
@@ -147,7 +152,508 @@ TEST(SdcClockLatency, SchedulesIndividualIdealSinkEdgesAndAnalyses) {
   EXPECT_FLOAT_EQ(scheduled.clock_edge(ck, 0, 1, false).arrival, 12);
   EXPECT_FLOAT_EQ(scheduled.endpoint_setup_slack(data) - plain.endpoint_setup_slack(data), 12);
   EXPECT_FLOAT_EQ(scheduled.hold_slack(data) - plain.hold_slack(data), -18);
-  EXPECT_FALSE(d.read(clocks + "set_clock_latency -source 2 [get_clocks clk]").unsupported.empty());
+  const auto source = d.read(clocks + "set_clock_latency -source 2 [get_clocks clk]\nset_clock_latency 4 [get_clocks clk]");
+  ASSERT_TRUE(source.unsupported.empty()) << all(source.unsupported);
+  fast::Engine shifted(*d.netlist, source);
+  shifted.evaluate();
+  EXPECT_FLOAT_EQ(shifted.clock_edge(ck, 0, 0, false).arrival, 6);
+}
+
+TEST(SdcClockLatency, VirtualPortClockStaysIndependentOfTheBuiltTree) {
+  Design d;
+  const auto clk = d.in("clk"), input = d.in("a"), output = d.out("z");
+  d.cell("FF", "ff");
+  d.wire(clk, d.pin("ff", "CLK"));
+  d.wire(input, d.pin("ff", "D"));
+  d.wire(d.pin("ff", "Q"), output);
+  d.netlist->finalize();
+  for (const bool built : {false, true}) {
+    const std::string clocks = std::string("create_clock -period 100 [get_ports clk]\ncreate_clock -period 100 -name io\n")
+                               + (built ? "set_propagated_clock [get_clocks clk]\n" : "");
+    const auto measure = [&](const std::string& flags, const std::string& latency) {
+      const auto c
+          = d.read(clocks + "set_input_delay -clock io " + flags + " 3 [get_ports a]\nset_output_delay -clock io " + flags + " 4 [get_ports z]\n" + latency);
+      EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+      fast::Engine e(*d.netlist, c);
+      e.evaluate();
+      return std::pair{e.endpoint_setup_slack(output), e.endpoint_setup_slack(d.pin("ff", "D"))};
+    };
+    const auto base = measure("", "");
+    const std::string latency = "set_clock_latency -source 12 [get_clocks io]\nset_clock_latency 18 [get_clocks io]\n";
+    const auto shifted = measure("", latency);
+    EXPECT_FLOAT_EQ(shifted.first, base.first + 30);
+    EXPECT_FLOAT_EQ(shifted.second, base.second - 30);
+    EXPECT_EQ(measure("-source_latency_included -network_latency_included", latency), base);
+    EXPECT_FLOAT_EQ(measure("-source_latency_included", latency).first, base.first + 18);
+    EXPECT_FLOAT_EQ(measure("-network_latency_included", latency).first, base.first + 12);
+  }
+}
+
+// An input port without a delay and the read data of a memory launch with a clock, as the registers do. A latency of that
+// clock moves the launch and the capture.
+TEST(SdcClockLatency, AStartWithoutADelayLaunchesWithItsClock) {
+  Design d;
+  const auto clk = d.in("clk"), other = d.in("other");
+  d.cell("BUF", "tree");
+  d.wire(other, d.pin("tree", "A"));
+  const auto tree = d.pin("tree", "Y");
+  std::map<std::string, uint32_t> ends;
+  const auto sample = [&](const char* name, uint32_t start, uint32_t clock) {
+    d.cell("FF", name);
+    d.wire(clock, d.pin(name, "CLK"));
+    d.wire(start, d.pin(name, "D"));
+    ends[name] = d.pin(name, "D");
+  };
+  const auto word = [&](const char* name, uint32_t clock) { return d.netlist->pin(d.netlist->add_input_port(name, true, clock), 0u); };
+  sample("open", d.in("a"), clk);
+  sample("slewed", d.in("b"), clk);
+  sample("driven", d.in("c"), clk);
+  sample("near", word("near:out_1[0]", clk), clk);
+  sample("far", word("far:out_1[0]", tree), tree);
+  sample("unknown", word("unknown:out_1[0]", fast::no_index), clk);
+  d.netlist->finalize();
+  const auto slacks = [&](const std::string& latency) {
+    const auto c = d.read(R"(
+create_clock -name clk -period 100 [get_ports clk]
+create_clock -name other -period 100 [get_ports other]
+set_input_transition 20 [get_ports b]
+set_driving_cell -lib_cell INV [get_ports c]
+)" + latency);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    fast::Engine e(*d.netlist, c);
+    e.evaluate();
+    std::map<std::string, std::pair<float, float>> out;
+    for (const auto& [name, pin] : ends) {
+      out[name] = {e.endpoint_setup_slack(pin), e.hold_slack(pin)};
+    }
+    return out;
+  };
+  const auto plain = slacks("");
+  for (const char* latency : {"set_clock_latency 30 [get_clocks clk]", "set_clock_latency -source 30 [get_clocks clk]",
+                              "set_clock_latency 30 [get_clocks other]", "set_clock_latency 30 [all_clocks]"}) {
+    for (const auto& [name, slack] : slacks(latency)) {
+      EXPECT_NEAR(slack.first, plain.at(name).first, 1e-3) << name << " setup, " << latency;
+      EXPECT_NEAR(slack.second, plain.at(name).second, 1e-3) << name << " hold, " << latency;
+    }
+  }
+  // Setup launches with the late latency and hold with the early one.
+  for (const auto& [name, slack] : slacks("set_clock_latency -min 10 [all_clocks]\nset_clock_latency -max 30 [all_clocks]")) {
+    EXPECT_NEAR(slack.first, plain.at(name).first - 20, 1e-3) << name;
+    EXPECT_NEAR(slack.second, plain.at(name).second - 20, 1e-3) << name;
+  }
+}
+
+namespace {
+// Paths from a register, a port with a delay and a port without one (all launched by clock a) to a register, a port with a
+// delay and a port without one (captured by clock b), each to an end of its own.
+struct Deadlines : Design {
+  using Slacks = std::vector<std::array<float, 3>>;  // [start][end]
+  std::vector<std::array<uint32_t, 3>> ends;
+  Deadlines() {
+    const auto a = in("a"), b = in("b"), timed = in("timed"), open = in("open");
+    in("c");  // of a clock that has no part in these paths
+    cell("FF", "launch");
+    wire(a, pin("launch", "CLK"));
+    wire(timed, pin("launch", "D"));
+    for (const auto& [name, start] : {
+             std::pair{"r", pin("launch", "Q")},
+             std::pair{"t", timed},
+             std::pair{"o", open}
+    }) {
+      const auto flop = std::string(name) + "_ff";
+      cell("FF", flop.c_str());
+      wire(b, pin(flop.c_str(), "CLK"));
+      ends.push_back({pin(flop.c_str(), "D"), out((std::string(name) + "_timed").c_str()), out((std::string(name) + "_open").c_str())});
+      for (const auto end : ends.back()) {
+        wire(start, end);
+      }
+    }
+    netlist->finalize();
+  }
+  fast::Constraints constraints(const std::string& text) const {
+    return read(R"(
+create_clock -name a -period 1000 [get_ports a]
+create_clock -name b -period 1000 [get_ports b]
+set_input_delay 10 -clock a [get_ports timed]
+set_output_delay 10 -clock b [get_ports *_timed]
+)" + text);
+  }
+  Slacks slacks(const std::string& text) const {
+    const auto c = constraints(text);
+    EXPECT_TRUE(c.unsupported.empty()) << text << all(c.unsupported);
+    return slacks(c);
+  }
+  Slacks slacks(const fast::Constraints& c) const {
+    fast::Engine e(*netlist, c);
+    e.evaluate();
+    Slacks out;
+    for (const auto& row : ends) {
+      out.push_back({e.endpoint_setup_slack(row[0]), e.endpoint_setup_slack(row[1]), e.endpoint_setup_slack(row[2])});
+    }
+    return out;
+  }
+  // What a latency changes under a deadline, NaN at an end without a check.
+  Slacks change(const std::string& deadline, const std::string& latency) const {
+    const auto before = slacks(deadline);
+    auto after = slacks(latency + deadline);
+    for (size_t s = 0; s < after.size(); ++s) {
+      for (size_t e = 0; e < 3; ++e) {
+        after[s][e] -= before[s][e];
+      }
+    }
+    return after;
+  }
+  // The forms of -from and of -to, and the starts and ends that each one names.
+  struct Form {
+    const char* text;
+    std::array<bool, 3> named;
+  };
+  static constexpr std::array<Form, 4> from{
+      {{"-from [get_clocks a]", {true, true, false}},
+       {"-from [get_pins launch/CLK]", {true, false, false}},
+       {"-from [get_ports {timed open}]", {false, true, true}},
+       {"", {true, true, true}}}
+  };
+  static constexpr std::array<Form, 4> to{
+      {{"-to [get_clocks b]", {true, true, false}},
+       {"-to [get_pins *_ff/D]", {true, false, false}},
+       {"-to [get_ports {*_timed *_open}]", {false, true, true}},
+       {"", {true, true, true}}}
+  };
+};
+const std::string launch_latency = "set_clock_latency 30 [get_clocks a]\n", capture_latency = "set_clock_latency 30 [get_clocks b]\n";
+}  // namespace
+
+// A deadline counts the latency of the launch and of the capture. A port without a delay has neither: the latency that it
+// launches with otherwise is not part of the deadline.
+TEST(SdcClockLatency, ADeadlineCountsTheLatencyOfTheClocksOfThePath) {
+  Deadlines d;
+  for (const auto& from : Deadlines::from) {
+    for (const auto& to : Deadlines::to) {
+      if (!*from.text && !*to.text) {
+        continue;
+      }
+      const auto deadline = std::string("set_max_delay 300 ") + from.text + " " + to.text + "\n";
+      const auto launch = d.change(deadline, launch_latency), capture = d.change(deadline, capture_latency);
+      for (size_t s = 0; s < 3; ++s) {
+        for (size_t e = 0; e < 3; ++e) {
+          const bool covered = from.named[s] && to.named[e];
+          if (e == 2 && !covered) {
+            EXPECT_TRUE(std::isnan(launch[s][e])) << deadline << s << e;
+            continue;
+          }
+          EXPECT_NEAR(launch[s][e], covered && s == 2 ? 0 : -30, 1e-3) << deadline << "start " << s << ", end " << e;
+          EXPECT_NEAR(capture[s][e], e == 2 ? 0 : 30, 1e-3) << deadline << "start " << s << ", end " << e;
+        }
+      }
+    }
+  }
+}
+
+// With -ignore_clock_latency no latency moves a path of the deadline. The other paths keep theirs.
+TEST(SdcClockLatency, ADeadlineThatIgnoresTheLatencyOfItsClocks) {
+  Deadlines d;
+  for (const auto& from : Deadlines::from) {
+    for (const auto& to : Deadlines::to) {
+      if (!*from.text && !*to.text) {
+        continue;
+      }
+      const auto deadline = std::string("set_max_delay 300 -ignore_clock_latency ") + from.text + " " + to.text + "\n";
+      const auto launch = d.change(deadline, launch_latency), capture = d.change(deadline, capture_latency);
+      for (size_t s = 0; s < 3; ++s) {
+        for (size_t e = 0; e < 3; ++e) {
+          const bool covered = from.named[s] && to.named[e];
+          if (e == 2 && !covered) {
+            EXPECT_TRUE(std::isnan(launch[s][e])) << deadline << s << e;
+            continue;
+          }
+          EXPECT_NEAR(launch[s][e], covered ? 0 : -30, 1e-3) << deadline << "start " << s << ", end " << e;
+          EXPECT_NEAR(capture[s][e], covered ? 0 : 30, 1e-3) << deadline << "start " << s << ", end " << e;
+        }
+      }
+    }
+  }
+  // Of a deadline of each kind on one path the smaller rules, and the latency can decide which one that is.
+  const std::string counted = "set_max_delay 300 -from [get_clocks a] -to [get_clocks b]\n",
+                    ignoring = "set_max_delay 290 -ignore_clock_latency -from [get_clocks a] -to [get_clocks b]\n";
+  const auto plain = d.slacks(counted);
+  for (const auto& both : {counted + ignoring, ignoring + counted}) {
+    EXPECT_NEAR(d.slacks(both)[0][0], plain[0][0] - 10, 1e-3);
+    EXPECT_NEAR(d.slacks(launch_latency + both)[0][0], plain[0][0] - 30, 1e-3);
+    EXPECT_NEAR(d.slacks(capture_latency + both)[0][0], plain[0][0] - 10, 1e-3);
+  }
+  // The latency that a port delay already includes is not in its launch, so there is none to take out.
+  const std::string included = "set_input_delay 10 -clock a -network_latency_included [get_ports timed]\n";
+  EXPECT_NEAR(d.change(included + ignoring, launch_latency)[1][0], 0, 1e-3);
+  // A false path wins over a deadline of either kind.
+  EXPECT_EQ(d.slacks(launch_latency + ignoring + "set_false_path -from [get_clocks a] -to [get_clocks b]\n")[0][0], inf);
+}
+
+// What no relation between two clocks can take out of a check is listed, and the deadline counts the latency. Every path still
+// has its check, so this is no unsupported constraint, for which the flow stops.
+TEST(SdcClockLatency, ALatencyThatADeadlineCannotIgnoreIsListed) {
+  Deadlines d;
+  const char* flag = "-ignore_clock_latency";
+  const auto deadline = [](const std::string& rest) { return "set_max_delay 300 " + rest + "\n"; };
+  const std::string clocks = " -from [get_clocks a] -to [get_clocks b]", pins = " -to [get_pins *_ff/D]",
+                    third = "create_clock -name c -period 1000 [get_ports c]\n";
+  for (const auto& [what, rest] : {
+           std::pair<std::string, std::string>{     "set_propagated_clock [get_clocks a]\n",                                clocks},
+           {     "set_propagated_clock [get_clocks b]\n",                                clocks},
+           {     "set_propagated_clock [get_clocks b]\n",               " -from [get_clocks a]"},
+           {     "set_propagated_clock [get_clocks a]\n", " -from [get_pins launch/CLK]" + pins},
+           {     "set_propagated_clock [get_clocks b]\n",     " -from [get_ports timed]" + pins},
+           { "set_clock_latency 5 [get_pins r_ff/CLK]\n",                                clocks},
+           {"set_clock_latency -rise 5 [get_clocks b]\n",                                  pins}
+  }) {
+    const auto c = d.constraints(what + deadline(flag + rest) + deadline(flag + rest));
+    EXPECT_TRUE(listed(c.approximated, flag)) << what << rest;
+    EXPECT_EQ(c.approximated.size(), 1u) << all(c.approximated);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    const auto counted = d.constraints(what + deadline(rest));
+    EXPECT_TRUE(counted.unsupported.empty()) << all(counted.unsupported);
+    EXPECT_TRUE(counted.approximated.empty()) << all(counted.approximated);
+    EXPECT_EQ(d.slacks(c), d.slacks(counted)) << what << rest;
+  }
+  for (const auto& [what, rest] : {
+           std::pair<std::string, std::string>{third + "set_propagated_clock [get_clocks c]\n",                                            clocks},
+           {        "set_propagated_clock [get_clocks b]\n", " -from [get_ports timed] -to [get_ports t_open]"},
+           {   "set_clock_latency -rise 5 [get_clocks b]\n",                                            clocks}
+  }) {
+    const auto c = d.constraints(what + deadline(flag + rest));
+    EXPECT_TRUE(c.unsupported.empty()) << what << rest << all(c.unsupported);
+    EXPECT_TRUE(c.approximated.empty()) << what << rest << all(c.approximated);
+  }
+  // The flow propagates every clock once the tree is built.
+  EXPECT_TRUE(listed(fast::read_constraints("create_clock -name a -period 1000 [get_ports a]\n" + deadline(std::string(flag) + " -to [get_clocks a]"), {},
+                                            *d.netlist, &d, true)
+                         .approximated,
+                     flag));
+}
+
+namespace {
+// clk -> near -> far -> the generated clock g -> deep -> the generated clock h. A register on each clock, in a row from the
+// input to an output, and an output of g and of h.
+struct Generated : Design {
+  explicit Generated(const char* near = "INV") {
+    const auto clk = in("clk"), din = in("din"), q = out("q"), z = out("z");
+    for (const auto& [type, name] : {
+             std::pair{ near, "near"},
+             std::pair{"INV",  "far"},
+             std::pair{"BUF", "deep"}
+    }) {
+      cell(type, name);
+    }
+    for (const char* name : {"on_clk", "on_g", "on_h"}) {
+      cell("FF", name);
+    }
+    wire(clk, pin("near", "A"));
+    wire(pin("near", "Y"), pin("far", "A"));
+    wire(pin("far", "Y"), pin("deep", "A"));
+    wire(clk, pin("on_clk", "CLK"));
+    wire(pin("far", "Y"), pin("on_g", "CLK"));
+    wire(pin("deep", "Y"), pin("on_h", "CLK"));
+    wire(din, pin("on_clk", "D"));
+    wire(pin("on_clk", "Q"), pin("on_g", "D"));
+    wire(pin("on_g", "Q"), pin("on_h", "D"));
+    wire(pin("on_g", "Q"), q);
+    wire(pin("on_h", "Q"), z);
+    netlist->finalize();
+  }
+  std::unique_ptr<fast::Engine> timed(const std::string& latency) const {
+    const auto c = read(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+create_generated_clock -name g -source [get_ports clk] -divide_by 1 [get_pins far/Y]
+create_generated_clock -name h -source [get_pins far/Y] -master_clock g -divide_by 1 [get_pins deep/Y]
+set_propagated_clock [all_clocks]
+set_input_delay 10 -clock g [get_ports din]
+set_output_delay 10 -clock g [get_ports q]
+set_output_delay 10 -clock h [get_ports z]
+)" + latency);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    auto e = std::make_unique<fast::Engine>(*netlist, c);
+    e->evaluate();
+    return e;
+  }
+  void expect_alike(const fast::Engine& a, const fast::Engine& b, const std::string& what) const {
+    EXPECT_EQ(a.endpoint_pins().size(), 5u);
+    for (const auto pin : a.endpoint_pins()) {
+      EXPECT_NEAR(a.endpoint_setup_slack(pin), b.endpoint_setup_slack(pin), 1e-3) << what << " setup at pin " << pin;
+      EXPECT_NEAR(a.hold_slack(pin), b.hold_slack(pin), 1e-3) << what << " hold at pin " << pin;
+    }
+  }
+};
+}  // namespace
+
+// The source latency of a propagated generated clock is where the clock starts, for its registers as for its ports. The
+// path from its master gives the start of an edge without one, and the slew of all.
+TEST(SdcClockLatency, AGeneratedClockStartsAtItsOwnSourceLatency) {
+  Generated d;
+  const auto plain = d.timed(""), zero = d.timed("set_clock_latency -source 0 [get_clocks g]\n"),
+             later = d.timed("set_clock_latency -source 300 [get_clocks g]\n"), rising = d.timed("set_clock_latency -source -rise 300 [get_clocks g]\n");
+  const auto clock = d.pin("on_g", "CLK"), behind = d.pin("on_h", "CLK"), data = d.pin("on_g", "D");
+  for (const bool early : {false, true}) {
+    const auto insertion = plain->clock_edge(clock, 0, 0, early).arrival;
+    EXPECT_GT(insertion, 20);
+    EXPECT_FLOAT_EQ(zero->clock_edge(clock, 0, 0, early).arrival, 0);
+    EXPECT_FLOAT_EQ(later->clock_edge(clock, 0, 0, early).arrival, 300);
+    EXPECT_FLOAT_EQ(rising->clock_edge(clock, 0, 0, early).arrival, 300);
+    EXPECT_FLOAT_EQ(rising->clock_edge(clock, 0, 1, early).arrival, plain->clock_edge(clock, 0, 1, early).arrival);
+    EXPECT_FLOAT_EQ(later->clock_edge(clock, 0, 0, early).slew, plain->clock_edge(clock, 0, 0, early).slew);
+    // A clock made from g goes on from there.
+    EXPECT_NEAR(later->clock_edge(behind, 0, 0, early).arrival - plain->clock_edge(behind, 0, 0, early).arrival, 300 - insertion, 1e-3);
+    if (early) {
+      EXPECT_NEAR(later->endpoint_setup_slack(data) - plain->endpoint_setup_slack(data), 300 - insertion, 1e-3);
+    } else {
+      EXPECT_NEAR(later->hold_slack(data) - plain->hold_slack(data), insertion - 300, 1e-3);
+    }
+  }
+  const auto q = d.port("q");
+  EXPECT_NEAR(later->endpoint_setup_slack(q), zero->endpoint_setup_slack(q), 1e-3);
+  EXPECT_NEAR(later->hold_slack(q), zero->hold_slack(q), 1e-3);
+  // An edit of the path from the master keeps the start, like a design that has the other cell from the beginning.
+  later->resize_cell(d.cell("near"), d.types.find("INV2"));
+  later->evaluate_edits();
+  EXPECT_FLOAT_EQ(later->clock_edge(clock, 0, 0, false).arrival, 300);
+  const Generated other("INV2");
+  other.expect_alike(*later, *other.timed("set_clock_latency -source 300 [get_clocks g]\n"), "after the edit");
+}
+
+// A source latency of the master reaches the registers of a propagated generated clock with the clock itself. The ports that
+// name the generated clock have it too, so that a latency from which every clock derives changes nothing.
+TEST(SdcClockLatency, APortOfAGeneratedClockHasTheSourceLatencyOfTheMaster) {
+  Generated d;
+  const std::string master = "set_clock_latency -source 300 [get_clocks clk]\n", own = "set_clock_latency -source 100 [get_clocks g]\n";
+  d.expect_alike(*d.timed(master), *d.timed(""), "latency of the master");
+  // A latency of its own counts instead, also for the clocks made from it.
+  const auto both = d.timed(master + own), alone = d.timed(own);
+  for (const char* port : {"q", "z"}) {
+    EXPECT_NEAR(both->endpoint_setup_slack(d.port(port)), alone->endpoint_setup_slack(d.port(port)), 1e-3) << port;
+    EXPECT_NEAR(both->hold_slack(d.port(port)), alone->hold_slack(d.port(port)), 1e-3) << port;
+  }
+
+  // Both edges of a divided clock come from the rising edges of its master.
+  Design half;
+  const auto clk = half.in("clk"), up = half.out("up"), down = half.out("down");
+  half.cell("FF", "div");
+  half.cell("FF", "rising");
+  half.cell("NEGFF", "falling");
+  half.wire(clk, half.pin("div", "CLK"));
+  for (const auto& [name, port] : {
+           std::pair{ "rising",   up},
+           std::pair{"falling", down}
+  }) {
+    half.wire(half.pin("div", "Q"), half.pin(name, "CLK"));
+    half.wire(half.pin(name, "Q"), port);
+  }
+  half.netlist->finalize();
+  const auto slacks = [&](const std::string& latency) {
+    const auto c = half.read(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+create_generated_clock -name half -source [get_ports clk] -divide_by 2 [get_pins div/Q]
+set_propagated_clock [all_clocks]
+set_output_delay 10 -clock half [get_ports up]
+set_output_delay 10 -clock half -clock_fall [get_ports down]
+)" + latency);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    fast::Engine e(*half.netlist, c);
+    e.evaluate();
+    return std::array{e.endpoint_setup_slack(up), e.endpoint_setup_slack(down)};
+  };
+  const auto plain = slacks("");
+  for (const std::string edge : {"-rise", "-fall"}) {
+    const auto after = slacks("set_clock_latency -source " + edge + " 300 [get_clocks clk]\n");
+    EXPECT_NEAR(after[0], plain[0], 1e-3) << edge;
+    EXPECT_NEAR(after[1], plain[1], 1e-3) << edge;
+  }
+}
+
+// A register behind an inverter and one of the falling edge both work with the falling edge of their clock, so with its latency.
+TEST(SdcClockLatency, AnInvertedClockPathHasTheLatencyOfTheOtherEdge) {
+  Design d;
+  const auto clk = d.in("clk"), din = d.in("din");
+  d.cell("INV", "inv");
+  d.wire(clk, d.pin("inv", "A"));
+  for (const auto& [type, name] : {
+           std::pair{   "FF",   "direct"},
+           std::pair{   "FF", "inverted"},
+           std::pair{"NEGFF",  "falling"}
+  }) {
+    d.cell(type, name);
+    d.wire(name == std::string("inverted") ? d.pin("inv", "Y") : clk, d.pin(name, "CLK"));
+    d.wire(name == std::string("direct") ? din : d.pin("direct", "Q"), d.pin(name, "D"));
+  }
+  d.netlist->finalize();
+  const auto timed = [&](const std::string& text) {
+    const auto c = d.read("create_clock -name clk -period 1000 [get_ports clk]\nset_input_delay 0 -clock clk [get_ports din]\n" + text);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    auto e = std::make_unique<fast::Engine>(*d.netlist, c);
+    e->evaluate();
+    return e;
+  };
+  // The pin and the transition that triggers the register, and whether the clock falls then.
+  const std::array<std::tuple<const char*, unsigned, bool>, 3> registers{
+      {{"direct", 0, false}, {"inverted", 0, true}, {"falling", 1, true}}
+  };
+  for (const std::string base : {"", "set_propagated_clock [get_clocks clk]\n"}) {
+    const auto plain = timed(base);
+    for (const std::string kind : {"-source ", ""}) {
+      if (!base.empty() && kind.empty()) {
+        continue;  // a network latency makes the clock ideal
+      }
+      for (const bool fall : {false, true}) {
+        const auto latency = "set_clock_latency " + kind + (fall ? "-fall" : "-rise") + " 100 [get_clocks clk]\n";
+        const auto moved = timed(base + latency);
+        for (const auto& [name, t, falls] : registers) {
+          for (const bool early : {false, true}) {
+            const auto pin = d.pin(name, "CLK");
+            EXPECT_NEAR(moved->clock_edge(pin, 0, t, early).arrival - plain->clock_edge(pin, 0, t, early).arrival, falls == fall ? 100 : 0, 1e-3)
+                << name << " " << base << latency;
+          }
+        }
+        // Launched by the rising edge and captured by the falling one.
+        const auto data = d.pin("inverted", "D");
+        EXPECT_NEAR(moved->endpoint_setup_slack(data) - plain->endpoint_setup_slack(data), fall ? 100 : -100, 1e-3) << base << latency;
+        EXPECT_NEAR(moved->hold_slack(data) - plain->hold_slack(data), fall ? -100 : 100, 1e-3) << base << latency;
+      }
+    }
+  }
+  // The latency of a clock pin is that of its own transition. The source latency still follows the clock.
+  const auto pin = d.pin("inverted", "CLK");
+  const auto single = timed("set_clock_latency -source -fall 100 [get_clocks clk]\nset_clock_latency -rise 7 [get_pins inverted/CLK]\n");
+  EXPECT_FLOAT_EQ(single->clock_edge(pin, 0, 0, false).arrival, 107);
+}
+
+// A clock is ideal or propagated as the last of the two commands says.
+TEST(SdcClockLatency, ANetworkLatencyMakesAPropagatedClockIdeal) {
+  Design d;
+  const auto clk = d.in("clk"), a = d.in("a"), z = d.out("z");
+  d.cell("BUF", "tree");
+  d.cell("FF", "ff");
+  d.wire(clk, d.pin("tree", "A"));
+  d.wire(d.pin("tree", "Y"), d.pin("ff", "CLK"));
+  d.wire(a, d.pin("ff", "D"));
+  d.wire(d.pin("ff", "Q"), z);
+  d.netlist->finalize();
+  const std::string clocks
+      = "create_clock -name clk -period 100 [get_ports clk]\nset_input_delay 5 -clock clk [get_ports a]\n"
+        "set_output_delay 5 -clock clk [get_ports z]\n",
+      propagated = "set_propagated_clock [get_clocks clk]\n", latency = "set_clock_latency 30 [get_clocks clk]\n";
+  const auto slacks = [&](const std::string& text, bool built) {
+    const auto c = d.read(clocks + text);
+    EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+    EXPECT_EQ(c.clocks.at(0).propagated, built) << text;
+    fast::Engine e(*d.netlist, c);
+    e.evaluate();
+    const auto data = d.pin("ff", "D");
+    return std::array{e.endpoint_setup_slack(data), e.hold_slack(data), e.endpoint_setup_slack(z), e.hold_slack(z)};
+  };
+  const auto ideal = slacks("", false), last = slacks(propagated + latency, false);
+  for (size_t i = 0; i < ideal.size(); ++i) {
+    EXPECT_NEAR(last[i], ideal[i], 1e-3) << i;
+  }
+  slacks(latency + propagated, true);
+  slacks(propagated + "set_clock_latency -source 30 [get_clocks clk]\n", true);
 }
 
 // ---- the Tcl the constraint files are written in ----

@@ -223,7 +223,7 @@ generator of OpenRCX shows what each calibration table was made of, which decide
 <h3 id="tools-inspiration">Inspiration</h3>
 <p class="note">Tools we studied or compared against. Their code is not part of LiveHD.</p>
 <ul class="tools">
-<li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> — Elmore plus ramp-driver timing conventions for the native timer.</li>
+<li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> — Elmore plus ramp-driver timing conventions for the native timer, and the reference that its effective capacitance, early clock edges, default arcs and common-path credit were compared with pin by pin.</li>
 <li>The <a href="https://media.c3d2.de/mgoblin_media/media_entries/659/Liberty_User_Guides_and_Reference_Manual_Suite_Version_2017.06.pdf#page=222">Liberty Reference Manual</a>
 and OpenSTA’s <a href="https://github.com/The-OpenROAD-Project/OpenSTA/blob/master/search/CheckMinPulseWidths.cc">pulse width checks</a>
 and <a href="https://github.com/The-OpenROAD-Project/OpenSTA/blob/master/liberty/LibertyReader.cc">pin attributes</a>
@@ -557,9 +557,9 @@ LiveHD exchanges site-aligned strips and gives both workers complementary row ex
 <h4>Interconnect delay and timing analysis</h4>
 <ul class="refs">
 <li>W.C. Elmore. <em>The Transient Response of Damped Linear Networks with Particular Regard to Wideband Amplifiers.</em> J. Applied Physics 19(1), 1948; J. Rubinstein, P. Penfield, M. Horowitz. <em>Signal Delay in RC Tree Networks.</em> IEEE TCAD 2(3), 1983.<span class="use"><code>pass/place/rc_tree.cpp</code>, <code>pass/timing/wire.hpp</code>.</span></li>
-<li>P.R. O'Brien, T.L. Savarino. <em>Modeling the Driving-Point Characteristic of Resistive Interconnect for Accurate Delay Estimation.</em> ICCAD 1989.<span class="use">The π model in <code>rc_tree.hpp</code>.</span></li>
+<li>P.R. O'Brien, T.L. Savarino. <em>Modeling the Driving-Point Characteristic of Resistive Interconnect for Accurate Delay Estimation.</em> ICCAD 1989.<span class="use">The π model in <code>rc_tree.hpp</code> and <code>pass/timing/placed_wire.cpp</code>.</span></li>
 <li>J. Qian, S. Pullela, L. Pillage. <em>Modeling the "Effective Capacitance" for the RC Interconnect of CMOS Gates.</em> IEEE TCAD 13(12), 1994.<span class="use">Ceff in <code>pass/place/gate_waveform.cpp</code>.</span></li>
-<li>F. Dartu, N. Menezes, L.T. Pileggi. <em>Performance Computation for Precharacterized CMOS Gates with RC Loads.</em> IEEE TCAD 15(5), 1996.</li>
+<li>F. Dartu, N. Menezes, L.T. Pileggi. <em>Performance Computation for Precharacterized CMOS Gates with RC Loads.</em> IEEE TCAD 15(5), 1996.<span class="use">The ramp behind a resistance in <code>pass/place/gate_waveform.cpp</code> and <code>pass/timing/pi_response.cpp</code>.</span></li>
 <li>C.V. Kashyap, C.J. Alpert, F. Liu, A. Devgan. <em>Closed-Form Expressions for Extending Step Delay and Slew Metrics to Ramp Inputs for RC Trees.</em> IEEE TCAD 23(4), 2004.<span class="use">Slew from delay moments (<code>pass/timing</code>).</span></li>
 <li>R.B. Hitchcock, G.L. Smith, D.D. Cheng. <em>Timing Analysis of Computer Hardware.</em> IBM J. R&amp;D 26(1), 1982.<span class="use">Block-based STA in <code>pass/timing/engine.cpp</code>.</span></li>
 <li>T.-W. Huang, M.D.F. Wong. <em>OpenTimer: A High-Performance Timing Analysis Tool.</em> ICCAD 2015; T.-W. Huang, G. Guo, C.-X. Lin, M.D.F. Wong. <em>OpenTimer v2.</em> IEEE TCAD 41(4), 2022.<span class="use"><code>pass/opentimer</code>, <code>core/timing_whatif.hpp</code>.</span></li>

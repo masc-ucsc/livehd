@@ -22,6 +22,33 @@
 namespace livehd::placement {
 namespace {
 namespace gu = graph_util;
+TEST(ResizeAcceptance, RegroupPaysForDriveAndPreservesTiming) {
+  Timing_feedback before;
+  before.wns = 30;
+  before.tns = 0;
+  before.hold_wns = 10;
+  before.time_unit_ps = 1;
+  before.area = 100;
+  auto after = before;
+  EXPECT_FALSE(resize_accepts(before, after));
+  EXPECT_FALSE(resize_accepts(before, after, -.05));
+  EXPECT_TRUE(resize_accepts(before, after, .05));
+  after.violations = 1;
+  EXPECT_FALSE(resize_accepts(before, after, .05));
+  after = before;
+  after.area += 1;
+  EXPECT_TRUE(resize_accepts(before, after, .05));
+  EXPECT_FALSE(resize_accepts(before, after, .005));
+  after = before;
+  after.hold_wns = -1;
+  EXPECT_FALSE(resize_accepts(before, after, .05));
+  after = before;
+  after.wns = -1;
+  EXPECT_FALSE(resize_accepts(before, after, .05));
+  before.wns = -1;
+  EXPECT_FALSE(resize_accepts(before, after, .05));
+}
+
 // Small sky130 netlists with a controlled frame; every test runs the new engine
 // on the persistent what-if timer of one Physical_session.
 class Resize_engine : public ::testing::Test {
@@ -110,7 +137,10 @@ protected:
     for (unsigned i = 0; i < leaves; ++i) {
       output(i == 0 ? std::string("y") : "y" + std::to_string(i), i, gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root));
     }
-    auto initial = place(*graph, flat, options);
+    return stretch(x_right, flat, stretched);
+  }
+  Result stretch(int64_t x_right, hhds::GraphLibrary& first, hhds::GraphLibrary& final) {
+    auto initial = place(*graph, first, options);
     auto frame = initial.floorplan;
     const auto site = frame.rows.front().site;
     frame.rows.clear();
@@ -131,7 +161,7 @@ protected:
       t.y = 0;
     }
     options.previous = std::make_shared<physical::Floorplan>(frame);
-    auto placed = place(*graph, stretched, options);
+    auto placed = place(*graph, final, options);
     options.previous.reset();
     return placed;
   }
@@ -281,6 +311,48 @@ TEST_F(Resize_engine, LongFailingWireGetsRepeatersSeededOnTheCutEdge) {
     }
   }
   equivalent(result.placed);
+}
+
+TEST_F(Resize_engine, AFasterTechnologyGetsTheSameRepeaters) {
+  // Gates, wires and clock a hundred times faster. What a change has to gain is a share of the critical path delay, so every decision stays.
+  options.resistance_ohm_um = 20;
+  options.capacitance_ff_um = 1;
+  period_ns = 1.2;
+  std::ifstream input(options.liberty);
+  std::string library{std::istreambuf_iterator<char>(input), {}};
+  std::vector<std::map<std::string, std::string>> cells;  // name -> master
+  // Long enough to need multiple repeaters even with a legal single cut on a shorter wire.
+  constexpr int64_t far_end = 460000;
+  double baseline_ps = 0;
+  for (const bool fast : {false, true}) {
+    hhds::GraphLibrary first, final;
+    if (fast) {
+      const std::string unit = "time_unit : \"1ns\"";
+      library.replace(library.find(unit), unit.size(), "time_unit : \"10ps\"");
+      options.liberty = options.output_dir + "/fast.lib";
+      std::ofstream(options.liberty) << library;
+      options.resistance_ohm_um /= 100;
+      options.whatif = nullptr;
+      session.reset();
+    }
+    auto placed = fast ? stretch(far_end, first, final) : long_wires(1, far_end);
+    const auto before = timing(placed);
+    if (fast) {
+      EXPECT_NEAR(before.critical_path_ps() * 100, baseline_ps, 1);
+    } else {
+      baseline_ps = before.critical_path_ps();
+      ASSERT_GT(baseline_ps, 0);
+    }
+    ASSERT_LT(ps(before, before.wns), 0);
+    const auto result = resize_placed(std::move(placed), options, [&](const Result& r) { return timing(r); });
+    SCOPED_TRACE(result.report);
+    auto& masters = cells.emplace_back();
+    for (const auto& c : result.placed.floorplan.components) {
+      masters.emplace(c.name.str(), c.macro.str());
+    }
+    EXPECT_GT(count(result.placed, "__place_rebuffer"), 1u);
+  }
+  EXPECT_EQ(cells[0], cells[1]);
 }
 
 TEST_F(Resize_engine, ProvablyInfeasiblePathGetsNoBuffers) {
@@ -778,6 +850,17 @@ TEST_F(Resize_engine, OtherMastersBesideAnEstimatedMemory) {
   EXPECT_NEAR(now.wire_length_um, was.wire_length_um, 3);  // the driver is as far from the memory as before
 }
 
+// The options of a run with only this technology.
+Options options_with(const physical::Technology& tech) {
+  Options options;
+  options.liberty = std::string(std::getenv("TEST_TMPDIR")) + "/none.lib";
+  std::ofstream(options.liberty) << "library(none) {}\n";
+  auto technology = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
+  technology->lef = tech;
+  options.technology_cache = technology;
+  return options;
+}
+
 // A netlist without connections of its own: only the names and the masters of its cells count here, and the frame has the nets.
 class Edited_masters {
 public:
@@ -887,12 +970,7 @@ TEST(ReturnedMasters, FitTheFreeSitesAndTheGrowthAllowance) {
     auto& macro = f.tech.macros[name] = f.tech.macros.at("inv");
     macro.width = width;
   }
-  Options options;
-  options.liberty = std::string(std::getenv("TEST_TMPDIR")) + "/none.lib";
-  std::ofstream(options.liberty) << "library(none) {}\n";
-  auto technology = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
-  technology->lef = f.tech;
-  options.technology_cache = technology;
+  auto options = options_with(f.tech);
 
   Edited_masters n;
   auto& frame = n.placed.floorplan;
@@ -953,6 +1031,56 @@ TEST(ReturnedMasters, FitTheFreeSitesAndTheGrowthAllowance) {
                          return size_t{0};
                        }),
             Names{});
+}
+
+TEST(OtherMasters, LeaveACellOfTwoRowsOnItsSites) {
+  Legroute_test_frame f(40, 2);
+  for (const auto& [name, width, rows] : {
+           std::tuple{ "slim", .1, 1},
+           std::tuple{  "low", .2, 1},
+           std::tuple{"slim2", .1, 2},
+           std::tuple{ "tall", .2, 2},
+           std::tuple{"wide2", .4, 2}
+  }) {
+    auto& macro = f.tech.macros[name] = f.tech.macros.at("inv");
+    macro.width = width;
+    macro.height *= rows;
+  }
+  auto options = options_with(f.tech);
+  options.resistance_ohm_um = options.capacitance_ff_um = 1;
+  Edited_masters n;
+  auto& frame = n.placed.floorplan;
+  frame.dbu = f.fp.dbu;
+  frame.die = f.fp.die;
+  frame.rows = f.fp.rows;
+  const auto cell = [&](const std::string& name, const std::string& master, int64_t x) {
+    n.cell(name, master);
+    frame.components.back().place = f.fp.components[f.cell(master, x, 0)].place;
+  };
+  cell("left", "tall", 100);  // four sites, and three to the next cell
+  cell("right", "tall", 450);
+  cell("low", "low", 700);  // before the other cells of one row have their sites
+  hhds::GraphLibrary before;
+  n.placed.graph = copy_with_callees(before, *n.graph);
+  n.placed.parasitics = std::make_shared<physical::Parasitics>();
+  using Names = std::set<std::string>;
+  const auto back = [&](const std::string& other) {
+    return n.returned({"left", "right"}, [&](hhds::Graph& edited) { return return_misplaced_masters(n.placed, edited, options); }, other);
+  };
+  EXPECT_EQ(back("wide2"), Names{"left"});
+  EXPECT_EQ(back("slim2"), Names{});
+
+  auto library = std::make_shared<hhds::GraphLibrary>();
+  auto edited = copy_with_callees(*library, *n.placed.graph);
+  const auto slim = library->create_io("slim"), slim2 = library->create_io("slim2"), wide2 = library->create_io("wide2");
+  for (auto node : edited->body().nodes()) {
+    node.set_subnode(node.get_name() == "low" ? slim : node.get_name() == "left" ? slim2 : wide2);
+  }
+  const auto other = with_masters(n.placed, library, edited, options);
+  const auto& cells = other.floorplan.components;
+  EXPECT_EQ(std::pair(cells[0].place.x, cells[0].place.width), std::pair(int64_t{100}, int64_t{100}));
+  EXPECT_EQ(std::pair(cells[1].place.x, cells[1].place.width), std::pair(int64_t{450}, int64_t{400}));
+  EXPECT_EQ(std::pair(cells[2].place.x, cells[2].place.width), std::pair(int64_t{750}, int64_t{100}));  // keeps its center
 }
 
 TEST_F(Resize_engine, LegacyEngineStaysSelectable) {

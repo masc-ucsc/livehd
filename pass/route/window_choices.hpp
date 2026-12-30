@@ -9,7 +9,7 @@
 
 namespace livehd::routing {
 struct Window_choice {
-  std::vector<physical::Wire> wires;
+  Shared_list<physical::Wire> wires;
   Net_access access;
 };
 using Window_choices = std::map<size_t, std::vector<Window_choice>>;

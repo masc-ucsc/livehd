@@ -181,7 +181,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     }
     out.special_nets.push_back(std::move(net));
   }
-  const auto paths = [&](const std::string& net) -> std::vector<ph::Route_path>& { return out.special_nets.at(nets.at(net)).wires[0].paths; };
+  const auto paths = [&](const std::string& net) -> std::vector<ph::Route_path>& { return out.special_nets.at(nets.at(net)).wires.edit()[0].paths; };
   // Available internal stack metal is at least the default via landing-pad
   // size on that layer, without enlarging the actual generated via enclosure.
   std::map<std::string, std::array<int64_t, 2>> landing;

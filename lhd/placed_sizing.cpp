@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "core/json_util.hpp"
+#include "graph/attrs.hpp"
 #include "graph/graph_library_singleton.hpp"
 #include "pass/place/placement_technology.hpp"
 #include "pass/place/resize_engine.hpp"
@@ -38,13 +39,33 @@ std::shared_ptr<physical::Places> places_of(const physical::Floorplan& floorplan
   return places;
 }
 
-// The rule of the other placed resizers, except that a clock with slack to spare may give some of it for area. The sizer keeps
-// the timing window (synth.timing.window_percent) out of that.
-bool accepts(const placement::Timing_feedback& before, placement::Timing_feedback after) {
+// A change of reset branches can shorten wire without changing a single cell.
+// Compare the two estimated trees at the same stage, before virtual realization.
+double regroup_saving(const placement::Result& before, const placement::Result& after) {
+  if (!before.parasitics || !after.parasitics || before.parasitics->stage != after.parasitics->stage) {
+    return 0;
+  }
+  const auto length = [](const physical::Parasitics& rc) {
+    double total = 0;
+    for (const auto& net : rc.nets) {
+      total += net.wire_length_um;
+    }
+    return total;
+  };
+  const double old_wire = length(*before.parasitics), new_wire = length(*after.parasitics);
+  return old_wire > 0 && new_wire > 0 ? (old_wire - new_wire) / old_wire : 0;
+}
+
+// A clock with slack to spare may give some of it for area. For wire alone
+// only tolerate changes within the placement estimate's precision.
+bool accepts(const placement::Timing_feedback& before, placement::Timing_feedback after, double saved) {
   if (before.wns && after.wns && *before.wns >= 0 && *after.wns >= 0) {
+    if (*after.wns < *before.wns - kResizeSlip * before.clock_period) {
+      saved = 0;
+    }
     after.wns = std::max(*before.wns, *after.wns);
   }
-  return placement::resize_accepts(before, after);
+  return placement::resize_accepts(before, after, saved);
 }
 
 // The least setup and hold slack that they may leave.
@@ -146,19 +167,24 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
     const auto sized = tmap::size_design(*library, graph->get_name(), setup.timing, setup.cells, setup.sizing);
     const double unit = before.time_unit_ps;
     const double wns = before.wns.value_or(0), tns = before.tns.value_or(0);
-    const auto note = [&](double new_wns, double new_tns, bool keep, std::string_view rejected) {
+    const auto note = [&](const placement::Timing_feedback& after, double saved, bool keep, std::string_view rejected) {
       result.report += std::format(
           R"({}{{"step":"{}","round":{},"reset_loads":{},"reset_cells":{},"registers":{},"upsized":{},"downsized":{},"swapped":{},"hoisted":{},"removed":{},)"
           R"("wns_before_ps":{},"wns_sized_ps":{},"wns_after_ps":{},"tns_before_ps":{},"tns_sized_ps":{},"tns_after_ps":{},)"
+          R"("violations_before":{},"violations_after":{},"excess_before":{},"excess_after":{},"regroup_wire_saved_fraction":{},)"
+          R"("evaluated_area_before":{},"evaluated_area_after":{},)"
           R"("area_before":{},"area_after":{},"accepted":{},"rejected":"{}"}})",
           round ? "," : "[", setup.name, round, apart.size() - earlier.size(), centers.size(), sized.registers, sized.upsized, sized.downsized, sized.swapped,
-          sized.hoisted, sized.removed + sized.dissolved, wns * unit, sized.wns_after_ps, new_wns * unit, tns * unit, sized.tns_after_ps, new_tns * unit,
+          sized.hoisted, sized.removed + sized.dissolved, wns * unit, sized.wns_after_ps, after.wns.value_or(0) * unit, tns * unit, sized.tns_after_ps,
+          after.tns.value_or(0) * unit, before.violations, after.violations, before.electrical_excess, after.electrical_excess, saved, before.area, after.area,
           sized.area_before, sized.area_after, keep, json_util::escape(rejected));
     };
     const auto edits = sized.registers + sized.upsized + sized.downsized + sized.swapped + sized.hoisted + sized.removed + sized.dissolved;
     if (!edits && centers.empty()) {
       if (sized.reverted) {
-        note(wns, tns, false, given_back(sized));
+        note(before, 0, false, given_back(sized));
+      } else if (setup.finished && round == 0) {
+        note(before, 0, false, "no change after the final solve");
       }
       undo();
       break;
@@ -166,16 +192,18 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
     const auto directory = std::format("{}/{}_{}", options.output_dir, setup.name, round);
     std::filesystem::create_directories(directory);
     auto trial = placement::place_edited(placed, edit_options, *graph, evaluate, directory, directory + "/frame.def");
-    const bool keep = trial.rejected.empty() && accepts(before, trial.timing);
+    const double saved = !edits && trial.rejected.empty() ? regroup_saving(placed, trial.placed) : 0;
+    const bool keep = trial.rejected.empty() && accepts(before, trial.timing, saved);
     const double new_wns = trial.timing.wns.value_or(0), new_tns = trial.timing.tns.value_or(0);
-    note(new_wns, new_tns, keep, trial.rejected);
+    note(trial.timing, saved, keep, !keep && trial.rejected.empty() ? "no gain within timing and electrical limits" : trial.rejected);
     if (!keep) {
       undo();
       break;
     }
     const bool little = new_wns - wns < kPeriodGain * before.clock_period && new_tns - tns < kTotalGain * std::abs(tns);
-    result.owners.push_back(std::move(trial.owner));
     placed = std::move(trial.placed);
+    result.owners.clear();
+    result.owners.push_back(std::move(trial.owner));
     timing = std::move(trial.timing);
     if (little) {
       break;
@@ -201,6 +229,7 @@ static Placed_resize resize_in_place(const placement::Result& placed, const plac
   Placed_resize result{.trial = {}, .timing = before, .report = {}};
   auto library = std::make_shared<hhds::GraphLibrary>();
   auto graph = copy_with_callees(*library, *placed.graph);
+  graph->get_input_node().attr(attrs::placement_rc).del();  // the wires of the original, which an accepted trial does not have
   auto& timing = setup.timing;
   timing.wire.places = places_of(placed.floorplan);
   if (setup.virtual_trees) {
@@ -243,6 +272,7 @@ static Placed_resize resize_in_place(const placement::Result& placed, const plac
     note(before, sized.reverted ? given_back(sized) : idle);
     return result;
   }
+  returned = placement::return_misplaced_masters(placed, *graph, options);
   bool confined = !setup.check_route;  // no cell gets wider than the free sites around it allow
   const auto fund_and_fit = [&] {
     for (size_t back = 1; back != 0; returned += back) {  // what goes back for one reason can be one too many for the other

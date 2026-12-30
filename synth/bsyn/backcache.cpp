@@ -120,7 +120,7 @@ std::string describe(const Edit& edit, const tmap::Match_library& cells, bool si
   const auto& r = edit.request;
   std::ostringstream os;
   os << edit.transaction << ' ' << std::quoted(edit.module) << ' ' << std::quoted(edit.structure) << ' ' << r.variables << ' ' << r.truth << ' '
-     << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share;
+     << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share << ' ' << edit.reordered;
   for (auto word : r.high) {
     os << ' ' << word;
   }
@@ -176,7 +176,7 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   }
   // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
   // Nor may a run with another critical band: its edits fail the other run's acceptance and the replay is lost.
-  identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, xag::kXagSrcSalt, tmap::kTmapSrcSalt,
+  identity = std::format("bs7 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, xag::kXagSrcSalt, tmap::kTmapSrcSalt,
                          fnv1a64(inputs.liberty_text), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies,
                          options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
   if (options.match_window_percent > 0) {
@@ -184,7 +184,9 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   }
   identity += std::format(" exponent={}", options.delay_exponent);
   if (options.mode == Mode::cells) {
-    identity += std::format(" cells={}/{}/{}/{} fanout={}", options.cell_inputs, options.cell_gates, options.rounds, options.cell_trade, options.max_fanout);
+    identity += std::format(" cells={}/{}/{}/{}/{} fanout={} virtual={}/{}", options.cell_inputs, options.cell_gates, options.rounds, options.cell_trade,
+                            options.cell_batches, options.max_fanout, inputs.virtual_data_limits ? 1 + inputs.virtual_crossings : 0,
+                            static_cast<unsigned>(inputs.virtual_order));
   }
   // Finished modules include physical clock trees. Their caps and eligible masters can change
   // without changing any logic in the mapped module or even the contents of the Liberty file.
@@ -192,11 +194,21 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   for (const auto& master : inputs.wire.clock_buffers) {
     identity += std::format(" clock_buffer={:016x}", fnv1a64(master));
   }
+  identity += inputs.model.key();
   if (options.clock_balance) {
     identity += " clock_balance";
   }
   if (options.clock_priority) {
     identity += " clock_priority";
+  }
+  if (options.arrival_credit) {
+    identity += " arrival_credit";
+    for (const auto& [name, floor] : options.lent) {
+      identity += std::format(" lent={:016x}/{}/{}", fnv1a64(name), floor.setup_ps, floor.hold_ps);
+    }
+  }
+  if (options.local_sizing) {
+    identity += " local_sizing";
   }
   if (inputs.predict_gate_insertion) {
     identity += std::format(" predict_clock={}", inputs.clock_fanout);
@@ -278,7 +290,7 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
     Edit edit;
     auto& r = edit.request;
     if (!(line >> edit.transaction >> std::quoted(edit.module) >> std::quoted(edit.structure) >> r.variables >> r.truth >> edit.companion >> edit.upstream
-          >> edit.group >> edit.share)
+          >> edit.group >> edit.share >> edit.reordered)
         || !r.variables || r.variables > tmap::kMaxGatePins || edit.transaction > 100000
         || (!result.empty() && edit.transaction <= result.back().transaction)) {
       return {};

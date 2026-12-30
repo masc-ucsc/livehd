@@ -440,10 +440,10 @@ int main(int argc, char** argv) {
     unsigned_option("legroute_plan_timing_interval", plan.timing_interval);
     unsigned_option("legroute_plan_net_pops", plan.net_pops);
     number_option("legroute_plan_max_inflate", plan.max_inflate);
-    number_option("legroute_plan_max_degradation_ps", plan.max_degradation_ps);
+    number_option("legroute_plan_max_degradation_ps", plan.max_degradation.value);
     if (options.legroute) {
       if (!plan.rounds || !plan.iterations || plan.min_iterations > plan.iterations || !plan.net_pops || !std::isfinite(plan.max_inflate)
-          || plan.max_inflate <= 1 || !std::isfinite(plan.max_degradation_ps) || (plan.max_degradation_ps < 0 && plan.max_degradation_ps != -1)) {
+          || plan.max_inflate <= 1 || !std::isfinite(plan.max_degradation.value) || (plan.max_degradation.value < 0 && plan.max_degradation.value != -1)) {
         throw std::invalid_argument("legroute requires valid positive plan budgets and legroute_plan_max_inflate > 1");
       }
       options.placement_session = std::make_shared<pl::Placement_session>();

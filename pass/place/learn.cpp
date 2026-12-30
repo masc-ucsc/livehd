@@ -1,4 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <bit>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -7,6 +8,8 @@
 #include "core/job_manager.hpp"
 #include "core/worker_pool.hpp"
 #include "place_internal.hpp"
+#include "repair.hpp"
+#include "repair_internal.hpp"
 #include "work_budget.hpp"
 
 namespace livehd::placement {
@@ -68,6 +71,81 @@ void place_impl::Density_study::collect(const View& v, const Options& options, c
     }
   }
   groups = density_groups(colors, model.shared_nets());
+}
+
+// How hard a quick solve pushes the cells apart at its start, against the pull of the wires. A placement starts with a hundredth of
+// that pull: the wires draw all cells into one pile first, and most iterations go into taking the pile apart again.
+static constexpr double kQuickDensityWeight = 10;
+
+void place_impl::quick_solve(Options& o, int iterations) {
+  o.quick = true;
+  o.iterations = o.schedule_iterations = std::min(o.iterations, iterations);
+  o.io_iterations = std::min(o.io_iterations, o.iterations);
+  o.min_iterations = std::min(o.min_iterations, o.iterations);
+  o.post_density_factor = 0;
+  o.initial_density_weight = std::max(o.initial_density_weight, kQuickDensityWeight);
+  o.density_weight_seed.reset();
+  // The nets keep the weights that they come with. Timing the wires while they move costs more than the solve itself.
+  o.macro_timing_interval = 0;
+  // No macro has to find a place beside the generated memories and adders. Packed into blocks they would look like places without room.
+  o.ware_as_macro.clear();
+}
+
+// 32 bins are the coarsest grid that the solver takes.
+int place_impl::quick_bins(int iterations) { return int(std::bit_floor(unsigned(std::max(iterations, 64)) / 2)); }
+
+void place_impl::after_quick_solve(Options& o) {
+  // The quick solve shows where the cells belong, but it spread them fast. The wires alone draw them together again, around the macros or
+  // around the flops that a learned seed holds, so that the full solve spreads them with care. From the spread cells themselves it ends
+  // with longer wires.
+  o.quadratic_seed_handoff = true;
+  // The density starts as strong as the wires. The weight at the end of the quick solve belongs to its own density grid.
+  o.density_weight_seed.reset();
+  o.initial_density_weight = std::max(o.initial_density_weight, 1.);
+}
+
+// What a routable placement still shows in a check this early, as shares of the gcells with cells: legalization spreads the cells of a full
+// gcell into the ones around it, and the whole global route finds a way around the few tracks that a short one leaves over.
+static constexpr double kFullGcells = .05, kTracksOver = .01;
+
+place_impl::Route_lack place_impl::route_lack(const Legroute_plan_report& r) {
+  const auto beyond = [&](size_t count, double share) { return count - std::min(count, size_t(share * double(r.occupied_gcells))); };
+  return {beyond(r.overflow_tracks, kTracksOver), beyond(r.density_full_gcells, kFullGcells), 2 * r.density_full_gcells > r.occupied_gcells};
+}
+
+// Room for the cells and the wires comes first. Between two trials that have it, the setup deficit and the wires of the whole design decide.
+// Those say something only about solves that have spread their cells.
+bool place_impl::improves(const Trial& t, const Trial& base, const Options& o, double wire_margin, double slack_margin) {
+  if (!t.ready || !base.ready || (base.lack && !t.lack)) {
+    return false;
+  }
+  const bool bank = t.name == "bank";
+  if (bank && (!t.bank.valid || !base.bank.valid || !t.bank.channel || t.bank.tracks < t.bank.demand || t.bank.span_um >= base.bank.span_um)) {
+    return false;
+  }
+  if (t.failed != base.failed) {
+    return base.failed;
+  }
+  if (t.lack && base.lack && *t.lack != *base.lack) {
+    return *t.lack < *base.lack;
+  }
+  if (t.doubtful != base.doubtful) {
+    return base.doubtful;
+  }
+  if (!t.settled || !base.settled || t.slack.has_value() != base.slack.has_value() || (base.pressure && !t.pressure)) {
+    return false;
+  }
+  const double slack = t.slack.value_or(0), before = base.slack.value_or(0);
+  if (std::min(0., slack) < std::min(0., before) || t.wire > base.wire * 1.02 || (t.pressure && base.pressure && *t.pressure > *base.pressure)) {
+    return false;
+  }
+  const bool gain = slack > before + slack_margin;
+  const bool relieved
+      = (t.name == "color-density" || t.name == "chunk-density") && t.pressure && base.pressure && *base.pressure > 0 && *t.pressure < .95 * *base.pressure;
+  if (bank) {
+    return gain || relieved;
+  }
+  return o.arrangement_search_metric == "wns" ? gain : (gain && before < 0) || relieved || t.wire < base.wire * (1 - wire_margin);
 }
 
 namespace {
@@ -176,71 +254,12 @@ V channel_metrics(const Bank_metrics& m, Alloc& a) {
   return out;
 }
 
-struct Trial {
-  std::string name;
-  double wire = 0;
-  std::optional<double> slack, tns, pressure;
-  bool settled = false;
-  std::optional<Legroute_failure> route;
-  std::optional<ph::Floorplan> route_frame;
-  std::shared_ptr<const ph::Floorplan> seed;
-  std::shared_ptr<const std::string> chunk_plan;
-  Bank_metrics bank;
-  bool ready = false;
-};
-
-// One common comparison depth. A short maze search is evidence of pressure,
-// never a routing verdict. Setup deficit and whole-design wire guard a local win.
-bool improves(const Trial& t, const Trial& base, const Options& o, double wire_margin, double slack_margin) {
-  if (!t.ready || !base.ready || (base.pressure && !t.pressure) || (base.route && !t.route) || !t.settled || !base.settled
-      || t.slack.has_value() != base.slack.has_value()) {
-    return false;
-  }
-  const double slack = t.slack.value_or(0), before = base.slack.value_or(0);
-  if (std::min(0., slack) < std::min(0., before) || t.wire > base.wire * 1.02) {
-    return false;
-  }
-  const bool gain = slack > before + slack_margin;
-  bool relieved = false;
-  if (t.route && base.route) {
-    const auto pressure
-        = [](const auto& r) { return std::tuple{r.unrouted, r.overflow_tracks, r.hard_pin_full_gcells, r.pin_full_gcells, r.density_full_gcells}; };
-    if (t.route->failed != base.route->failed) {
-      if (t.route->failed) {
-        return false;
-      }
-      relieved = true;
-    } else if (pressure(*t.route) > pressure(*base.route)) {
-      return false;
-    }
-    relieved |= t.route->failed && pressure(*t.route) < pressure(*base.route);
-  } else if (t.pressure && base.pressure && *t.pressure > *base.pressure) {
-    return false;
-  }
-  if ((t.name == "color-density" || t.name == "chunk-density") && !base.route && t.pressure && base.pressure) {
-    relieved = *base.pressure > 0 && *t.pressure < .95 * *base.pressure;
-  }
-  if (t.name == "bank") {
-    return t.bank.valid && base.bank.valid && t.bank.channel && t.bank.tracks >= t.bank.demand && t.bank.span_um < base.bank.span_um && (gain || relieved);
-  }
-  return o.arrangement_search_metric == "wns" ? gain : (gain && before < 0) || relieved || t.wire < base.wire * (1 - wire_margin);
-}
-
-void apply_cell_choice(Options& o, const std::string& choice) {
-  if (choice == "no-quadratic") {
-    o.quadratic_seed_rounds = 0;
-  } else if (choice == "spread") {
-    o.initial_density_weight *= 2;
-  }
-}
-
+// A trial leaves nothing behind but its measurements. No router runs in it, and no step that only a finished placement needs.
 void bound(Options& o, int cap, const std::string& dir) {
   isolate_trial(o);
   o.learning_probe = true;
   limit_probe(o, o, cap);
   o.post_density_factor = 0;
-  // One STA on legalized cells. Keep the incoming net weights but avoid
-  // taking expensive intermediate timing snapshots on the trial path.
   o.macro_timing_interval = 0;
   o.legalize_timing_strength = 0;
   o.legalize_timing_corrections = 0;
@@ -248,7 +267,6 @@ void bound(Options& o, int cap, const std::string& dir) {
   o.allow_increase_area = false;
   o.legroute = false;
   o.satlegalize_options.route_grid = false;
-  o.legroute_options.margin_repeaters = false;
   o.boundarypins = {};
   o.output_dir = dir;
   fs::create_directories(dir);
@@ -339,14 +357,22 @@ Density_choices density_choices(const Density_study& study, std::span<const doub
   return choices;
 }
 
-// Only a measured, winning allocation may be replayed. Require the
-// per-color records and the winning trial to agree on every target.
+// The densities of the selected trial, whatever its kind: a later trial builds on the best one before it. Only a measured, winning allocation
+// may be replayed. Require the per-color records and that trial to agree on every target.
 std::optional<Densities> density_targets(const V& run) {
-  Densities result;
-  if (run["selected"] != "color-density" && run["selected"] != "chunk-density") {
-    return result;
+  const V* selected = nullptr;
+  for (const auto& t : run["trials"].GetArray()) {
+    if (t.IsObject() && t.HasMember("name") && t["name"] == run["selected"]) {
+      selected = &t;
+    }
   }
-  if (!run.HasMember("color_density") || !run["color_density"].IsArray()) {
+  Densities result;
+  if (!selected || !selected->HasMember("density_targets")) {
+    const bool lost = run["selected"] == "color-density" || run["selected"] == "chunk-density";
+    return lost ? std::nullopt : std::optional(result);
+  }
+  const auto& targets = (*selected)["density_targets"];
+  if (!targets.IsObject() || !run.HasMember("color_density") || !run["color_density"].IsArray()) {
     return std::nullopt;
   }
   for (const auto& item : run["color_density"].GetArray()) {
@@ -362,32 +388,38 @@ std::optional<Densities> density_targets(const V& run) {
       return std::nullopt;
     }
   }
-  for (const auto& t : run["trials"].GetArray()) {
-    if (t.IsObject() && t.HasMember("name") && t["name"] == run["selected"] && t.HasMember("density_targets") && t["density_targets"].IsObject()
-        && !result.empty() && t["density_targets"].MemberCount() == result.size()) {
-      for (auto& m : t["density_targets"].GetObject()) {
-        auto it = result.find(m.name.GetString());
-        if (it == result.end() || !m.value.IsNumber() || it->second != m.value.GetDouble()) {
-          return std::nullopt;
-        }
-      }
-      return result;
+  if (result.empty() || targets.MemberCount() != result.size()) {
+    return std::nullopt;
+  }
+  for (const auto& m : targets.GetObject()) {
+    const auto it = result.find(m.name.GetString());
+    if (it == result.end() || !m.value.IsNumber() || it->second != m.value.GetDouble()) {
+      return std::nullopt;
     }
   }
-  return std::nullopt;
+  return result;
 }
+
+using Failures = std::map<std::string, bool>;  // starts of this command whose placement failed. True: with these very options
 
 struct Advice {
   Densities prior_density;
   const V* prior = nullptr;
   std::set<std::string> preferred;
+  Failures failed;
 };
 
-// Only an exact match may supply coordinates. Matching local interfaces
-// alone can only reorder new measurements.
+void recall_failure(const Failures& failures, Trial& t) {
+  if (const auto it = failures.find(t.name); it != failures.end()) {
+    (it->second ? t.failed : t.doubtful) = true;
+  }
+}
+
+// Only an exact match may supply coordinates or repeat a trial. Matching
+// local interfaces alone can only reorder new measurements.
 Advice recall(const Learn_phase& phase, const V& runs) {
   Advice result;
-  auto& [prior_density, prior, preferred] = result;
+  auto& [prior_density, prior, preferred, failures] = result;
   for (const auto& run : runs.GetArray()) {
     if (!run.IsObject() || !run.HasMember("selected") || !run["selected"].IsString() || !run.HasMember("outcome") || !run["outcome"].IsObject()) {
       continue;
@@ -397,24 +429,40 @@ Advice recall(const Learn_phase& phase, const V& runs) {
       continue;
     }
     const auto& outcome = run["outcome"];
+    const bool stopped = outcome.HasMember("stopped");  // no placement came of it
     if (!run.HasMember("trials") || !run["trials"].IsArray()
         || !std::ranges::any_of(run["trials"].GetArray(),
                                 [&](const V& trial) {
                                   return trial.IsObject() && trial.HasMember("name") && trial["name"] == run["selected"] && !trial.HasMember("error")
                                          && trial.HasMember("hpwl_um") && trial["hpwl_um"].IsNumber() && trial["hpwl_um"].GetDouble() > 0;
                                 })
-        || !outcome.HasMember("candidate") || outcome["candidate"] != run["selected"] || !outcome.HasMember("hpwl_um") || !outcome["hpwl_um"].IsNumber()
-        || !run.HasMember("iterations") || !run["iterations"].IsInt() || run["iterations"].GetInt() < 1 || run["iterations"].GetInt() > 10000) {
+        || !outcome.HasMember("candidate") || outcome["candidate"] != run["selected"]
+        || (!stopped && (!outcome.HasMember("hpwl_um") || !outcome["hpwl_um"].IsNumber())) || !run.HasMember("iterations") || !run["iterations"].IsInt()
+        || run["iterations"].GetInt() < 1 || run["iterations"].GetInt() > 10000) {
       continue;
     }
     const auto targets = density_targets(run);
     if (!targets) {
       continue;
     }
-    const bool failed = outcome.HasMember("global_route") && outcome["global_route"].IsObject() && outcome["global_route"].HasMember("verdict")
-                        && outcome["global_route"]["verdict"] == "failed";
-    if (!phase.refresh && !phase.identity.empty() && run.HasMember("identity") && run["identity"] == phase.identity.c_str()) {
-      prior = !failed && run.HasMember("seed_def") && run["seed_def"].IsString() ? &run : nullptr;
+    const bool failed = stopped
+                        || (outcome.HasMember("global_route") && outcome["global_route"].IsObject() && outcome["global_route"].HasMember("verdict")
+                            && outcome["global_route"]["verdict"] == "failed");
+    const auto same
+        = [&](const char* key, const std::string& value) { return !phase.refresh && !value.empty() && run.HasMember(key) && run[key] == value.c_str(); };
+    const bool exact = same("identity", phase.identity);
+    if (exact) {
+      prior = !failed || (phase.restart && !stopped) ? &run : nullptr;
+    }
+    if (exact || same("command", phase.command)) {
+      // What the record of difficulties adds to the options of a failed run is an attempt to help it, not another command. A start that
+      // such an attempt has helped is as good as any other.
+      const std::string start = run["selected"].GetString();
+      if (failed) {
+        failures[start] |= exact;
+      } else if (const auto it = failures.find(start); it != failures.end() && !it->second) {
+        failures.erase(it);
+      }
     }
     if (!targets->empty()) {
       for (const auto& entry : run["color_density"].GetArray()) {
@@ -440,9 +488,11 @@ Advice recall(const Learn_phase& phase, const V& runs) {
 }
 
 // The last cell solve has already seen the candidate's macros and pins.
-// Save just its registered endpoints. Preserve only originally movable
-// hard macros, even when a trial temporarily fixed them for comparison.
-std::shared_ptr<const ph::Floorplan> capture_seed(const Options& o, const ph::Floorplan& frame, const std::vector<Macro_pose>& movable) {
+// Save its registered endpoints and the originally movable hard macros,
+// even when a trial temporarily fixed them for comparison. They stay while
+// the wires pull (FIXED). With `cells`, the other cells start from their
+// places as well (PLACED).
+std::shared_ptr<const ph::Floorplan> capture_seed(const Options& o, const ph::Floorplan& frame, const std::vector<Macro_pose>& movable, bool cells) {
   auto seed = std::make_shared<ph::Floorplan>();
   seed->design = frame.design;
   seed->die = frame.die;
@@ -462,9 +512,10 @@ std::shared_ptr<const ph::Floorplan> capture_seed(const Options& o, const ph::Fl
   for (const auto& c : frame.components) {
     const bool fixed = c.place.status == Status::FIXED || c.place.status == Status::LOCKED;
     const auto m = tech.macros.find(c.macro);
-    if (macros.contains(c.name) || (!fixed && (flops.contains(c.macro) || (m != tech.macros.end() && ph::hard_macro(m->second))))) {
+    const bool stays = macros.contains(c.name) || (!fixed && (flops.contains(c.macro) || (m != tech.macros.end() && ph::hard_macro(m->second))));
+    if (stays || (cells && !fixed)) {
       seed->components.push_back(c);
-      seed->components.back().place.status = Status::PLACED;
+      seed->components.back().place.status = stays ? Status::FIXED : Status::PLACED;
     }
   }
   return seed;
@@ -544,13 +595,14 @@ std::vector<Bank_plan> find_banks(const Options& o, const Result& macro, const p
   return plans;
 }
 
-V& start_record(const Learn_phase& phase, V& runs, Alloc& a, unsigned limit, const Bank_plan* bank) {
+V& start_record(const Learn_phase& phase, V& runs, Alloc& a, std::string_view kind, unsigned limit, const Bank_plan* bank = nullptr) {
   while (runs.Size() >= 8) {
     runs.Erase(runs.Begin());
   }
   runs.PushBack(V(rapidjson::kObjectType), a);
   auto& run = runs[runs.Size() - 1];
-  run.AddMember("identity", str(phase.identity, a), a).AddMember("limit", limit, a).AddMember("iterations", phase.iterations, a);
+  run.AddMember("identity", str(phase.identity, a), a).AddMember("command", str(phase.command, a), a).AddMember("kind", str(std::string(kind), a), a);
+  run.AddMember("limit", limit, a).AddMember("iterations", phase.iterations, a);
   run.AddMember("trials", V(rapidjson::kArrayType), a);
   if (!phase.macro_colors.empty()) {
     V colors(rapidjson::kObjectType);
@@ -596,6 +648,7 @@ void measure_timing(const Options& o, const Result& r, Trial& t, const Trial& co
   }
   if (timing.wns && std::isfinite(*timing.wns * timing.time_unit_ps)) {
     t.slack = *timing.wns * timing.time_unit_ps;
+    t.critical_path_ps = timing.critical_path_ps();
     record.AddMember("wns_ps", *t.slack, a);
     if (control.slack) {
       record.AddMember("delta_wns_ps", *t.slack - *control.slack, a);
@@ -639,102 +692,67 @@ bool record_allocation(const Trial& control, const Trial& trial, V& record, Allo
   return changed > 0;
 }
 
-void queue_route(Trial& t, Result& r) {
-  // Count physical instances after mapping, including every slice of a memory.
-  // Larger frames keep the demand estimate and pay for routing in production.
-  constexpr size_t component_limit = 30000;
-  if ((t.settled || t.name == "control") && t.name != "repeat" && r.floorplan.components.size() <= component_limit) {
-    t.route_frame = std::move(r.floorplan);
+// One short global route by the real capacities, with the repeaters that the long wires will need.
+void measure_route(const Options& o, const Result& r, hhds::Graph& source, Trial& t, V& record, Alloc& a) try {
+  auto check = o;
+  isolate_trial(check);
+  check.legroute_options.global_rounds = std::min(check.legroute_options.global_rounds, 2u);
+  if (!check.legroute_plan.net_pops || check.legroute_plan.net_pops > check.legroute_plan.route_net_pops) {
+    check.legroute_plan.net_pops = check.legroute_plan.route_net_pops;
   }
-}
-
-void measure_route(const Options& cells, Trial& t, V& record, Alloc& a) {
-  record.AddMember("net_pops_limit", cells.legroute_plan.net_pops, a).AddMember("route_rounds_limit", cells.legroute_options.global_rounds, a);
-  const auto gr = Clock::now();
-  t.route = legroute_failure(frame_verdict_plan(*t.route_frame, cells), false, "real");
-  const double seconds = elapsed(gr);
+  check.legroute_rescue_pops = 0;
+  check.legroute_options.rescue_pops = 0;
+  if (check.plan_global_buffers) {
+    check.legroute_options.buffer_drive = global_buffer_drive(check, r.graph ? *r.graph : source, &r.floorplan);
+  }
+  record.AddMember("net_pops_limit", check.legroute_plan.net_pops, a).AddMember("route_rounds_limit", check.legroute_options.global_rounds, a);
+  const auto begin = Clock::now();
+  const auto with_memories = detail::technology_of_memories(r, check);
+  const auto plan = frame_verdict_plan(r.floorplan, check, with_memories ? *with_memories : check.technology().lef);
+  t.lack = route_lack(plan);
   record["stage"].SetString("global_route");
-  record["seconds"].SetDouble(record["seconds"].GetDouble() + seconds);
   rapidjson::Document capacity;
-  capacity.Parse(t.route->json().c_str());
-  record.AddMember("capacity", V(capacity, a), a).AddMember("route_seconds", seconds, a);
+  capacity.Parse(legroute_failure(plan, false, "real").json().c_str());
+  record.AddMember("capacity", V(capacity, a), a).AddMember("occupied_gcells", uint64_t(plan.occupied_gcells), a);
+  record.AddMember("planned_buffers", uint64_t(plan.buffer_demand.planned), a);
+  record.AddMember("room", t.lack->none(), a).AddMember("route_seconds", elapsed(begin), a);
+} catch (const std::exception& e) {
+  record.AddMember("route_error", str(e.what(), a), a);
 }
 
-size_t select_trial(std::vector<Trial>& trials, const Options& o, double margin, double slack_margin, V& records, Alloc& a, Learn_watchdog& watchdog) {
-  // Wait for the repeat to establish both noise margins. The fixed bank must
-  // also beat the matched fixed replay at the common placement/demand depth.
-  auto& control = trials.front();
-  size_t best = 0;
-  const auto fixed = std::ranges::find(trials, "fixed", &Trial::name);
-  for (size_t i = 1; i < trials.size(); ++i) {
-    const auto& t = trials[i];
-    if (t.name != "repeat" && improves(t, control, o, margin, slack_margin)
-        && (t.name != "bank" || (fixed != trials.end() && improves(t, *fixed, o, margin, slack_margin))) && (!best || improves(t, trials[best], o, 0, 0))) {
-      best = i;
-    }
-  }
-  if (!control.ready || !control.route_frame || !trials[best].route_frame) {
-    return best;
-  }
-  // Bound the real-capacity check to the control and the strongest challenger.
-  // Recheck at equal depth so an unprobed runner-up cannot win by default.
-  auto cells = o;
-  isolate_trial(cells);
-  cells.legroute_options.global_rounds = std::min(cells.legroute_options.global_rounds, 2u);
-  if (!cells.legroute_plan.net_pops || cells.legroute_plan.net_pops > cells.legroute_plan.route_net_pops) {
-    cells.legroute_plan.net_pops = cells.legroute_plan.route_net_pops;
-  }
-  cells.legroute_rescue_pops = 0;
-  cells.legroute_options.rescue_pops = 0;
-  for (size_t i : {size_t{0}, best}) {
-    watchdog.stage("global routing " + trials[i].name);
-    auto& record = records[static_cast<rapidjson::SizeType>(i)];
-    try {
-      measure_route(cells, trials[i], record, a);
-    } catch (const std::exception& e) {
-      record.AddMember("route_error", str(e.what(), a), a);
-      return 0;
-    }
-    if (!best) {
-      break;
-    }
-  }
-  return best && improves(trials[best], control, o, margin, slack_margin) ? best : 0;
-}
-
+// The options of a trial of the last stage: global placement alone, with every cell where the wires and the density put it.
 void prepare_cells(Options& cells, int cap, const std::string& dir) {
   bound(cells, cap, dir);
-  // A short GP can still have substantial overlap. Use the native row
-  // legalizer here. The selected plan alone pays for terminal refinement.
+  quick_solve(cells, cap);
   cells.optimization_pending = true;
-  // The selected trial's pins stay fixed in production, which must find them on its own routing tracks.
-  cells.probe_lef_tracks = cells.route_handoff;
-  cells.route_handoff = cells.wished = false;
   cells.completed_stage = Placement_stage::final;
-  cells.legalize_cells = true;
   cells.handoff_taps = false;
+  if (cells.pg != "off" && cells.pg != "none" && cells.core_margin >= 0) {
+    // The grid keeps a site and a row free around a generated core. Without them the real placement has another core and drops the start.
+    cells.core_margin = std::max(cells.core_margin, 1. / cells.technology().lef.dbu);
+  }
   cells.pg = "off";
   cells.pg_channels.clear();
   cells.satlegalize = false;
 }
 
-void measure_cells(const Options& cells, int full_iterations, const Result& r, Trial& t, const Trial& control, const Bank_plan* bank, V& record, Alloc& a) {
+void measure_placement(const Options& cells, int full_iterations, const Result& r, Trial& t, const Trial& control, const Bank_plan* bank, V& record, Alloc& a) {
   t.wire = hpwl(r);
-  if (!r.cells_legal || t.wire <= 0) {
-    throw std::runtime_error("no legal placement measurement");
+  if (t.wire <= 0) {
+    throw std::runtime_error("no placement to measure");
   }
-  record["stage"].SetString("legalized");
+  record["stage"].SetString("placed");
   rapidjson::Document metrics;
   metrics.Parse(r.qor.c_str());
-  // Before density settles, native legalization can move most cells.
-  // A seed that spreads faster may still lose after the full solve.
+  // Piled cells have short wires. A trial that spreads its cells faster
+  // may still lose after the full solve.
   t.settled = cells.iterations >= full_iterations;
   if (metrics.HasMember("gp_overflow") && metrics["gp_overflow"].IsNumber()) {
     const double overflow = metrics["gp_overflow"].GetDouble();
     record.AddMember("gp_overflow", overflow, a);
     t.settled |= overflow <= 2 * cells.stop_overflow;
   }
-  record.AddMember("comparable", t.settled, a);
+  record.AddMember("comparable", t.settled, a).AddMember("density_bins", r.gp_bins, a);
   record.AddMember("hpwl_um", t.wire, a).AddMember("delta_hpwl_um", t.wire - control.wire, a);
   if (bank) {
     t.bank = bank->measure(cells.technology().lef, r.floorplan);
@@ -742,6 +760,172 @@ void measure_cells(const Options& cells, int full_iterations, const Result& r, T
     record.AddMember("demand", t.bank.demand, a).AddMember("tracks", t.bank.tracks, a);
     record.AddMember("access", channel_metrics(t.bank, a), a);
   }
+}
+
+// The estimated wire demand of a trial, and for the study of the color densities its share in every color.
+std::vector<double> measure_demand(const Options& o, const Result& r, const Density_study* study, Trial& t, V& record, Alloc& a) {
+  auto settings = o.area_fit;
+  settings.oracle = "rudy";
+  std::vector<double> pressure;
+  const auto demand = area_fit_route(o.technology().lef, r.floorplan, settings, o.legroute_options.route_layers, study ? &pressure : nullptr);
+  record.AddMember("peak_demand", demand.peak, a);
+  if (!demand.capacity_valid) {
+    return {};
+  }
+  t.pressure = demand.overflow;
+  record.AddMember("demand_overflow", *t.pressure, a);
+  return study ? color_pressure(*study, r.floorplan, pressure) : std::vector<double>{};
+}
+
+void record_pressure(const Density_study& study, const std::vector<double>& samples, V& record, Alloc& a) {
+  if (samples.empty()) {
+    throw std::runtime_error("density comparison lacks matching cell measurements");
+  }
+  V by_color(rapidjson::kObjectType);
+  for (const auto& group : study.groups) {
+    for (int i : group.colors) {
+      by_color.AddMember(str(study.colors[i].id, a), V(samples[i]), a);
+    }
+  }
+  record.AddMember("color_pressure", by_color, a);
+}
+
+// The targets of a density experiment, against the reservations of the control.
+void apply_density(Options& settings, const Densities& targets, const Trial& control, V& record, Alloc& a) {
+  settings.learned_density = targets;
+  settings.density_reference = control.chunk_plan;
+  V values(rapidjson::kObjectType);
+  for (const auto& [id, value] : targets) {
+    values.AddMember(str(id, a), V(value), a);
+  }
+  record.AddMember("density_targets", values, a);
+}
+
+void record_targets(const Densities& targets, V& run, Alloc& a) {
+  for (auto& entry : run["color_density"].GetArray()) {
+    if (auto it = targets.find(entry["id"].GetString()); it != targets.end()) {
+      entry.AddMember("target", it->second, a);
+    }
+  }
+}
+
+void record_chunk_trials(const std::string& report, V& run, Alloc& a) {
+  if (!fs::is_regular_file(report)) {
+    return;
+  }
+  if (const auto bytes = file_utils::read_file(report)) {
+    rapidjson::Document detail;
+    detail.Parse(bytes->c_str());
+    if (detail.IsObject() && detail.HasMember("chunks")) {
+      run.AddMember("chunk_trials", V(detail["chunks"], a), a);
+    }
+  }
+}
+
+// A placement that somebody has already begun, guided or restricted is not learning's to start.
+bool learnable(const hhds::Graph& source, const Options& o) {
+  if (!o.learn || o.learn->started || !o.full || o.timing_seed || o.retain_placement || o.analyze_colors_only || o.gui || o.gp_search.enabled
+      || o.native_gp_timing || o.area_fit.enabled || !o.chunk_manifest.empty() || o.output_dir.empty() || o.previous || o.keep_floorplan
+      || o.placement_area_resume || o.macro_mode != "none" || o.macro_seed != "free" || o.fixed_macro_poses || o.macro_replay_poses || !o.seed_file.empty()
+      || !o.macro_seed_state.empty() || !o.macro_start_swap.first.empty() || o.iterations <= 0 || o.macro_magnet.enabled || o.macro_anchor.enabled
+      || o.arrangement_search != "auto" || !o.arrangement_search_eval_iterations.empty()) {
+    return false;
+  }
+  return !o.metadata
+         || std::ranges::all_of(
+             std::array{"livehd.placement.hints", "livehd.placement.state", "livehd.placement.chunk_plan", "livehd.placement.chunk_guidance"},
+             [&](const char* key) { return o.metadata->select(key, source.get_name()).empty(); });
+}
+
+// What surrounds the trials: no hook, trace or journal takes them for steps of the placement.
+struct Exploring {
+  Explore_scope scope;
+  flow_trace::Stages stages{false};
+  flow_trace::Step step{"learn"};
+  Learn_watchdog watchdog;
+  explicit Exploring(const Options& o) : scope(o) {}
+};
+
+// A fresh directory also prevents an old macro_seed.json from making a
+// generator that produced nothing look successful.
+struct Scratch {
+  std::string directory;
+  explicit Scratch(const std::string& parent) {
+    fs::create_directories(parent);
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(parent, ec)) {
+      if (entry.path().filename().string().starts_with(".learn-")) {
+        fs::remove_all(entry.path(), ec);  // of a killed run
+      }
+    }
+    directory = parent + "/.learn-XXXXXX";
+    if (!::mkdtemp(directory.data())) {
+      directory.clear();
+      diag::warn("pass.place", "place-learn-scratch", "io").msg("cannot create trial directory in {}", parent).emit();
+    }
+  }
+  Scratch(const Scratch&) = delete;
+  Scratch& operator=(const Scratch&) = delete;
+  ~Scratch() {
+    if (!directory.empty()) {
+      std::error_code ec;
+      fs::remove_all(directory, ec);
+    }
+  }
+};
+
+// What sets a trial of the cells apart. The journal has it, so that a later run can repeat that trial alone.
+struct Recipe {
+  std::string name = "control";
+  int bins = 0;  // the finest density grid
+  uint32_t seed = 0;
+  Densities densities;
+
+  void apply(Options& o) const {
+    o.bin_max = bins;
+    o.seed = seed;
+  }
+  void write(V& record, Alloc& a) const { record.AddMember("finest_bins", bins, a).AddMember("seed", seed, a); }
+};
+
+// The trials of `run` that lead to its selected one again: the reservations of a density experiment start from those of the control.
+std::vector<Recipe> repeat(const V* run) {
+  std::vector<Recipe> result;
+  if (!run || !run->HasMember("kind") || (*run)["kind"] != "cells") {
+    return result;
+  }
+  const auto densities = density_targets(*run);
+  for (const auto& trial : (*run)["trials"].GetArray()) {
+    if (!trial.IsObject() || !trial.HasMember("name") || (trial["name"] != (*run)["selected"] && (!densities || densities->empty() || !result.empty()))) {
+      continue;
+    }
+    if (!trial.HasMember("finest_bins") || !trial["finest_bins"].IsInt() || trial["finest_bins"].GetInt() < 1 || !trial.HasMember("seed")
+        || !trial["seed"].IsUint()) {
+      return {};
+    }
+    result.push_back({trial["name"].GetString(), trial["finest_bins"].GetInt(), trial["seed"].GetUint(), {}});
+    if (trial["name"] == (*run)["selected"]) {
+      result.back().densities = *densities;
+      return result;
+    }
+  }
+  return {};
+}
+
+// What became of the start that the last run in the journal selected.
+void record_outcome(Learn_phase& phase, const std::function<void(V&, Alloc&)>& fill) {
+  if (phase.journal.empty()) {
+    return;
+  }
+  rapidjson::Document doc;
+  doc.Parse<rapidjson::kParseFullPrecisionFlag>(phase.journal.c_str());
+  auto& a = doc.GetAllocator();
+  auto& runs = doc["runs"];
+  V out(rapidjson::kObjectType);
+  fill(out, a);
+  out.AddMember("candidate", str(phase.selected, a), a);
+  runs[runs.Size() - 1].AddMember("outcome", out, a);
+  save(phase, doc);
 }
 
 }  // namespace
@@ -769,57 +953,267 @@ bool Learn_phase::deepen(size_t components, size_t macros, size_t pairs) {
   return true;
 }
 
+void Learn_phase::stopped(std::string_view reason) {
+  if (std::exchange(pending, false)) {
+    record_outcome(*this, [&](V& out, Alloc& a) { out.AddMember("stopped", str(std::string(reason), a), a); });
+  }
+}
+
 void Learn_phase::observe(const Result& placed, const ph::Technology& tech) {
   pending = false;
-  if (journal.empty()) {
-    return;
-  }
-  rapidjson::Document doc, q;
-  doc.Parse<rapidjson::kParseFullPrecisionFlag>(journal.c_str());
+  rapidjson::Document q;
   q.Parse(placed.qor.c_str());
   if (!q.IsObject() || !q.HasMember("hpwl_um")) {
     return;
   }
-  auto& a = doc.GetAllocator();
-  auto& run = doc["runs"][doc["runs"].Size() - 1];
-  V out(rapidjson::kObjectType);
-  for (auto key : {"hpwl_um", "die_area_um2", "cells_legalized", "legal"}) {
-    if (q.HasMember(key)) {
-      out.AddMember(str(key, a), V(q[key], a), a);
-    }
-  }
-  if (q.HasMember("global_route") && q["global_route"].IsObject()) {
-    const auto& measured = q["global_route"];
-    V summary(rapidjson::kObjectType);
-    for (auto key : {"wns_ps", "tns_ps", "hold_wns_ps", "verdict", "capacity", "reason", "congestion_is_estimate"}) {
-      if (measured.HasMember(key)) {
-        summary.AddMember(str(key, a), V(measured[key], a), a);
+  record_outcome(*this, [&](V& out, Alloc& a) {
+    for (auto key : {"hpwl_um", "die_area_um2", "cells_legalized", "legal"}) {
+      if (q.HasMember(key)) {
+        out.AddMember(str(key, a), V(q[key], a), a);
       }
     }
-    out.AddMember("global_route", summary, a);
-  }
-  if (auto actual = poses(tech, placed.floorplan, false); !actual.empty()) {
-    out.AddMember("macros", positions(actual, a), a);
-  }
-  out.AddMember("candidate", str(selected, a), a);
-  run.AddMember("outcome", out, a);
-  save(*this, doc);
+    if (q.HasMember("global_route") && q["global_route"].IsObject()) {
+      const auto& measured = q["global_route"];
+      V summary(rapidjson::kObjectType);
+      for (auto key : {"wns_ps", "tns_ps", "hold_wns_ps", "verdict", "capacity", "reason", "congestion_is_estimate"}) {
+        if (measured.HasMember(key)) {
+          summary.AddMember(str(key, a), V(measured[key], a), a);
+        }
+      }
+      out.AddMember("global_route", summary, a);
+    }
+    if (auto actual = poses(tech, placed.floorplan, false); !actual.empty()) {
+      out.AddMember("macros", positions(actual, a), a);
+    }
+  });
 }
 
-bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_input& final_input) {
-  if (!o.learn || o.learn->started || !o.full || (!final_input && !o.final_cells && !o.cell_stage) || o.timing_seed || o.retain_placement
-      || o.analyze_colors_only || o.gui || o.gp_search.enabled || o.native_gp_timing || o.area_fit.enabled || !o.chunk_manifest.empty() || o.output_dir.empty()
-      || o.previous || o.keep_floorplan || o.restart_seed || o.placement_area_resume || o.macro_mode != "none" || o.macro_seed != "free" || o.fixed_macro_poses
-      || o.macro_replay_poses || !o.seed_file.empty() || !o.macro_seed_state.empty() || !o.macro_start_swap.first.empty() || o.iterations <= 0
-      || o.macro_magnet.enabled || o.macro_anchor.enabled || o.arrangement_search != "auto" || !o.arrangement_search_eval_iterations.empty()) {
+// The last solve of the cells comes after a quick solve of them in which a router finds room. Every trial is such a solve. Most designs need
+// one. Another follows only while none before it has room.
+bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro) {
+  if (!learnable(source, o) || (!macro && ((!o.final_cells && !o.cell_stage) || o.restart_seed))) {
     return false;
   }
-  if (o.metadata) {
-    for (const auto* key : {"livehd.placement.hints", "livehd.placement.state", "livehd.placement.chunk_plan", "livehd.placement.chunk_guidance"}) {
-      if (!o.metadata->select(key, source.get_name()).empty()) {
-        return false;
+  auto& phase = *o.learn;
+  if (phase.restore) {
+    phase.started = phase.reused = true;
+    install_seed(o, phase);
+    if (!phase.seed) {
+      return false;  // the first run took the ordinary flow
+    }
+    after_quick_solve(o);
+    return true;
+  }
+  if (!phase.force && !phase.refresh && o.iterations < 40) {
+    return false;
+  }
+  const auto start = Clock::now();
+  auto doc = history(phase);
+  auto& runs = doc["runs"];
+  auto& a = doc.GetAllocator();
+  auto [prior_density, prior, preferred, failures] = recall(phase, runs);
+  auto recipes = repeat(prior);
+  const bool reuse = !recipes.empty();
+  const int cap = reuse ? (*prior)["iterations"].GetInt() : phase.iterations;
+  // The chunks compared as many starts as the recorded run allowed.
+  const unsigned chunk_trials = reuse && prior->HasMember("limit") && (*prior)["limit"].IsUint() ? (*prior)["limit"].GetUint() : phase.trials;
+  const int bins = std::min(o.bin_max, quick_bins(std::min(o.iterations, cap)));
+  if (!reuse) {
+    recipes.push_back({"control", bins, o.seed, {}});
+  }
+  const Scratch scratch(o.output_dir);
+  if (scratch.directory.empty()) {
+    return false;
+  }
+  // An explicit density experiment compares its trials whether or not the control has room.
+  const bool experiment = phase.color_density == "local" || phase.color_density == "replan";
+  const auto study = o.fp_chunks && phase.color_density != "off" ? std::make_shared<Density_study>() : nullptr;
+  if (study) {
+    study->in_reservations = experiment;
+  }
+  auto& run = start_record(phase, runs, a, "cells", phase.trials);
+  const auto keep_journal = [&] {
+    if (!reuse) {
+      save(phase, doc);
+    }
+  };
+  // The macro stage itself is the first trial of a design with fixed macros. It belongs to the placement, with every callback, and what it
+  // throws is the caller's.
+  std::optional<Exploring> exploring;
+  if (!macro) {
+    exploring.emplace(o);
+  }
+  struct Start {
+    std::unique_ptr<hhds::GraphLibrary> library = std::make_unique<hhds::GraphLibrary>();
+    Result placed;  // points into the library
+  } kept;
+  std::vector<Trial> trials;
+  size_t best = 0;
+  const double margin = o.arrangement_search_margin_pct / 100;
+  double slack_margin = 0;  // ps, of the critical path of the first trial
+  for (size_t next = 0; next < recipes.size() && (reuse || next < phase.trials); ++next) {
+    auto recipe = recipes[next];
+    if (next && !reuse) {
+      if (!trials[best].improvable() && !(experiment && !recipe.densities.empty())) {
+        break;
+      }
+      // It changes the best trial so far.
+      recipe.bins = std::max(recipe.bins, recipes[best].bins);
+      if (recipe.densities.empty()) {
+        recipe.densities = recipes[best].densities;
+      }
+      recipes[next] = recipe;
+    }
+    const bool density = !recipe.densities.empty();
+    const auto begin = Clock::now();
+    const bool stage = macro && !next;
+    trials.push_back({recipe.name});
+    auto& t = trials.back();
+    recall_failure(failures, t);
+    run["trials"].PushBack(V(rapidjson::kObjectType), a);
+    auto& record = run["trials"][run["trials"].Size() - 1];
+    record.AddMember("name", str(recipe.name, a), a).AddMember("stage", "started", a);
+    recipe.write(record, a);
+    auto settings = o;
+    const auto dir = stage ? o.output_dir : scratch.directory + "/" + recipe.name;
+    if (stage) {
+      quick_solve(settings, cap);
+    } else {
+      exploring->watchdog.stage(std::format("trial {}/{} ({})", next + 1, phase.trials, recipe.name));
+      keep_journal();
+      if (macro) {
+        bound(settings, cap, dir);
+        quick_solve(settings, cap);
+      } else {
+        prepare_cells(settings, cap, dir);
+        if (!experiment) {
+          settings.arrangement_search_evaluate = {};  // nothing compares the timing of these trials
+        }
       }
     }
+    recipe.apply(settings);
+    settings.density_study = study;
+    settings.chunk_learn_trials = chunk_trials;
+    Start current;
+    const auto solve = [&] {
+      bool notify = false;
+      record.AddMember("gp_limit", settings.iterations, a);
+      current.placed = macro ? macro->solve(*current.library, settings) : place_single_frame(source, *current.library, settings, {}, notify);
+      record.AddMember("cell_seconds", elapsed(begin), a);
+    };
+    if (stage) {
+      solve();
+      exploring.emplace(o);
+    }
+    try {
+      if (!stage) {
+        if (density) {
+          apply_density(settings, recipe.densities, trials.front(), record, a);
+        }
+        solve();
+      }
+      const auto& placed = current.placed;
+      measure_placement(settings, o.iterations, placed, t, trials.front(), nullptr, record, a);
+      t.chunk_plan = placed.accepted_chunk_plan;
+      if (density && !record_allocation(trials.front(), t, record, a)) {
+        throw std::runtime_error("density transfer left all color seed windows unchanged");
+      }
+      if (experiment && o.arrangement_search_evaluate && placed.parasitics) {
+        measure_timing(o, placed, t, trials.front(), record, a);
+      }
+      if (!reuse && o.legroute) {
+        exploring->watchdog.stage("global routing " + recipe.name);
+        measure_route(o, placed, source, t, record, a);
+      }
+      t.ready = true;
+      const bool sample = !reuse && study && !study->groups.empty() && (next ? density : experiment || t.lacks_room());
+      const auto samples = sample ? measure_demand(o, placed, study.get(), t, record, a) : std::vector<double>{};
+      if (sample && density) {
+        record_pressure(*study, samples, record, a);
+      }
+      if (!next && !reuse) {
+        // What else may make room: a density grid that sees narrower gaps, which helps most, other densities for the colors, and another seed
+        // for the places of the fillers. An explicit density experiment goes first.
+        std::vector<Recipe> others;
+        if (!samples.empty()) {
+          for (const auto& [name, densities] : density_choices(*study, samples, prior_density, phase.color_density, run, a)) {
+            others.push_back({name, bins, o.seed, densities});
+          }
+        }
+        if (o.bin_max > bins && placed.gp_bins == bins) {
+          others.insert(experiment ? others.end() : others.begin(), {"fine", std::min(o.bin_max, 2 * bins), o.seed, {}});
+        }
+        if (phase.repeat_seed && placed.gp_fillers) {
+          others.push_back({"reseed", bins, o.seed + 1, {}});
+        }
+        recipes.insert(recipes.end(), others.begin(), others.end());
+      }
+    } catch (const std::exception& e) {
+      record.AddMember("error", str(e.what(), a), a);
+    }
+    if (!next) {
+      record_chunk_trials(dir + "/chunk_refinement.json", run, a);
+    }
+    record.AddMember("seconds", elapsed(begin), a);
+    slack_margin = o.arrangement_search_margin.ps(trials.front().critical_path_ps);
+    if (!next || improves(t, trials[best], o, margin, slack_margin) || (reuse && t.ready)) {
+      best = next;
+      std::swap(kept, current);
+    }
+    keep_journal();
+    if (!trials.front().ready) {
+      break;
+    }
+  }
+  const auto& selected = trials[best];
+  phase.started = true;
+  phase.selected = selected.name;
+  phase.attempted = trials.size();
+  phase.reused = reuse;
+  if (!macro && !selected.ready) {
+    diag::warn("pass.place", "place-learn-control", "progress").msg("skipping an unusable trial placement").emit();
+    return false;
+  }
+  if (selected.lacks_room()) {
+    diag::warn("pass.place", "place-learn-room", "unsupported")
+        .msg(
+            "none of {} trial placements has room for its wires and cells; the placement goes on with the best one ({}), which lacks {} tracks and space in {} gcells{}",
+            trials.size(), selected.name, selected.lack ? selected.lack->tracks : 0, selected.lack ? selected.lack->gcells : 0,
+            selected.failed || selected.doubtful ? ", and an earlier run failed from it" : "")
+        .hint("a larger core, a lower density target or wider channels between the macros give it more room")
+        .emit();
+  }
+  if (macro) {
+    if (best) {
+      promote_arrangement(o.output_dir, scratch.directory + "/" + selected.name, scratch.directory + "/control");
+    }
+    macro->library = std::move(kept.library);
+    macro->placed = std::move(kept.placed);
+  } else {
+    phase.seed = capture_seed(o, kept.placed.floorplan, {}, true);
+    phase.chunk_plan = selected.chunk_plan;
+    phase.density_targets = recipes[best].densities;
+    install_seed(o, phase);
+    after_quick_solve(o);
+    run.AddMember("seed_components", uint64_t(phase.seed->components.size()), a).AddMember("fixed_ios", uint64_t(phase.seed->terminals.size()), a);
+  }
+  if (!reuse && !recipes[best].densities.empty()) {
+    record_targets(recipes[best].densities, run, a);
+  }
+  run.AddMember("selected", str(phase.selected, a), a).AddMember("seconds", elapsed(start), a);
+  phase.pending = !reuse;
+  keep_journal();
+  diag::stat("pass.place", "place-learn", "progress")
+      .msg("placement learning: {} trials in {:.2f} s, the cells start from {}", trials.size(), elapsed(start), phase.selected)
+      .emit();
+  return true;
+}
+
+// The arrangement of movable macros. Each trial solves the macro stage and then the cells around its macros. The production macro stage starts
+// from the macros, flops and pins of the best one.
+bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input& final_input) {
+  if (!learnable(source, o) || o.restart_seed) {
+    return false;
   }
   auto& phase = *o.learn;
   const auto start = Clock::now();
@@ -832,42 +1226,31 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
   auto doc = history(phase);
   auto& runs = doc["runs"];
   auto& a = doc.GetAllocator();
-  const auto [prior_density, prior, preferred] = recall(phase, runs);
-  if (prior && recall_seed(o, phase, *prior)) {
+  const auto [prior_density, prior, preferred, failures] = recall(phase, runs);
+  if (prior && prior->HasMember("seed_def") && (*prior)["seed_def"].IsString() && recall_seed(o, phase, *prior)) {
     phase.started = phase.reused = true;
     return true;
   }
   if (!phase.force && !phase.refresh && o.iterations < 40) {
     return false;
   }
-  Learn_watchdog watchdog;
-  // A fresh directory also prevents an old macro_seed.json from making a
-  // generator that produced nothing look successful.
-  struct Scratch {
-    std::string directory;
-    ~Scratch() {
-      std::error_code ec;
-      fs::remove_all(directory, ec);
-    }
-  };
-  fs::create_directories(o.output_dir);
-  auto temp = o.output_dir + "/.learn-XXXXXX";
-  if (!::mkdtemp(temp.data())) {
-    diag::warn("pass.place", "place-learn-scratch", "io").msg("cannot create trial directory in {}", o.output_dir).emit();
+  const Scratch scratch(o.output_dir);
+  if (scratch.directory.empty()) {
     return false;
   }
-  const Scratch scratch_dir{temp};
-  const auto& root = scratch_dir.directory;
-  Explore_scope scope(o);
-  const flow_trace::Stages stages(false);
-  const flow_trace::Step step("learn");
+  const auto& root = scratch.directory;
+  Exploring exploring(o);
+  auto& watchdog = exploring.watchdog;
   hhds::GraphLibrary control_library;
-  std::optional<Result> macro;
   const bool study_density = o.fp_chunks && phase.color_density != "off" && !phase.generators_only;
   auto study = study_density ? std::make_shared<Density_study>() : nullptr;
+  if (study) {
+    study->in_reservations = true;
+  }
   Density_choices density_trials;
+  std::optional<Result> macro;
   double control_seconds = 0;
-  if (final_input) {
+  {
     const auto begin = Clock::now();
     auto settings = o;
     bound(settings, phase.iterations, root + "/control");
@@ -886,51 +1269,39 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
       return false;  // Nothing was compared. The caller may still search arrangements.
     }
   }
-  const auto free_poses = macro ? poses(tech, macro->floorplan, true) : std::vector<Macro_pose>{};
-  if (macro && free_poses.empty()) {
+  const auto free_poses = poses(tech, macro->floorplan, true);
+  if (free_poses.empty()) {
     return false;
   }
-  const auto size = macro ? macro->floorplan.components.size() : source.grouped_hierarchy().size_hint();
-  const bool large = size >= Learn_phase::large_frame;
-  const auto macro_limit = macro_cap(o, phase.iterations);
-  std::vector<std::string> names{"control"};
-  std::vector<Bank_plan> plans;
-  std::vector<Macro_pose> movable;
-  if (macro && !phase.macro_comparison && (!study || study->groups.empty())) {
+  if (!phase.macro_comparison && (!study || study->groups.empty())) {
     phase.started = true;
     phase.selected = "control";
     return false;
   }
-  if (macro) {
-    if (phase.macro_comparison && !phase.generators_only) {
-      names.emplace_back("fixed");
-      if (free_poses.size() >= Learn_phase::min_bank) {
-        plans = find_banks(o, *macro, tech, movable);
-        std::stable_partition(plans.begin(), plans.end(), [&](const auto& p) { return !p.poses.empty() && preferred.contains(p.key); });
-        if (!plans.empty() && !plans.front().poses.empty()) {
-          names.emplace_back("bank");
-        }
-        if (!movable.empty()) {
-          names.emplace_back("bank-movable");
-        }
+  const auto size = macro->floorplan.components.size();
+  const bool large = size >= Learn_phase::large_frame;
+  const int macro_limit = macro_cap(o, phase.iterations);
+  std::vector<std::string> names{"control"};
+  std::vector<Bank_plan> plans;
+  std::vector<Macro_pose> movable;
+  if (phase.macro_comparison && !phase.generators_only) {
+    names.emplace_back("fixed");
+    if (free_poses.size() >= Learn_phase::min_bank) {
+      plans = find_banks(o, *macro, tech, movable);
+      std::stable_partition(plans.begin(), plans.end(), [&](const auto& p) { return !p.poses.empty() && preferred.contains(p.key); });
+      if (!plans.empty() && !plans.front().poses.empty()) {
+        names.emplace_back("bank");
+      }
+      if (!movable.empty()) {
+        names.emplace_back("bank-movable");
       }
     }
-    if (phase.macro_comparison && (free_poses.size() > 1 || phase.generators_only)) {
-      for (const auto& name : o.arrangement_search_candidates) {
-        if (std::ranges::find(names, name) == names.end()) {
-          names.push_back(name);
-        }
+  }
+  if (phase.macro_comparison && (free_poses.size() > 1 || phase.generators_only)) {
+    for (const auto& name : o.arrangement_search_candidates) {
+      if (std::ranges::find(names, name) == names.end()) {
+        names.push_back(name);
       }
-    }
-  } else {
-    if (phase.quadratic && o.quadratic_seed_rounds && (!o.restart_seed || o.quadratic_seed_handoff || o.cell_stage)) {
-      names.emplace_back("no-quadratic");
-    }
-    if (phase.density_weight && !o.density_weight_seed) {
-      names.emplace_back("spread");
-    }
-    if (names.size() > 1 && phase.repeat_seed && (phase.force || size >= 10000 || phase.refresh)) {
-      names.emplace_back("repeat");
     }
   }
   if (names.size() < 2 && (!study_density || size < 2 * density_min_cells)) {
@@ -943,7 +1314,7 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
   const auto* bank = plans.empty() ? nullptr : &plans.front();
   const bool fixed_bank = bank && !bank->poses.empty();
   const unsigned large_limit = fixed_bank ? (movable.empty() ? 3 : 4) : 2;
-  const unsigned automatic = large ? large_limit : free_poses.size() >= Learn_phase::min_bank ? 4 : size >= 10000 || macro ? 3 : 2;
+  const unsigned automatic = large ? large_limit : free_poses.size() >= Learn_phase::min_bank ? 4 : 3;
   const unsigned limit = phase.force ? phase.trials : std::min(automatic, phase.trials);
   // If the bank has no distinct movable start, measure cell seed noise.
   if (limit == 4 && phase.repeat_seed && fixed_bank && movable.empty()) {
@@ -951,7 +1322,7 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
   }
   // A movable start compares directly to the free control. The fixed
   // channel proposal also needs its matched fixed replay.
-  if (macro && limit == 2 && names.size() > 2 && names[1] == "fixed") {
+  if (limit == 2 && names.size() > 2 && names[1] == "fixed") {
     if (!movable.empty()) {
       std::iter_swap(names.begin() + 1, std::ranges::find(names, "bank-movable"));
     } else if (!fixed_bank) {
@@ -973,14 +1344,14 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
     }
     return trial;
   };
-  auto& run = start_record(phase, runs, a, limit, bank);
+  auto& run = start_record(phase, runs, a, "macros", limit, bank);
   if (phase.affinity_macros) {
     run.AddMember("depth_reason", "macro_affinity", a)
         .AddMember("affinity_macros", uint64_t(phase.affinity_macros), a)
         .AddMember("affinity_pairs", uint64_t(phase.affinity_pairs), a);
   }
   std::vector<Trial> trials;
-  double margin = o.arrangement_search_margin_pct / 100, slack_margin = o.arrangement_search_margin_ps;
+  double margin = o.arrangement_search_margin_pct / 100, slack_margin = 0;
   // Density proposals depend on the control measurement. Only the prefix
   // before their insertion point is known while that control is in flight.
   const size_t density_slot = (phase.color_density == "auto" && (fixed_bank || !movable.empty())) ? std::min(names.size(), size_t(fixed_bank ? 3 : 2)) : 1;
@@ -989,6 +1360,7 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
     std::optional<Result> arrangement;
     hhds::GraphLibrary scratch;
     std::optional<Result> placement;
+    hhds::Graph* input = nullptr;  // what the cells were placed from
     Options cells;
     int full_iterations = 0;
     std::shared_ptr<const std::string> chunk_plan;
@@ -1003,11 +1375,11 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
   while (trials.size() < std::min<size_t>(names.size(), limit)) {
     const size_t next = trials.size();
     size_t end = std::min<size_t>(names.size(), limit);
-    if (!next && study && (!macro || !study->groups.empty())) {
+    if (!next && study && !study->groups.empty()) {
       end = std::min(end, density_slot);
     }
     // A repeated macro handoff rewrites the control's fixed.def.
-    if (!next && macro) {
+    if (!next) {
       end = std::min<size_t>(end, std::ranges::find(names, "repeat") - names.begin());
     }
     std::vector<Job_slot> slots;
@@ -1039,10 +1411,9 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
       std::unique_lock lock(owner);
       auto& record = records[static_cast<unsigned>(i)];
       const auto place_frame = [&](hhds::Graph& graph, hhds::GraphLibrary& library, Options& settings) {
-        // An empty study can acquire membership during a probe. Only the
-        // control supplies shared membership and drives proposal generation.
-        if (name != "control" && settings.density_study && settings.density_study->colors.empty()) {
-          settings.density_study = std::make_shared<Density_study>();
+        // A placement fills an empty study. Trials that run together must not share that one.
+        if (settings.density_study && settings.density_study->colors.empty()) {
+          settings.density_study = std::make_shared<Density_study>(*settings.density_study);
         }
         bool notify = false;
         auto result = place_single_frame(graph, library, settings, [&] { lock.unlock(); }, notify);
@@ -1053,23 +1424,13 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
       };
       watchdog.stage(label + "preparing handoff");
       try {
-        auto* handoff = macro ? &*macro : nullptr;
+        auto* handoff = &*macro;
         const bool density = density_trials.contains(name);
-        const auto apply_density = [&](Options& settings) {
-          settings.learned_density = density_trials.at(name);
-          settings.density_reference = trials.front().chunk_plan;
-          settings.chunk_learn_trials = macro ? phase.trials : limit;
-          V targets(rapidjson::kObjectType);
-          for (const auto& [id, value] : settings.learned_density) {
-            targets.AddMember(str(id, a), V(value), a);
-          }
-          record.AddMember("density_targets", targets, a);
-        };
-        if (macro && name != "control" && name != "repeat") {
+        if (name != "control" && name != "repeat") {
           work.macro_library = std::make_unique<hhds::GraphLibrary>();
           auto settings = candidate(name);
           if (density) {
-            apply_density(settings);
+            apply_density(settings, density_trials.at(name), trials.front(), record, a);
           }
           if (settings.macro_replay_poses) {
             record.AddMember("requested", positions(*settings.macro_replay_poses, a), a);
@@ -1081,44 +1442,32 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
             throw std::runtime_error("incompatible macro handoff");
           }
         }
-        auto& cells = work.cells;
-        cells = o;
-        if (handoff) {
-          record["stage"].SetString("macro");
-          record.AddMember("macro_seconds", preparation + elapsed(begin), a).AddMember("macro_gp_limit", std::min(o.iterations, macro_limit), a);
-          if (handoff->macro_gp_timing) {
-            const auto& timing = handoff->macro_gp_timing->timing;
-            if (timing.wns && std::isfinite(*timing.wns * timing.time_unit_ps)) {
-              record.AddMember("handoff_wns_ps", *timing.wns * timing.time_unit_ps, a);
-            }
+        record["stage"].SetString("macro");
+        record.AddMember("macro_seconds", preparation + elapsed(begin), a).AddMember("macro_gp_limit", std::min(o.iterations, macro_limit), a);
+        if (handoff->macro_gp_timing) {
+          const auto& timing = handoff->macro_gp_timing->timing;
+          if (timing.wns && std::isfinite(*timing.wns * timing.time_unit_ps)) {
+            record.AddMember("handoff_wns_ps", *timing.wns * timing.time_unit_ps, a);
           }
-          record.AddMember("macros", positions(poses(tech, handoff->floorplan, false), a), a).AddMember("handoff_hpwl_um", hpwl(*handoff), a);
-          save(phase, doc);
-          auto copy = *handoff;
-          int fixed = 0;
-          cells = final_input(copy, root + "/" + (name == "repeat" ? "control" : name), fixed);
-        } else {
-          apply_cell_choice(cells, name);
         }
+        record.AddMember("macros", positions(poses(tech, handoff->floorplan, false), a), a).AddMember("handoff_hpwl_um", hpwl(*handoff), a);
+        save(phase, doc);
+        auto copy = *handoff;
+        int fixed = 0;
+        auto& cells = work.cells;
+        cells = final_input(copy, root + "/" + (name == "repeat" ? "control" : name), fixed);
         if (name == "repeat") {
           ++cells.seed;
         }
         work.full_iterations = cells.iterations;
         prepare_cells(cells, phase.iterations, dir + "/cells");
         record.AddMember("seed", cells.seed, a).AddMember("gp_limit", cells.iterations, a);
-        if (!handoff) {
-          cells.density_study = study;
-          cells.chunk_learn_trials = limit;
-          if (density) {
-            apply_density(cells);
-          }
-        }
         watchdog.stage(label + std::format("cell placement, GP limit {}", cells.iterations));
         const auto cell_start = Clock::now();
-        auto& graph = handoff && (handoff->fp_resized_cells || handoff->fp_repair_edits) ? *handoff->graph : source;
-        work.placement = place_frame(graph, work.scratch, cells);
+        work.input = handoff->fp_resized_cells || handoff->fp_repair_edits ? handoff->graph.get() : &source;
+        work.chunk_plan = handoff->accepted_chunk_plan;
+        work.placement = place_frame(*work.input, work.scratch, cells);
         record.AddMember("cell_seconds", elapsed(cell_start), a);
-        work.chunk_plan = handoff ? handoff->accepted_chunk_plan : work.placement->accepted_chunk_plan;
       } catch (const std::exception&) {
         work.error = std::current_exception();
       }
@@ -1134,31 +1483,31 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
       });
       slots.clear();
     }
-    // The timing engine, pressure feedback, margins and ranking all see
-    // the original plan order, independent of worker completion order.
+    // The timing engine, pressure feedback, router, margins and ranking all
+    // see the original plan order, independent of worker completion order.
     for (size_t k = 0; k < count; ++k) {
       auto& work = batch[k];
       const auto begin = Clock::now();
       const auto name = names[next + k];
       const auto label = label_for(next + k);
-      const auto dir = root + "/" + name;
       const bool density = density_trials.contains(name);
       auto& record = run["trials"][static_cast<unsigned>(next + k)];
       trials.push_back({name});
       auto& t = trials.back();
+      recall_failure(failures, t);
       try {
         if (work.error) {
           std::rethrow_exception(work.error);
         }
-        auto& r = *work.placement;
-        measure_cells(work.cells, work.full_iterations, r, t, trials.front(), bank, record, a);
+        const auto& r = *work.placement;
+        measure_placement(work.cells, work.full_iterations, r, t, trials.front(), bank, record, a);
         save(phase, doc);
         if (o.arrangement_search_evaluate && r.parasitics) {
           watchdog.stage(label + "timing");
           measure_timing(o, r, t, trials.front(), record, a);
         }
         if (name != "repeat") {
-          t.seed = capture_seed(o, r.floorplan, free_poses);
+          t.seed = capture_seed(o, r.floorplan, free_poses, false);
           t.chunk_plan = work.chunk_plan;
         }
         if (density && !record_allocation(trials.front(), t, record, a)) {
@@ -1167,27 +1516,9 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
         const bool sample = study && (name == "control" || density) && !study->groups.empty();
         if (o.legroute || sample || trials.front().pressure) {
           watchdog.stage(label + "routing demand");
-          auto settings = o.area_fit;
-          settings.oracle = "rudy";
-          std::vector<double> pressure;
-          const auto demand = area_fit_route(tech, r.floorplan, settings, o.legroute_options.route_layers, sample ? &pressure : nullptr);
-          record.AddMember("peak_demand", demand.peak, a);
-          if (demand.capacity_valid) {
-            t.pressure = demand.overflow;
-            record.AddMember("demand_overflow", *t.pressure, a);
-          }
-          auto samples = sample && demand.capacity_valid ? color_pressure(*study, r.floorplan, pressure) : std::vector<double>{};
+          const auto samples = measure_demand(o, r, sample ? study.get() : nullptr, t, record, a);
           if (density) {
-            if (samples.empty()) {
-              throw std::runtime_error("density comparison lacks matching cell measurements");
-            }
-            V by_color(rapidjson::kObjectType);
-            for (const auto& group : study->groups) {
-              for (int i : group.colors) {
-                by_color.AddMember(str(study->colors[i].id, a), V(samples[i]), a);
-              }
-            }
-            record.AddMember("color_pressure", by_color, a);
+            record_pressure(*study, samples, record, a);
           } else if (!samples.empty()) {
             density_trials = density_choices(*study, samples, prior_density, phase.color_density, run, a);
             // Keep a bank experiment and its required controls together.
@@ -1198,9 +1529,10 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
               }
             }
           }
-          if (o.legroute) {
-            queue_route(t, r);
-          }
+        }
+        if (o.legroute && name != "repeat") {
+          watchdog.stage(label + "global routing");
+          measure_route(work.cells, r, *work.input, t, record, a);
         }
         t.ready = true;
         if (name == "repeat") {
@@ -1213,25 +1545,17 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
         record.AddMember("error", str(e.what(), a), a);
       }
       if (name == "control") {
-        const auto report = dir + (macro ? "" : "/cells") + "/chunk_refinement.json";
-        if (fs::is_regular_file(report)) {
-          if (const auto bytes = file_utils::read_file(report)) {
-            rapidjson::Document detail;
-            detail.Parse(bytes->c_str());
-            if (detail.IsObject() && detail.HasMember("chunks")) {
-              run.AddMember("chunk_trials", V(detail["chunks"], a), a);
-            }
-          }
-        }
+        record_chunk_trials(root + "/control/chunk_refinement.json", run, a);
       }
       record.AddMember("seconds", work.seconds + elapsed(begin), a);
-      if (!trials.front().ready) {
-        while (run["trials"].Size() > trials.size()) {
-          run["trials"].PopBack();
-        }
-        break;
+      const bool usable = trials.front().ready;
+      while (!usable && run["trials"].Size() > trials.size()) {
+        run["trials"].PopBack();
       }
       save(phase, doc);
+      if (!usable) {
+        break;
+      }
     }
     if (!trials.front().ready) {
       break;
@@ -1249,8 +1573,19 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
     }
   }
   study.reset();
-  watchdog.stage("selecting among " + std::to_string(trials.size()) + " trials");
-  const auto best = select_trial(trials, o, margin, slack_margin, run["trials"], a, watchdog);
+  slack_margin = std::max(slack_margin, o.arrangement_search_margin.ps(trials.front().critical_path_ps));
+  // Wait for the repeat to establish both noise margins. The fixed bank must
+  // also beat the matched fixed replay at the common placement/demand depth.
+  size_t best = 0;
+  const auto fixed_replay = std::ranges::find(trials, "fixed", &Trial::name);
+  for (size_t i = 1; i < trials.size(); ++i) {
+    const auto& t = trials[i];
+    if (t.name != "repeat" && improves(t, trials.front(), o, margin, slack_margin)
+        && (t.name != "bank" || (fixed_replay != trials.end() && improves(t, *fixed_replay, o, margin, slack_margin)))
+        && (!best || improves(t, trials[best], o, 0, 0))) {
+      best = i;
+    }
+  }
   const auto& selected = trials[best];
   phase.selected = selected.name;
   phase.attempted = trials.size();
@@ -1259,11 +1594,7 @@ bool place_impl::learn_placement(hhds::Graph& source, Options& o, const Final_in
     phase.chunk_plan = selected.chunk_plan;
     if (density_trials.contains(selected.name)) {
       phase.density_targets = density_trials.at(selected.name);
-      for (auto& entry : run["color_density"].GetArray()) {
-        if (auto it = phase.density_targets.find(entry["id"].GetString()); it != phase.density_targets.end()) {
-          entry.AddMember("target", it->second, a);
-        }
-      }
+      record_targets(phase.density_targets, run, a);
     }
     install_seed(o, phase);
     run.AddMember("seed_components", uint64_t(phase.seed->components.size()), a).AddMember("fixed_ios", uint64_t(phase.seed->terminals.size()), a);

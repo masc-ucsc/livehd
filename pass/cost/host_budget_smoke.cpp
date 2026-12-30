@@ -45,14 +45,15 @@ char get(int fd) {
   return ::read(fd, &c, 1) == 1 ? c : 0;
 }
 
-// A helper: the same startup an lhd process does (budget, backstop, watchdog).
+// A helper: the same startup an lhd process does (budget, backstop, watchdog, options).
 void helper_setup(pid_t root) {
   livehd::cost::set_lhd_family_root_for_test(root);
-  // The host-wide allowance is opt-in since 2026-12-02 (lhd.ram_host_share); this smoke covers that mode.
-  livehd::cost::set_host_share(true);
   livehd::cost::set_ram_max_bytes(kBudget * kMiB);
   (void)livehd::cost::install_memory_backstop();
   livehd::cost::start_memory_watchdog();
+  // The host-wide allowance is opt-in since 2026-12-02 (lhd.ram_host_share); this smoke covers that mode. The other
+  // processes count from here on, not from the next sample.
+  livehd::cost::set_host_share(true);
 }
 }  // namespace
 

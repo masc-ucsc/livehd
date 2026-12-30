@@ -4,6 +4,9 @@
 #include <algorithm>
 
 namespace livehd::timing::fast {
+namespace {
+constexpr float to_kohm = 1e-3f;  // Ω * fF -> ps needs the resistance in kΩ
+}  // namespace
 
 bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edges, uint32_t root) {
   const size_t n = cap_ff.size();
@@ -70,20 +73,8 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
   if (order_.size() != n) {
     return false;
   }
-  constexpr float to_kohm = 1e-3f;  // Ω * fF -> ps needs the resistance in kΩ
-  // Upstream to downstream: loads, bottom-up.
-  for (size_t i = n; i-- > 0;) {
-    const uint32_t node = order_[i];
-    load_[node] += cap_ff[node];
-    if (node != root) {
-      load_[parent_[node]] += load_[node];
-    }
-  }
-  // Top-down: delay; then the load-weighted delay bottom-up; then beta top-down.
-  for (size_t i = 1; i < n; ++i) {
-    const uint32_t node = order_[i];
-    delay_[node] = delay_[parent_[node]] + parent_res_[node] * to_kohm * load_[node];
-  }
+  reload(cap_ff);
+  // The load-weighted delay bottom-up; then beta top-down.
   for (size_t i = n; i-- > 0;) {
     const uint32_t node = order_[i];
     ldelay_[node] += cap_ff[node] * delay_[node];
@@ -99,6 +90,23 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
     impulse_[i] = std::max(0.0f, 2.0f * beta_[i] - delay_[i] * delay_[i]);
   }
   return true;
+}
+
+void Elmore::reload(std::span<const float> cap_ff) {
+  std::ranges::fill(load_, 0.f);
+  // Upstream to downstream: loads, bottom-up.
+  for (size_t i = order_.size(); i-- > 0;) {
+    const uint32_t node = order_[i];
+    load_[node] += cap_ff[node];
+    if (node != root_) {
+      load_[parent_[node]] += load_[node];
+    }
+  }
+  // Top-down: delay.
+  for (size_t i = 1; i < order_.size(); ++i) {
+    const uint32_t node = order_[i];
+    delay_[node] = delay_[parent_[node]] + parent_res_[node] * to_kohm * load_[node];
+  }
 }
 
 }  // namespace livehd::timing::fast

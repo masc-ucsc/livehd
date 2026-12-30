@@ -245,6 +245,21 @@ cc_test(
         "//core",
         "//graph",
         "//pass/partition:pass_partition",
+        "//pass/specialize:random_graphs_test_lib",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:core",
+    ],
+)
+
+cc_test(
+    name = "bit_order_test",
+    size = "small",
+    srcs = ["bit_order_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//core",
+        "//graph",
         "@googletest//:gtest_main",
         "@hhds//hhds:core",
     ],
@@ -366,6 +381,19 @@ cc_test(
 )
 
 cc_test(
+    name = "array_writes_test",
+    srcs = ["array_writes_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":affine_amount",
+        ":synth",
+        "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "unknown_choice_test",
     srcs = ["unknown_choice_test.cpp"],
     copts = COPTS,
@@ -450,6 +478,21 @@ cc_test(
     deps = [
         ":synth",
         "//graph",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+# Which bits of a word-level value are other values' bits, and what is done with that where one color reads another: against
+# every input of random graphs.
+cc_test(
+    name = "bit_sources_test",
+    srcs = ["bit_sources_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//graph",
+        "//pass/specialize:random_graphs_test_lib",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",
     ],

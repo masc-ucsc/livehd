@@ -22,6 +22,7 @@
 #include <optional>
 #include <regex>
 #include <set>
+#include <span>
 #include <sstream>
 
 #include "absl/container/flat_hash_map.h"
@@ -1835,11 +1836,13 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", std::format("--set/--config synth.delay expects a non-negative number of ps, got '{}'", value), ""};
         }
       }
-      if (opt->kind == Synth_set_option::Kind::integer) {
+      const bool auto_integer = opt->kind == Synth_set_option::Kind::auto_integer;
+      if (opt->kind == Synth_set_option::Kind::integer || (auto_integer && value != "auto")) {
         unsigned parsed = 0;
         const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
         if (ec != std::errc{} || end != value.data() + value.size()) {
-          throw Lhd_error{"usage", std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value), ""};
+          throw Lhd_error{"usage",
+                          std::format("--set/--config synth.{} expects {}a non-negative integer, got '{}'", flag, auto_integer ? "auto or " : "", value), ""};
         }
       }
       if (flag == "wire_spread" && value != "none" && value != "color") {
@@ -2693,8 +2696,33 @@ void record_invocation(const Options& opts, std::string_view command, const std:
     w.String(a.c_str());
   }
   w.EndArray();
+  if (!opts.mapped_outputs.empty()) {
+    w.Key("mapped_outputs");
+    w.StartArray();
+    for (const auto& path : opts.mapped_outputs) {
+      w.String(path.c_str());
+    }
+    w.EndArray();
+  }
   w.EndObject();
   manifest_put(dir, "invocation", std::string_view{sb.GetString(), sb.GetSize()});
+}
+
+// The outputs of a step restart: those typed on it, first (find_slot takes the first of a kind), then the recorded ones that it
+// writes again. `mapped_outputs` keeps the paths that it leaves alone.
+static void restart_outputs(Options& opts, std::vector<Typed_path>& slots, size_t typed) {
+  std::vector<Typed_path> written(slots.end() - static_cast<std::ptrdiff_t>(typed), slots.end());
+  for (const auto& slot : std::span(slots).first(slots.size() - typed)) {
+    const bool mapped = std::ranges::contains(opts.mapped_outputs, slot.path);
+    const auto use = lhd::steps::restart_output(slot.kind, mapped, opts.step_from, opts.step_until);
+    if (use == lhd::steps::Output::write) {
+      written.push_back(slot);
+    } else if (use == lhd::steps::Output::stale) {
+      std::fprintf(stderr, "lhd synth: %s keeps the netlist of an earlier mapping (--until pass.abc writes it again)\n", slot.path.c_str());
+    }
+  }
+  slots = std::move(written);
+  std::erase_if(opts.mapped_outputs, [&](const auto& path) { return std::ranges::contains(slots, path, &Typed_path::path); });
 }
 
 bool replay_recorded_invocation(Options& opts) {
@@ -2743,7 +2771,8 @@ bool replay_recorded_invocation(Options& opts) {
     }
     const std::string_view a{recorded[i].GetString()};
     after_separator = after_separator || a == "--";
-    if (steps && !after_separator && (a == "--list-steps" || a == "--strict-binary")) {
+    if (steps && !after_separator
+        && (a == "--list-steps" || a == "--strict-binary" || a.starts_with("--until=") || a.starts_with("--from=") || a.starts_with("--only="))) {
       continue;  // the recorded run's own step flags (a fresh --until run) never steer the restart
     }
     if (steps && !after_separator && i + 1 < recorded.Size() && recorded[i + 1].IsString()) {
@@ -2785,8 +2814,20 @@ bool replay_recorded_invocation(Options& opts) {
   for (auto& a : args) {
     argv_ptrs.push_back(a.data());
   }
+  const auto typed_emits = opts.emits.size(), typed_dirs = opts.emit_dirs.size();
   opts = parse_args(static_cast<int>(argv_ptrs.size()), argv_ptrs.data());
   opts.replayed = true;
+  if (steps && !opts.step_list) {
+    if (const auto mapped = doc.FindMember("mapped_outputs"); mapped != doc.MemberEnd() && mapped->value.IsArray()) {
+      for (const auto& path : mapped->value.GetArray()) {
+        if (path.IsString()) {
+          opts.mapped_outputs.emplace_back(path.GetString());
+        }
+      }
+    }
+    restart_outputs(opts, opts.emits, typed_emits);
+    restart_outputs(opts, opts.emit_dirs, typed_dirs);
+  }
   return true;
 }
 
