@@ -55,6 +55,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <numeric>
@@ -8388,7 +8389,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     uint64_t published_us = 0;
     // Hold the seed through each worker's entire sizing call. Publication
     // can advance to a new mapping while a losing trial winds down.
-    std::atomic<std::shared_ptr<const std::string>> baseline_plan;
+    std::mutex baseline_plan_lock;
+    std::shared_ptr<const std::string> baseline_plan;
     const uint64_t ram_target = opts.ram_budget_bytes;
     // A recipe can grow beyond its estimate, or a different process can consume
     // the headroom. Stop speculation together at graph and timing boundaries.
@@ -8563,9 +8565,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           sizing.reset_max = reset_max;
           sizing.history = result.history;
           sizing.cross_boundary = backsearch != "off" && backsearch != "check";
-          const auto seed_plan = baseline_plan.load();
+          std::shared_ptr<const std::string> seed_plan;
           sizing.candidate = candidate_policy;
           if ((local_sizing && !var.depth_feedback) || candidate_policy != Candidate_sizing::full) {
+            {
+              const std::lock_guard guard(baseline_plan_lock);
+              seed_plan = baseline_plan;
+            }
             sizing.local_logic = local_sizing;
             sizing.arrival_credit = credit;
             sizing.frozen_sweeps = frozen_sweeps;
@@ -8650,7 +8656,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto& sized = *result.sized;
         published_us = static_cast<uint64_t>(sized.elapsed_ms * 1000);
         if (local_sizing || sized.bounded_candidate) {
-          baseline_plan.store(std::make_shared<const std::string>(std::move(result.sizing_plan)));
+          auto next_plan = std::make_shared<const std::string>(std::move(result.sizing_plan));
+          const std::lock_guard guard(baseline_plan_lock);
+          baseline_plan.swap(next_plan);
         }
         res.recipe_steps.emplace_back(std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped,
                                                   refused_step(sized, sized.refused_wns_ps, sized.refused_tns_ps)));
