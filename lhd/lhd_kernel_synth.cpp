@@ -3345,7 +3345,7 @@ void purge_synth_products(const std::string& root, const std::string& lg_dir, co
     throw Lhd_error{"config", std::format("could not clear {}: {}", lg_dir, ec.message()), "check --workdir permissions"};
   }
   const std::string qor = root + "/qor.json";
-  std::vector<std::string> stale{qor, root + "/timing.json"};
+  std::vector<std::string> stale{qor, root + "/timing.json", root + "/synthesis_timing.json", root + "/route/route_timing.tsv"};
   const std::string net = root + "/net";
   if (std::none_of(lg_inputs.begin(), lg_inputs.end(), [&](const std::string& in) { return paths_nest(in, net); })) {
     stale.push_back(net);
@@ -16447,6 +16447,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       if (run_route && route_state.from <= 200) {  // a restart after detail_router.route has routed
+        if (steps_resume) {
+          // A restart skips purge_synth_products. Only a new route supersedes the saved priorities.
+          fs::remove(route_dir / "route_timing.tsv");
+        }
         fs::remove(route_dir / "post_window.json");
         fs::remove(route_dir / "post_window_first_pass.json");
         rapidjson::Document q;

@@ -110,8 +110,11 @@ finally:
     frame.write_bytes(saved_frame)
 
 # R3 on each step, latest first (a restart rewrites the entries after its step, never the one it starts from)
+priorities = synth / 'route/route_timing.tsv'
+priorities.write_text('prior route priorities\n')
 for step in ['physical_cache.store', 'detail_router.hold_repair', 'detail_router.post_size', 'detail_router.timing', 'detail_router.route']:
     again = run([lhd, 'synth', '--workdir', str(w), '--from', step], 'from_' + step)
+    assert priorities.exists() == (step != 'detail_router.route'), step
     got = files()
     for f in ref_files:
         assert got.get(f) == ref_files[f], (step, f)

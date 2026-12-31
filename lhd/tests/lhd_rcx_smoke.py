@@ -281,6 +281,12 @@ def pin_slacks(stage):
 placed, routed = pin_slacks("place"), pin_slacks("route")
 assert placed.keys() == routed.keys() and placed != routed
 
+# Reusing a workdir without debug output must retire both earlier timing dumps.
+run("deck", *physical, "synth.route=true")
+assert not (root / "deck/synth/synthesis_timing.json").exists()
+assert not (root / "deck/synth/route/route_timing.tsv").exists()
+assert (root / "deck/synth/place/route_timing.tsv").is_file()
+
 # Separate regions can contain gates with the same local name. Flattening
 # must preserve the scope on both, including when a register shadows a port.
 source = root / "regions.v"
