@@ -133,6 +133,11 @@ TEST(Flow_steps, EntryRoundTripAndValidation) {
     EXPECT_FALSE(s.before_from("signoff.timing"));
     const auto loaded = s.load_entry("signoff.timing");
     EXPECT_EQ(loaded.state, "{\"x\":1}\n");
+    EXPECT_EQ(loaded.checked_file("frame.txt"), loaded.dir / "frame.txt");
+    EXPECT_EQ(loaded.checked_file(w / "earlier/entry/frame.txt"), loaded.dir / "frame.txt");
+    EXPECT_EQ(loaded.checked_file(w / "synth/net"), w / "synth/net");
+    EXPECT_TRUE(loaded.checked_file("").empty());
+    EXPECT_THROW((void)loaded.checked_file(w / "elsewhere/net"), Step_error);
     EXPECT_FALSE(loaded.binary_differs);
     EXPECT_NO_THROW(s.stop_after("detail_router.hold_repair"));
     EXPECT_THROW(s.stop_after("signoff.timing"), Stop_after);

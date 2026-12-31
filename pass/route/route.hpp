@@ -128,7 +128,8 @@ struct Settings {
   // The recovery tail. recover_expansion_after_retry: recover_expansion_ratio is measured
   // against pass 0 plus pass 1 (the retry pass, never capped) and limits the passes after pass 1 only (0: pass 0 alone,
   // all repair passes). post_atomic_stop: a non-transactional repair pass ends, and the passes with it, as soon as its
-  // routed count, checked between rip-up chains, is this many nets below its start (0: never).
+  // routed count is this many nets below its start (0: never). Check between rip-up chains,
+  // or at every queued repair in a short_search recovery_only run.
   int recover_expansion_after_retry = 0;
   int post_atomic_stop = 0;
   int post_atomic_terminals = 0;  // hand a stalled best pass to pin-window repair if its open terminals fit

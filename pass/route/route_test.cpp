@@ -2721,6 +2721,61 @@ TEST(RouteViaReduce, NeverTouchesClockOrFixedNets) {
   }
 }
 
+TEST(RouteRules, BlockPinEndsSurviveMergedObstaclesAndRespectNeighbours) {
+  Router r;
+  auto& ly = r.L.emplace_back();
+  ly.name = "path";
+  ly.horiz = true;
+  ly.w = 16;
+  ly.pitch = 32;
+  ly.cs = 25;
+  ly.e2e = 20;
+  ly.minlen = 60;
+  ly.tc = {8, 40};
+  ly.tr.resize(2);
+  r.block(0, 0, 100, 400, -1);
+  r.guard_block_pin(ly, 0, 16, 100, 200, true);
+  Router::Undo undo;
+  ASSERT_TRUE(r.place(0, 1, 210, 407, 0, undo));
+  EXPECT_LT(ly.tr[1].s.front().lo, 200);
+  r.restore(undo);
+  r.block(0, 1, 50, 190, 1);
+  EXPECT_FALSE(r.place(0, 1, 210, 407, 0, undo));
+  ASSERT_EQ(ly.tr[1].s.size(), 1u);
+  EXPECT_EQ(ly.tr[1].s.front().hi, 190);
+  ASSERT_TRUE(r.place(0, 1, 225, 407, 0, undo));
+  EXPECT_EQ(ly.tr[1].s.back().lo, 225);
+}
+
+TEST(RouteRules, ShortUnwiredBlockPinExposesBothEnds) {
+  for (bool horizontal : {true, false}) {
+    Router r;
+    r.fp.dbu = 1000;
+    r.tech.manufacturing_grid = .001;
+    auto& metal = r.tech.layers["signal"];
+    metal.width = .016;
+    metal.rules.loaded = true;
+    metal.rules.spacing.push_back({.016, {}, {}});
+    metal.rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .017 EXTENSION .022 .017 .022 CORNERONLY ;"};
+    auto& ly = r.L.emplace_back();
+    ly.name = "signal";
+    ly.horiz = horizontal;
+    ly.w = 16;
+    ly.pitch = 32;
+    ly.minlen = 60;
+    ly.tc = {8, 40};
+    ly.tr.resize(2);
+    r.guard_block_pin(ly, 32, 48, 100, 116, false);
+    Router::Undo undo;
+    ASSERT_TRUE(r.place(0, 0, 104, 300, 0, undo));
+    EXPECT_LE(ly.tr[0].s.front().lo, 78);
+    r.restore(undo);
+    ly.die_lo = 90;
+    EXPECT_FALSE(r.place(0, 0, 104, 300, 0, undo));
+    EXPECT_TRUE(ly.tr[0].s.empty());
+  }
+}
+
 TEST(RouteRepair, UnwiredRetryNeedsGuidedSignalsAndRemainingWork) {
   Router r;
   r.opt.partial_ripup = true;
@@ -2772,7 +2827,7 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   request.input_def = write("unwired.def", frame(kMux, signals));
   request.output_def = (tmp_dir() / "unwired-out.def").string();
   Router before;
-  before.opt = livehd::routing::parse_settings({"--verify", "--final-passes", "3"});
+  before.opt = livehd::routing::parse_settings({"--verify", "--final-passes", "3", "--short-search", "--hweight", "1.1"});
   before.keep_written = true;
   before.setup(request.lefs, request.input_def);
   before.run();
@@ -2790,9 +2845,16 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   const auto old = ph::read_def(request.output_def);
   Router repaired;
   recover_unwired(repaired, before, request, INT64_MAX);
+  EXPECT_DOUBLE_EQ(before.opt.hweight, 1.1);
+  EXPECT_DOUBLE_EQ(repaired.opt.hweight, 1.0);
+  EXPECT_DOUBLE_EQ(repaired.opt.via_cost, before.opt.via_cost);
+  EXPECT_EQ(repaired.opt.margin, before.opt.margin);
+  EXPECT_EQ(repaired.opt.space_min_len, before.opt.space_min_len);
   EXPECT_TRUE(preserves_connections(before, repaired));
   EXPECT_TRUE(repaired.nets[kept].clock);
   EXPECT_EQ(repaired.nets[kept].routed_by, rb_adopted);
+  EXPECT_FALSE(repaired.can_rip_for_access(kept));
+  EXPECT_TRUE(repaired.can_rip_for_access(missing));
   EXPECT_TRUE(repaired.verify_found.empty());
   EXPECT_EQ(repaired.stat["nets_failed"], 0);
   EXPECT_EQ(repaired.stat["verify_nets_without_wires"], 0);
@@ -2817,6 +2879,27 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   fixed.setup(request.lefs, request.output_def, &old, nullptr, &before);
   EXPECT_TRUE(fixed.nets[kept].skip);
   EXPECT_TRUE(fixed.adopted.empty());
+}
+
+TEST(RouteRepair, AccessSearchLeavesAdoptedClockOnItsTrack) {
+  Router r;
+  r.opt.ripup = 3;
+  r.opt.rip_width = 4;
+  r.nets.resize(3);
+  for (int i : {1, 2}) {
+    r.nets[i].routed = true;
+    r.nets[i].routed_by = rb_adopted;
+  }
+  r.nets[1].clock = true;
+  auto& l = r.L.emplace_back();
+  l.pitch = 32;
+  l.tc = {64};
+  l.tr.resize(1);
+  r.block(0, 0, 10, 40, 1);
+  r.block(0, 0, 80, 110, 2);
+  Pin p;
+  p.cx = p.cy = 64;
+  EXPECT_EQ(r.find_blockers(0, p, true), std::vector<int>{2});
 }
 
 TEST(RouteRepair, RetainsEachConnectedNetAndRestoresItsReport) {
@@ -2964,6 +3047,55 @@ std::vector<std::array<int, 5>> metal_of(const Router& r) {
   return out;
 }
 
+TEST(RouteRepair, SettledSatWindowRollsBackAndCommitsLikeAFullSnapshot) {
+  const auto def = write("window.def", toy_frame({"u0 toy_inv + PLACED ( 1200 3200 ) FS", "u1 toy_inv + PLACED ( 8800 3200 ) FS",
+                                                  "u2 toy_inv + PLACED ( 1200 6400 ) N", "u3 toy_inv + PLACED ( 8800 6400 ) N"},
+                                                 {"( u0 Y ) ( u1 A )", "( u2 Y ) ( u3 A )"}));
+  for (const bool blocked : {true, false}) {
+    SCOPED_TRACE(blocked);
+    Router r;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, def);
+    r.run();
+    ASSERT_TRUE(r.nets[0].routed);
+    ASSERT_TRUE(r.nets[1].routed);
+    r.leftovers = true;
+    r.opt.recovery_only = true;
+    r.opt.sat_repair = 2;
+    r.nets[1].routed_by = rb_adopted;
+    r.rip(0);
+    auto& net = r.nets[0];
+    net.failed = true;
+    net.fail_pin = 1;
+    net.fail_why = "no-path";
+    net.detour_fails = 2;
+    net.guide_failed = true;
+    if (blocked) {
+      net.pins[1].cands.clear();
+    }
+    const auto before = metal_of(r);
+    Router full = r;
+    full.opt.prelegal = true;
+    EXPECT_EQ(full.sat_window_repair(0, full.nets[0].pins[1]), !blocked);
+    EXPECT_EQ(r.sat_window_repair(0, net.pins[1]), !blocked);
+    EXPECT_EQ(r.stat["sat_local_snapshots"], 1);
+    EXPECT_EQ(full.stat["sat_local_snapshots"], 0);
+    EXPECT_FALSE(r.txn);
+    EXPECT_EQ(r.routed_selected, full.routed_selected);
+    EXPECT_EQ(metal_of(r), metal_of(full));
+    EXPECT_EQ(net.routed, !blocked);
+    EXPECT_TRUE(r.nets[1].routed);
+    if (blocked) {
+      EXPECT_EQ(metal_of(r), before);
+      EXPECT_EQ(net.fail_pin, 1);
+      EXPECT_EQ(net.fail_why, "no-path");
+      EXPECT_EQ(net.detour_fails, 2);
+      EXPECT_TRUE(net.guide_failed);
+      EXPECT_EQ(r.nets[1].routed_by, rb_adopted);
+      EXPECT_FALSE(r.nets[1].victim);
+    }
+  }
+}
+
 TEST(RouteRepair, InPartsConnectsEveryNetItTouchedOrPutsAllMetalBack) {
   int kept = 0, undone = 0, escapes = 0;
   int64_t through = 0;
@@ -3027,6 +3159,36 @@ TEST(RouteRepair, InPartsConnectsEveryNetItTouchedOrPutsAllMetalBack) {
   EXPECT_GT(undone, 0);
   EXPECT_GT(through, 0);
   EXPECT_GT(escapes, 0);
+}
+
+TEST(RouteRepair, ShortRecoveryBoundsTheLastRipupChain) {
+  const std::vector<std::string> libs{"inou/lefdef/tests/data/cut_rules_toy.lef"};
+  int stopped = 0;
+  for (const unsigned seed : {9U, 26U, 36U, 45U, 49U, 61U, 89U, 107U, 146U}) {
+    SCOPED_TRACE(seed);
+    const auto input = write("chain.def", crowded_frame(seed, 2));
+    const auto handoff = (tmp_dir() / "chain-routed.def").string();
+    Router first;
+    first.setup(libs, input);
+    first.run();
+    first.write_def(input, handoff);
+    Router r;
+    r.opt.adopt = r.opt.recovery_only = r.opt.short_search = true;
+    r.opt.post_atomic_stop = 1;
+    r.opt.final_passes = 4;
+    r.opt.ripup = 3;
+    r.opt.rip_width = 6;
+    r.setup(libs, handoff);
+    r.run();
+    const auto pass = r.stat["post_atomic_stop_pass"];
+    if (pass && r.stat["final_pass_nets_" + std::to_string(pass)] == 1) {
+      EXPECT_GE(r.stat["post_atomic_stop_lost"], 1);
+      EXPECT_GE(r.stat["keep_best_lost_nets"], 1);
+      EXPECT_GE(r.routed_selected, r.stat["routed_after_pass_0"]);
+      ++stopped;
+    }
+  }
+  EXPECT_GT(stopped, 0);
 }
 
 TEST(RouteRepair, InPartsKeepsToTheBoundsOfEveryRepair) {

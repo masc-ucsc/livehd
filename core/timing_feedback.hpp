@@ -147,6 +147,13 @@ struct Feedback {
   std::string source_report;  // optional external-report provenance only
   std::optional<double> wns, tns, hold_wns;
   std::vector<std::string> path;
+  // Detailed routing with unequal setup budgets. The period-limiting
+  // check can be outside the absolute slack window used for WNS repair.
+  struct Period_limit {
+    double needed_ps, target_ps;
+    std::vector<std::string> path;
+  };
+  std::optional<Period_limit> period_limit;
   // Approximate path ordering only; no sign-off WNS, electrical or pin-time
   // breakdown is present. Consumers may use pin slacks to rank net weights.
   bool ranking_only = false;

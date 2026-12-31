@@ -615,6 +615,25 @@ void Workdir_steps::save_entry(std::string_view step, const std::vector<File_ent
                          s.name, generation_, attempt_, hex(binary_hash()), hex(hash_options(before)), options_json(before), list, hex(check), total, seconds));
 }
 
+fs::path Loaded::checked_file(const fs::path& recorded) const {
+  if (recorded.empty()) {
+    return {};  // optional payload
+  }
+  for (const auto& f : files) {
+    if (f.ref && f.path == recorded) {
+      return f.path;
+    }
+  }
+  // Older route entries stored the full path of an owned file in
+  // state.json. The original workdir may have started another attempt.
+  for (const auto& f : files) {
+    if (!f.ref && (f.path == recorded || f.path == recorded.filename())) {
+      return dir / f.path;
+    }
+  }
+  throw Step_error("checkpoint", std::format("the entry in {} did not verify {}", dir.string(), recorded.string()), "rerun the flow");
+}
+
 Loaded Workdir_steps::load_entry(std::string_view step) const {
   const auto& s = step_or_throw(step);
   const auto edir = entry_dir(step);
@@ -668,6 +687,7 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
     }
   }
   // (2) every file still has its hash
+  Loaded out;
   if (doc.HasMember("files") && doc["files"].IsArray()) {
     for (const auto& f : doc["files"].GetArray()) {
       const fs::path shown = f["path"].GetString();
@@ -677,10 +697,10 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
         throw Step_error("checkpoint", std::format("the entry checkpoint of {} is stale: {} changed after it was written", s.name, path.string()),
                          "a later step or another run overwrote it; rerun the flow (or from an earlier step)");
       }
+      out.files.push_back({shown, ref});
     }
   }
   // (4) the binary
-  Loaded out;
   out.dir = edir;
   out.binary_differs = std::string_view(doc["binary"].GetString()) != hex(binary_hash());
   if (out.binary_differs && plan_.strict_binary) {

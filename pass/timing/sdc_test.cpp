@@ -1717,6 +1717,43 @@ TEST(Sdc, ThePeriodOfTheFullCyclesLeavesOutHalfOnes) {
   }
 }
 
+TEST(Sdc, PeriodTraceKeepsTheLimitingEdgeWhenAnotherPathHasWorseSlack) {
+  Design d;
+  const auto clk = d.in("clk"), full = d.in("full"), half = d.in("half");
+  for (const auto* name : {"one", "two"}) {
+    d.cell("FF", name);
+    d.wire(clk, d.pin(name, "CLK"));
+  }
+  d.wire(full, d.pin("one", "D"));
+  d.wire(half, d.pin("two", "D"));
+  d.netlist->finalize();
+  const auto c = d.read(R"(
+create_clock -name clk -period 1000 [get_ports clk]
+set_input_delay 1280 -clock clk [get_ports full]
+set_input_delay 680 -clock clk -clock_fall [get_ports half]
+)");
+  ASSERT_TRUE(c.unsupported.empty()) << all(c.unsupported);
+  fast::Engine engine(*d.netlist, c);
+  engine.evaluate();
+  ASSERT_FALSE(engine.worst_path().empty());
+  EXPECT_EQ(engine.worst_path().back().pin, d.pin("one", "D"));
+  fast::Engine::Period_limit limit;
+  const auto periods = engine.needed_periods(nullptr, false, &limit);
+  EXPECT_FLOAT_EQ(limit.needed_ps, periods.at(0));
+  // Falling data needs 12 ps of setup, so the half cycle needs 692 ps.
+  EXPECT_NEAR(limit.needed_ps, 1384, 1e-3);
+  EXPECT_NEAR(limit.budget_ps, 500, 1e-3);
+  EXPECT_NEAR(limit.slack_ps, -192, 1e-3);
+  ASSERT_EQ(limit.path.size(), 2);
+  EXPECT_EQ(limit.path.front().pin, half);
+  EXPECT_EQ(limit.path.back().pin, d.pin("two", "D"));
+  EXPECT_EQ(limit.path.back().transition, 1);
+  (void)engine.needed_periods(nullptr, true, &limit);
+  ASSERT_EQ(limit.path.size(), 2);
+  EXPECT_EQ(limit.path.front().pin, full);
+  EXPECT_NEAR(limit.needed_ps, 1292, 1e-3);
+}
+
 TEST(Sdc, MaxDelayFromAPortToAPortIsForThatPathOnly) {
   Feedthrough d;
   const auto c = d.read(std::string(feedthrough_clock)

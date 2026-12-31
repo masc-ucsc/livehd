@@ -89,6 +89,10 @@ Snapshot placed(const physical::Floorplan&, const physical::Parasitics&, const p
                 const Early_rc&);
 Snapshot global_route(const physical::Floorplan&, const physical::Technology&, const physical::Parasitics&, const gcell::Hints&,
                       const placement::Layer_capacity_grid&, const Early_rc&);
+// After site legalization the original pin locations and Steiner trees are stale.
+// Rebuild the fallback wires in the same frame as the guides.
+Snapshot global_route_from_sites(const physical::Floorplan&, const physical::Technology&, const placement::Net_wire_rc&, const gcell::Hints&,
+                                 const placement::Layer_capacity_grid&, const Early_rc&);
 using Access = std::map<std::string, std::vector<placement::Route_rc_pin>>;
 // Keep the router's exact pin landings on unchanged nets. Extract new
 // landings from DEF for the edited nets until rollback restores these entries.

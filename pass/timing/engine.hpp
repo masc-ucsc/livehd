@@ -534,7 +534,14 @@ public:
   struct Path_periods {
     float registers = 0, ports = 0;
   };
-  [[nodiscard]] std::vector<float> needed_periods(std::vector<Path_periods>* paths = nullptr, bool full_cycles = false) const;
+  // The check requiring the longest period at the current arrivals. Its
+  // launch group and transition can differ from the worst slack at the
+  // same pin. A corner without predecessors has no trace.
+  struct Period_limit {
+    float needed_ps = 0, target_ps = 0, budget_ps = 0, slack_ps = 0;
+    std::vector<Path_point> path;
+  };
+  [[nodiscard]] std::vector<float> needed_periods(std::vector<Path_periods>* paths = nullptr, bool full_cycles = false, Period_limit* limit = nullptr) const;
   [[nodiscard]] std::span<const uint8_t> timed_combinational() const {
     return timed_combinational_;
   }
@@ -1025,6 +1032,7 @@ private:
   [[nodiscard]] Setup_families setup_families() const;
   [[nodiscard]] bool approximate_families() const;
   [[nodiscard]] float relation_slack(size_t endpoint, size_t slot) const;
+  [[nodiscard]] std::vector<Path_point> trace_path(uint32_t endpoint, size_t group, unsigned transition) const;
   // [pin * 2 + transition]: the arrivals of a slot by where the path starts,
   // with the delays as they are. The later of the two is the arrival.
   struct Launches {

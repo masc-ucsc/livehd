@@ -51,6 +51,14 @@ TEST(TimingReport, APortOnlyRemapKeepsAnExistingPortTarget) {
   inputs.setup_periods[remapped.port_key] = 180;
   timer.rebind(*g, inputs);
   EXPECT_FLOAT_EQ(timer.engine().report().wns_ps, -20);
+
+  inputs.setup_periods.clear();
+  inputs.sdc_text
+      = "create_clock -period 1000 [get_ports clk]\nset_input_delay 680 -clock clk -clock_fall [get_ports in]\n"
+        "set_output_delay 1250 -clock clk [get_ports out]\n";
+  const auto report = report_json(graphs, "top", inputs);
+  EXPECT_TRUE(report.contains(R"("period_limit":{"endpoint":"a:D","period_ps":1384)")) << report;
+  EXPECT_TRUE(report.contains(R"("worst_setup":{"endpoint":"out")")) << report;
 }
 
 namespace {

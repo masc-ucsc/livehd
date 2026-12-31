@@ -4677,7 +4677,12 @@ Engine::Launches Engine::launches(size_t slot) const {
 }
 
 std::vector<float> Engine::needed_periods(std::vector<Path_periods> *paths,
-                                          bool full_cycles) const {
+                                          bool full_cycles,
+                                          Period_limit *limit) const {
+  size_t limiting_endpoint = 0, limiting_slot = 0;
+  if (limit) {
+    *limit = {};
+  }
   if (paths) {
     paths->assign(constraints_.clocks.size(), {});
   }
@@ -4718,6 +4723,14 @@ std::vector<float> Engine::needed_periods(std::vector<Path_periods> *paths,
         }
       };
       extend(periods[clock], slack);
+      if (limit && periods[clock] > limit->needed_ps) {
+        limit->needed_ps = periods[clock];
+        limit->target_ps = period;
+        limit->budget_ps = budget;
+        limit->slack_ps = slack;
+        limiting_endpoint = e;
+        limiting_slot = slot;
+      }
       if (!paths) {
         continue;
       }
@@ -4736,6 +4749,17 @@ std::vector<float> Engine::needed_periods(std::vector<Path_periods> *paths,
       extend(ports, left(apart->ports));
       extend(registers, left(apart->registers));
     }
+  }
+  if (limit && limit->needed_ps > 0 &&
+      limiting_slot % corners_ == options_.path_corner) {
+    const auto pin = endpoints_[limiting_endpoint].pin;
+    const auto base = (limiting_endpoint * slots_ + limiting_slot) * 2;
+    const auto slack = [&](unsigned t) {
+      return endpoint_required_[base + t] -
+             arrival_[index(pin, limiting_slot, t)];
+    };
+    limit->path =
+        trace_path(pin, limiting_slot / corners_, slack(1) < slack(0));
   }
   return periods;
 }
@@ -5922,7 +5946,6 @@ Engine::estimate_path(std::span<const uint32_t> pins) const {
 }
 
 std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
-  std::vector<Path_point> path;
   unsigned transition = 0;
   size_t group = 0;
   const size_t C = corners_;
@@ -5937,7 +5960,7 @@ std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
       }
     }
     if (endpoint == no_index) {
-      return path;
+      return {};
     }
   } else if (const auto e = endpoint_of(endpoint);
              e != no_endpoint && endpoint_path_slack_[e] != inf) {
@@ -5968,6 +5991,13 @@ std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
       }
     }
   }
+  return trace_path(endpoint, group, transition);
+}
+
+std::vector<Path_point> Engine::trace_path(uint32_t endpoint, size_t group,
+                                           unsigned transition) const {
+  std::vector<Path_point> path;
+  const size_t C = corners_;
   // From the launch to `pin`, through the latches that were open.
   const auto up_to = [&](uint32_t pin, unsigned edge) {
     std::vector<Path_point> points;

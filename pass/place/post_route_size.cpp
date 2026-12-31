@@ -400,6 +400,22 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     }
     const double target = io.setup_target_ps / score.time_unit_ps;
     const bool setup_first = io.grid && !timed && score.wns && *score.wns < target;
+    // Keep the ordinary WNS window. A check with only a fraction of a
+    // cycle can limit frequency outside it. Rank its drivers by the
+    // equivalent full-cycle slack, without changing reported slack.
+    std::unordered_set<const Timing_feedback::Pin*> limiting;
+    double period_slack = 0;
+    if (setup_first && score.period_limit) {
+      const auto& check = *score.period_limit;
+      period_slack = (check.target_ps - check.needed_ps) / score.time_unit_ps;
+      if (period_slack < *score.wns) {
+        for (const auto& label : check.path) {
+          if (const auto* pin = score.find_label(label)) {
+            limiting.insert(pin);
+          }
+        }
+      }
+    }
     const bool check_access = timed || setup_first;
     std::vector<std::vector<uint32_t>> nets_of(check_access ? routed.components.size() : 0);
     std::vector<size_t> pin_count(routed.components.size());
@@ -516,7 +532,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
         continue;
       }
       const double stress = stress_of(*c, *p, score.time_unit_ps);
-      const double slack = p->slack.value_or(0);
+      const double slack = !limiting.empty() && limiting.contains(p) ? std::min(period_slack, p->slack.value_or(0)) : p->slack.value_or(0);
       const bool on_worst = !timed && p->slack && score.wns && (io.grid || (*score.wns < target && slack < target)) && slack <= *score.wns + .1 * period;
       const bool recover = !timed && !options.local_sizing && io.grid && stress <= 1 && !on_worst && p->slack && score.wns && slack > std::max(0., *score.wns);
       if (stress <= 1 && !on_worst && !recover) {
@@ -1177,8 +1193,12 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     const bool wns_up = after.wns && score.wns && *after.wns > *score.wns + eps;
     const bool wns_same = after.wns && score.wns && std::abs(*after.wns - *score.wns) <= eps;
     const bool tns_up = after.tns && score.tns && *after.tns > *score.tns + eps;
-    // Setup WNS up, else TNS up at the same WNS; never more electrical violations. A round that only lowers the flow timer's
-    // violation count is not kept: the reroute is not free.
+    const bool check_period = io.grid && score.period_limit.has_value();
+    const double period_gain = check_period && after.period_limit ? score.period_limit->needed_ps - after.period_limit->needed_ps : 0;
+    const bool period_ok = !check_period || (after.period_limit && period_gain >= -eps * score.time_unit_ps);
+    // Permit a faster clock at unchanged WNS. A period gain alone may
+    // neither make the other paths worse in total nor spend hold slack.
+    const bool period_win = wns_same && period_gain > eps * score.time_unit_ps && after.tns && score.tns && *after.tns + eps >= *score.tns;
     const bool area_win = io.grid && wns_same && after.tns && score.tns && *after.tns + eps >= *score.tns && delta_area < -eps;
     const auto hold_ok = [&] {
       if (!io.grid || !score.hold_wns) {
@@ -1194,11 +1214,15 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
              || (timed && wns_up && 4 * (was - *after.hold_wns) <= *after.wns - *score.wns && (was < 0 || *after.hold_wns >= 0));
     };
     constexpr double kWorthGrowth = 1e-4;  // of the critical path delay
-    const bool worth_growth = !io.grid || timed || delta_area <= eps || (wns_up && after.gained_setup(score, kWorthGrowth));
+    const bool worth_growth = !io.grid || timed || delta_area <= eps || (wns_up && after.gained_setup(score, kWorthGrowth))
+                              || (period_win && period_gain >= kWorthGrowth * score.period_limit->needed_ps);
     const bool preserves_total = !options.local_sizing || !score.tns || (after.tns && *after.tns + eps >= *score.tns);
-    const bool keep = preserves_total && worth_growth && hold_ok() && extract_error.empty() && after.violations <= score.violations
-                      && (wns_up || (wns_same && tns_up) || area_win);
+    const bool keep = preserves_total && period_ok && worth_growth && hold_ok() && extract_error.empty() && after.violations <= score.violations
+                      && (wns_up || (wns_same && tns_up) || period_win || area_win);
     if (trial && extract_error.empty()) {
+      if (check_period && after.period_limit) {
+        report += std::format(",\"period_before_ps\":{},\"period_after_ps\":{}", score.period_limit->needed_ps, after.period_limit->needed_ps);
+      }
       report += std::format(",\"wns_before\":{},\"wns_after\":{},\"tns_before\":{},\"tns_after\":{},\"violations_before\":{},\"violations_after\":{}",
                             score.wns.value_or(0) * score.time_unit_ps, after.wns.value_or(0) * after.time_unit_ps, score.tns.value_or(0) * score.time_unit_ps,
                             after.tns.value_or(0) * after.time_unit_ps, score.violations, after.violations);

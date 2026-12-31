@@ -11336,6 +11336,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             res.recipe_steps.emplace_back(std::format("synth.fanout.repair.buffers={}.excess={}.remaining={}", repaired.buffers, prior, now.excess));
           },
           export_trees);
+      // Measure the actual placement seed before a side export realizes its
+      // own trees. The final cell round may still have a tighter clock aim.
+      if (run_sta && !sdc.empty() && livehd::diag::enabled("synth", "stage-timing")) {
+        auto asked = timing_inputs(library, "synthesis timing");
+        asked.setup_periods.clear();
+        const auto path = root + "/synthesis_timing.json";
+        const auto timing = livehd::timing::fast::report_json(library, top, asked);
+        if (const auto error = livehd::file_utils::write_file_atomic(path, timing)) {
+          throw Lhd_error{"io", "cannot write synthesis timing report", path};
+        }
+        res.outputs.push_back(path);
+        livehd::diag::info("synth", "stage-timing", "time").msg("Wrote synthesis timing to {}", path).emit();
+      }
       if (report) {
         const auto path = root + "/fanout.json";
         std::ofstream out(path);
@@ -14341,25 +14354,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           throw Lhd_error{"checkpoint", "with synth.dr.post_size the hold repair starts from post-route sizing's result",
                           "use --from detail_router.post_size"};
         }
-        const auto text = [&](const char* key) { return std::string(s[key].GetString()); };
+        const auto file = [&](const char* key) { return loaded.checked_file(s[key].GetString()).string(); };
         auto library = std::make_shared<hhds::GraphLibrary>();
-        library->load(text("graph"));
+        library->load(file("graph"));
         const auto io = library->find_io(top);
         if (!io || !io->get_graph()) {
-          throw Lhd_error{"checkpoint", "the " + step + " entry graph has no top", text("graph")};
+          throw Lhd_error{"checkpoint", "the " + step + " entry graph has no top", file("graph")};
         }
         steps_placed_library = library;  // `placed` ends with the placement block; the reports still read its graph
         state.fp_library = library;
         state.graph = io->get_graph();
-        state.floorplan = steps_read_frame(text("frame"), place_options.technology().lef);
-        if (const auto rc = text("rc"); !rc.empty()) {
+        state.floorplan = steps_read_frame(file("frame"), place_options.technology().lef);
+        if (const auto rc = file("rc"); !rc.empty()) {
           state.parasitics
               = std::make_shared<livehd::physical::Parasitics>(livehd::physical::deserialize_parasitics_exact(livehd::file_utils::read_file(rc).value_or("")));
         }
-        state.pin_locations = text("pin_locations").empty() ? steps_pin_locations(state.floorplan, place_options.technology().lef)
-                                                            : steps_read_pin_locations(text("pin_locations"), state.floorplan);
-        if (s.HasMember("buffer_plan") && !text("buffer_plan").empty()) {
-          std::ifstream plan(text("buffer_plan"));
+        state.pin_locations = file("pin_locations").empty() ? steps_pin_locations(state.floorplan, place_options.technology().lef)
+                                                            : steps_read_pin_locations(file("pin_locations"), state.floorplan);
+        if (s.HasMember("buffer_plan") && !file("buffer_plan").empty()) {
+          std::ifstream plan(file("buffer_plan"));
           state.buffer_plan = std::make_shared<livehd::gcell::Hints>(livehd::gcell::read_hints(plan));
           follow_plan(state);
         }
@@ -14377,7 +14390,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             end_virtual_trees();
           }
         }
-        state.qor = text("qor");
+        state.qor = s["qor"].GetString();
         state.cells_legal = s["cells_legal"].GetBool();
         state.boundary_refined = s["boundary_refined"].GetBool();
         if (s["accepted_chunk_plan"].IsString()) {
@@ -14385,7 +14398,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         state.prects = steps_read_prects(s["prects"]);
         physical_clock_ready = s["physical_clock_ready"].GetBool();
-        if (const auto drivers = text("clock_drivers"); !drivers.empty()) {
+        if (const auto drivers = file("clock_drivers"); !drivers.empty()) {
           place_options.clock_net_drivers = std::make_shared<const livehd::placement::Clock_driver_pins>(steps_read_clock_drivers(drivers, state.floorplan));
         }
         if (physical_clock_ready) {  // the clock handoff of final_plan.clock_tree (build_clock): the timers on its constraints
@@ -14398,11 +14411,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             fast_ranker->propagate_clocks();
           }
         }
-        if (const auto clock_json = text("pcrs_clock_json"); !clock_json.empty()) {
+        if (const auto clock_json = file("pcrs_clock_json"); !clock_json.empty()) {
           fs::copy_file(clock_json, fs::path(place_options.output_dir) / "pcrs_clock.json", fs::copy_options::overwrite_existing);
         }
         route_pin_slack.clear();
-        if (const auto pin_slack = text("pin_slack"); !pin_slack.empty()) {
+        if (const auto pin_slack = file("pin_slack"); !pin_slack.empty()) {
           std::ifstream in(pin_slack);
           std::string header, pin;
           double slack = 0;
@@ -14431,10 +14444,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& kv : s["findings"].GetArray()) {
             route_state.outcome.findings[kv[0].GetString()] = kv[1].GetInt64();
           }
-          route_state.outcome.stats = text("stats");
-          route_state.outcome.access = steps_read_access(text("access"), state.floorplan);
-          route_state.outcome.verify_findings = steps_read_verify(text("verify"));
-          route_state.routed_def = text("routed_def");
+          route_state.outcome.stats = s["stats"].GetString();
+          route_state.outcome.access = steps_read_access(file("access"), state.floorplan);
+          route_state.outcome.verify_findings = steps_read_verify(file("verify"));
+          route_state.routed_def = file("routed_def");
         }
         if (s.HasMember("rc_counts")) {
           route_state.routed_rc = true;
@@ -16215,6 +16228,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       const bool time_gr = gr_checkpoint && run_sta && !macro_plan_only;
       const bool apply_early_rc = rcx_timing || time_gr;
+      const bool gr_only = !run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || gr_checkpoint;
+      const auto verdict_frame = synth_set(opts, "place.legroute.verdict_frame", "gate");
+      const bool legal_verdict = run_route && verdict_frame == "legal";
+      const bool sites_first = route_state.from < 210 && (legal_verdict || truthy(synth_set(opts, "dr.sites_first", "true")));
+      const bool legal_guides = !gr_only && sites_first;
       const auto stage_rc = [&]() -> const livehd::physical::Parasitics& {
         if (!placed.parasitics) {
           throw Lhd_error{"unsupported", "no physical nets for SPEF extraction", "check the placement and wire RC inputs"};
@@ -16230,9 +16248,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       livehd::rcx::Early_rc early;
       if (!place_rcx.empty() || !gr_rcx.empty() || apply_early_rc) {
         place_options.legroute_options.keep_layer_capacity = true;
+        early = place_options.placement_rcx(place_options.signal_wire(place_options.technology().lef));
+      }
+      // With site legalization the guide stage builds its fallback trees
+      // at the new sites. Only an explicit placement SPEF needs both views.
+      if (!place_rcx.empty() || (!legal_guides && (!gr_rcx.empty() || apply_early_rc))) {
         export_rcx(place_rcx, [&] {
           const auto& tech = place_options.technology().lef;
-          early = place_options.placement_rcx(place_options.signal_wire(tech));
           livehd::placement::Layer_capacity_grid grid;
           try {
             grid = livehd::placement::placement_capacity(tech, placed.floorplan, place_options.legroute_options);
@@ -16241,7 +16263,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           auto snapshot = livehd::rcx::placed(placed.floorplan, stage_rc(), placed.pin_locations, grid, early);
           // The next stage also needs the adjusted trees for single-tile nets when STA is disabled.
-          if ((apply_early_rc || !gr_rcx.empty()) && !route_resume) {
+          if ((apply_early_rc || !gr_rcx.empty()) && !route_resume && !legal_guides) {
             apply_rcx(snapshot, livehd::physical::Parasitics::Stage::placement);
           }
           return snapshot;
@@ -16250,7 +16272,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto export_gr
           = [&](const livehd::physical::Floorplan& frame, const livehd::gcell::Hints& hints, const livehd::placement::Layer_capacity_grid& grid) {
               export_rcx(gr_rcx, [&] {
-                auto snapshot = livehd::rcx::global_route(frame, place_options.technology().lef, stage_rc(), hints, grid, early);
+                const auto& tech = place_options.technology().lef;
+                auto snapshot = legal_guides ? livehd::rcx::global_route_from_sites(frame, tech, place_options.net_wire(tech), hints, grid, early)
+                                             : livehd::rcx::global_route(frame, tech, stage_rc(), hints, grid, early);
                 if (apply_early_rc) {
                   apply_rcx(snapshot, livehd::physical::Parasitics::Stage::global_route);
                   if ((!run_route || time_gr) && fast_sta && synth_set(opts, "route.timing_si", "1") != "0") {
@@ -16270,7 +16294,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
       }
-      const bool gr_only = !run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || gr_checkpoint;
       if (gr_only && (!gr_rcx.empty() || time_gr || calibration)) {
         livehd::placement::Legroute_plan_report global;
         const auto hints = livehd::placement::global_route_hints(placed.floorplan, place_options, &global);
@@ -16414,11 +16437,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // synth.place.legroute.verdict_frame: gate (the stop judges the gate's frame, above) or legal (the
       // stop judges the frame the router gets, with a site for every cell, planned at real capacity right
       // before the detailed route; the gate's verdict is then reported, not judged)
-      const auto verdict_frame = synth_set(opts, "place.legroute.verdict_frame", "gate");
       if (verdict_frame != "gate" && verdict_frame != "legal") {
         throw Lhd_error{"usage", "place.legroute.verdict_frame must be gate or legal", ""};
       }
-      const bool legal_verdict = run_route && verdict_frame == "legal";
       bool legal_stop = false;
       if (run_route) {
         for (const auto* name : {"clock_audit.json", "post_hold.json", "post_size.json"}) {
@@ -16641,7 +16662,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         // Every cell gets a legal site before there are guides and wires. A cell that waits for its first net can find its rows full by then,
         // and stands away from the place that its guide was made for.
-        const bool sites_first = route_state.from < 210 && (legal_verdict || truthy(synth_set(opts, "dr.sites_first", "true")));
         std::map<std::string, int64_t> seats;
         double seats_s = 0;
         if (sites_first) {
@@ -16692,6 +16712,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               for (auto& pin : request.pin_slack) {
                 if (const auto* timed = feedback.find_label(pin.pin); timed && timed->slack && std::isfinite(*timed->slack)) {
                   pin.slack_ps = *timed->slack * feedback.time_unit_ps;
+                }
+              }
+              // The placement checkpoint retains its own timing. Capture the
+              // updated priorities for a standalone replay of detailed routing.
+              if (livehd::diag::enabled("pass.route", "route-priorities")) {
+                std::ofstream tsv(route_dir / "route_timing.tsv");
+                tsv << "# physical_pin slack_ps after global route\n" << std::setprecision(17);
+                for (const auto& pin : request.pin_slack) {
+                  tsv << std::quoted(pin.pin) << '\t' << pin.slack_ps << '\n';
                 }
               }
             }

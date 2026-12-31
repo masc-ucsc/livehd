@@ -1049,18 +1049,32 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     value.criticality = engine_->criticality(pin);
     value.clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
   }
-  // The worst path, as labels.
+  // Share the pin lookup between the absolute slack and period traces.
   if (result.wns) {
     absl::flat_hash_map<uint32_t, size_t> label_of;
-    for (const auto& point : engine_->worst_path()) {
+    const auto labels = [&](const std::vector<Path_point>& points, std::vector<std::string>& path) {
+      if (points.empty()) {
+        return;
+      }
       if (label_of.empty()) {
         label_of.reserve(mapping_.layout_pin.size());
         for (size_t i = 0; i < mapping_.layout_pin.size(); ++i) {
           label_of.emplace(mapping_.layout_pin[i], i);
         }
       }
-      if (const auto it = label_of.find(point.pin); it != label_of.end()) {
-        result.path.push_back(mapping_.layout->labels[it->second].str());
+      for (const auto& point : points) {
+        if (const auto it = label_of.find(point.pin); it != label_of.end()) {
+          path.push_back(mapping_.layout->labels[it->second].str());
+        }
+      }
+    };
+    labels(engine_->worst_path(), result.path);
+    if (rc_ && rc_->stage == physical::Parasitics::Stage::detailed_route && !engine_->constraints().common_full_cycle_period()) {
+      Engine::Period_limit check;
+      (void)engine_->needed_periods(nullptr, false, &check);
+      if (check.needed_ps > 0 && finite(check.needed_ps)) {
+        result.period_limit = livehd::timing::Feedback::Period_limit{check.needed_ps, check.target_ps, {}};
+        labels(check.path, result.period_limit->path);
       }
     }
   }

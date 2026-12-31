@@ -441,6 +441,35 @@ TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
   EXPECT_EQ(fb.path.back(), "ub:D");
 }
 
+TEST(PhysicalRank, RoutedFeedbackKeepsASecondPathForThePeriodLimit) {
+  Design design;
+  auto config = options();
+  const double unit = lt::parse(config.liberty_texts.front()).time_unit_ps;
+  config.sdc_text
+      += std::format("set_input_delay {} -clock clk -clock_fall [get_ports d]\nset_output_delay {} -clock clk [get_ports q]\n", 680 / unit, 1250 / unit);
+  fast::Physical_ranker ranker(std::move(config));
+  auto frame = std::make_shared<ph::Parasitics>(*rc(0, 0));
+  frame->nets.push_back({
+      .driver = "d", .nodes = {{"d", 0}, {"ua:D", 0}},
+           .edges = {{0, 1, 0}}
+  });
+  frame->nets.push_back({
+      .driver = "ub:Q", .nodes = {{"ub:Q", 0}, {"q", 0}},
+           .edges = {{0, 1, 0}}
+  });
+  EXPECT_FALSE(ranker.evaluate(design.graph, frame, {}).period_limit);
+  auto routed = std::make_shared<ph::Parasitics>(*frame);
+  routed->stage = ph::Parasitics::Stage::detailed_route;
+  const auto fb = ranker.evaluate(design.graph, routed, {});
+  ASSERT_FALSE(fb.path.empty());
+  EXPECT_EQ(fb.path.back(), "q");
+  ASSERT_TRUE(fb.period_limit);
+  EXPECT_NEAR(fb.period_limit->needed_ps, 1384, 1e-3);
+  EXPECT_NEAR(fb.period_limit->target_ps, 1000, 1e-3);
+  ASSERT_FALSE(fb.period_limit->path.empty());
+  EXPECT_EQ(fb.period_limit->path.back(), "ua:D");
+}
+
 TEST(PhysicalRank, VirtualRootWithoutAMasterIsTimedWithTheDefaultBuffer) {
   Design design;
   auto wide = std::make_shared<ph::Parasitics>(*rc(0, 0));

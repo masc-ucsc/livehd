@@ -495,6 +495,18 @@ Snapshot global_route(const ph::Floorplan& fp, const ph::Technology& tech, const
   return out;
 }
 
+Snapshot global_route_from_sites(const ph::Floorplan& fp, const ph::Technology& tech, const pl::Net_wire_rc& wire, const gcell::Hints& hints,
+                                 const pl::Layer_capacity_grid& grid, const Early_rc& model) {
+  ph::Pin_locations pins;
+  auto rc = pl::estimate_floorplan_rc(fp, tech, wire, {}, {}, &pins);
+  // Even a wire with a guide contributes to the local track demand of a
+  // single-tile wire. Charge the placement once, before overlaying guides.
+  if (!grid.layers.empty()) {
+    placed(fp, rc, pins, grid, model).apply(rc, ph::Parasitics::Stage::placement);
+  }
+  return global_route(fp, tech, rc, hints, grid, model);
+}
+
 namespace {
 struct Piece {
   size_t net;

@@ -25,7 +25,7 @@ sdc = root / "chip.sdc"
 sdc.write_text("create_clock -name clk -period 5 [get_ports clk]\n")
 
 
-def run(name, *settings, steps=(), config=None):
+def run(name, *settings, steps=(), config=None, debug=None):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "chip", "-q", "--workdir", str(work),
            "--set", f"synth.liberty={data}/cells.lib",
@@ -38,8 +38,11 @@ def run(name, *settings, steps=(), config=None):
         cmd.extend(["--set", f"synth.sdc={sdc}"])
     for setting in settings:
         cmd.extend(["--set", setting])
-    if steps:
+    if steps or debug:
         cmd.remove("-q")
+    if debug:
+        cmd.extend(["-d", debug])
+    if steps:
         cmd.extend(["--result-json", str(work.with_suffix(".json")), *steps])
     p = subprocess.run(cmd, text=True, capture_output=True)
     if p.returncode and steps and work.with_suffix(".json").exists():
@@ -192,6 +195,7 @@ assert gr_probe("checkpoint", f"synth.gr.spef={checkpoint}", restart=True) == ba
 assert check(checkpoint)[0]
 # A completed physical cache entry cannot supply the intermediate guides.
 run("no_dump", *physical, "synth.route=true")
+assert not (root / "no_dump/synth/route/route_timing.tsv").exists()
 gr_probe("no_dump")
 gr_probe("ot_probe", "synth.mapper=bsyn", "synth.timing.engine=opentimer")
 run("untimed_probe", *physical, "synth.route=true", "synth.timing=false", f"synth.gr.spef={untimed}", steps=("--until", "global_router"))
@@ -258,10 +262,24 @@ assert all(math.isclose(a, b, rel_tol=1e-3) for a, b in zip(wire("wire_deck", f"
 # Clock planning can use the same deck without requesting a signal SPEF.
 run("deck_clock", *physical, "synth.clock.tree.rcx=true", f"synth.rcx_rules={rules}")
 calibrated = run("deck", *physical, "synth.route=true", f"lhd.synth.rcx_rules={rules}",
-                 f"synth.place.spef={place}", f"synth.gr.spef={gr}", f"synth.dr.spef={repeat}")
+                 f"synth.place.spef={place}", f"synth.gr.spef={gr}", f"synth.dr.spef={repeat}", debug="route-priorities,stage-timing")
+seed = json.loads((root / "deck/synth/synthesis_timing.json").read_text())["designs"][0]
+assert seed["parasitics"]["model"] == "lef_footprints", seed["parasitics"]
+assert seed["setup_summary"]["clock_frequencies"]["clk"]["period_ps"] == 5000
+assert seed["setup_summary"]["worst_setup"]["path"]
+assert not (root / "deck_clock/synth/synthesis_timing.json").exists()
 assert check(place)[0] and check(gr)[1] and check(repeat)[1]
 assert calibrated["parasitics"]["model"] == "detailed_route_rcx"
 assert calibrated["parasitics"]["identity"] != final["parasitics"]["identity"]
+
+
+def pin_slacks(stage):
+    path = root / "deck/synth" / stage / "route_timing.tsv"
+    return {pin: float(slack) for pin, slack, *_ in (line.split("\t") for line in path.read_text().splitlines()[1:])}
+
+
+placed, routed = pin_slacks("place"), pin_slacks("route")
+assert placed.keys() == routed.keys() and placed != routed
 
 # Separate regions can contain gates with the same local name. Flattening
 # must preserve the scope on both, including when a register shadows a port.

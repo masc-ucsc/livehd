@@ -55,6 +55,9 @@ with `--set route.access_patterns=true` (off by default).
 Technologies with wide landing pads or single-track pins can already
 require reservations. Compare completed routes at the same placement,
 including the cost in search expansions, routed timing and wire length.
+The router also tracks the ends of fixed macro pins separately from
+merged obstacles. A wire on the next track may need to extend past an
+exposed corner even if the pin has no connected net.
 
 On wide pads a legal via can still have no path to the next layer. The
 router retries covered pin edges and can reroute a single blocking signal
@@ -67,6 +70,9 @@ For a standalone recovery run on an already routed DEF, use
 initially keep their endpoint cells at the input sites. A subsequent
 repair can move a cell after ripping its incident routes. Check the
 resulting DEF for opens as well as missing nets.
+With `short_search` enabled in recovery, the router checks `post_atomic_stop`
+before each queued repair in a plain rip-up pass. This lets it restore the
+best routing even if the last open net starts a long chain of displacements.
 
 A failed net can also go through the wires of others. The synthesis flow does
 this by default (`--set synth.dr.partial_ripup=false` turns it off), standalone
@@ -182,14 +188,25 @@ are a small number of unwired signals, the first round can retry them
 outside the global guides on the settled placement. This needs partial
 rip-up, uses the remaining search budget and skips partial routes
 and pin-window handoffs. Clocks stay routed on their original tracks.
-A round must reduce
-the total finding count, preserve existing connections and avoid increasing
+With short search enabled, this final search uses an unweighted distance
+bound. When sites are settled and no spacing or capacity changes are
+needed, window repair records the changed nets and reservations for
+rollback. Other windows still save the complete router state.
+A round must reduce the total finding count, preserve existing connections and avoid increasing
 the geometry count. A rejected round restores the DEF and findings report.
 When recovering an existing DEF with `route.adopt=true`, the writer keeps
 the original paths of untouched nets. Rebuilding these paths from track
 occupancy can lose pin contacts or combine metal from different nets.
 
 ## Replaying placement and clock routing
+
+Keep the complete ordered LEF list, including any policy LEF that sets
+the signal layer range. Omitting it can let a standalone repair use
+layers reserved for other purposes. When extraction updates pin slacks
+at global route, `lhd synth -d route-priorities` writes the priorities
+handed to the detailed router in `synth/route/route_timing.tsv`.
+Pass this file as `timing:` to `lhd route`. The placement checkpoint
+keeps its earlier values in `synth/place/route_timing.tsv`.
 
 For a placed DEF, give the standalone planner the same signal range as
 detailed routing. For example, run

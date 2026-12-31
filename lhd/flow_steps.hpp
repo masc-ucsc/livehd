@@ -117,14 +117,18 @@ std::string hex(uint64_t value);
 uint64_t    binary_hash();
 
 struct File_entry {
-  std::filesystem::path path;  // owned: relative to the entry directory; referenced: absolute
+  std::filesystem::path path;  // owned paths are relative to the entry, references are used as recorded
   bool                  ref = false;
 };
 
 struct Loaded {
-  std::filesystem::path dir;    // the entry directory
-  std::string           state;  // entry state.json (the kernel's own metadata), verbatim
-  bool                  binary_differs = false;
+  std::filesystem::path dir;  // the entry directory
+  std::string state;          // entry state.json (the kernel's own metadata), verbatim
+  bool binary_differs = false;
+  std::vector<File_entry> files;
+
+  // Resolve a path recorded in the state to the file checked by load_entry.
+  [[nodiscard]] std::filesystem::path checked_file(const std::filesystem::path& recorded) const;
 };
 
 // One per `lhd synth` process (area retries re-enter the flow with the next attempt number).

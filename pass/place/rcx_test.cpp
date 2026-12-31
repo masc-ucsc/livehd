@@ -184,6 +184,19 @@ TEST(Rcx, GlobalDetourUsesDirectionalEdges) {
   EXPECT_NEAR(analysis.elmore_ps[5][0], 0.065, 1e-12);
   guide.kind = gcell::Hints::single;
   EXPECT_EQ(global_route(fp, {}, rc, grid, {}, {}).nets.at(0).tree, rc.nets[0]);
+
+  // The detailed router gives each cell a site before building its guides.
+  // A net confined to one tile still needs the new pin separation.
+  fp.dbu = 1000;
+  fp.terminals[1].x = 750;
+  const placement::Net_wire_rc wire{
+      {2, 3, 4, 5, "unit"},
+      {}
+  };
+  const auto legal = global_route_from_sites(fp, {}, wire, grid, {}, {wire.signal, {}});
+  ASSERT_EQ(legal.nets.size(), 1);
+  EXPECT_DOUBLE_EQ(legal.nets.front().tree.wire_length_um, .25);
+  EXPECT_DOUBLE_EQ(placement::late::analyze_rc_tree(legal.nets.front().tree, 1).total_cap_ff[0], .75);
 }
 
 namespace {

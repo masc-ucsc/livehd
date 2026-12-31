@@ -398,12 +398,12 @@ std::vector<uint32_t> clock_drivers(const Bound_graph& bound, const Engine& engi
   }
 }
 
-void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, uint32_t endpoint, double unit_div) {
+void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, std::span<const Path_point> path, const Bound_graph& bound, double unit_div) {
   const auto& netlist = *bound.netlist;
   const auto& types = netlist.types();
   w.StartArray();
   float previous = 0;
-  for (const auto& point : engine.worst_path(endpoint)) {
+  for (const auto& point : path) {
     w.StartObject();
     w.Key("pin");
     w.String(pin_label(bound, point.pin).c_str());
@@ -792,6 +792,31 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
   w.EndObject();
   if (!reach.empty()) {
     write_clock_frequencies(w, engine, bound, reach);
+    // On mixed edges the WNS path can have a shorter period requirement.
+    // Only attach a trace when the measured period agrees with this
+    // evaluation. Latch borrowing can require a separate timing solve.
+    if (!constraints.common_full_cycle_period() && !unbound_capture && bound.mapping_complete() && engine.report().unsupported.empty()) {
+      Engine::Period_limit check;
+      (void)engine.needed_periods(nullptr, false, &check);
+      const auto longest = std::ranges::max_element(reach, {}, [](const auto& c) { return c.second.shortest_ps; });
+      if (!check.path.empty() && check.needed_ps == longest->second.shortest_ps) {
+        w.Key("period_limit");
+        w.StartObject();
+        w.Key("endpoint");
+        w.String(pin_label(bound, check.path.back().pin).c_str());
+        w.Key("period_ps");
+        w.Double(check.needed_ps);
+        w.Key("target_ps");
+        w.Double(check.target_ps);
+        w.Key("budget_ps");
+        w.Double(check.budget_ps);
+        w.Key("slack_ps");
+        w.Double(check.slack_ps);
+        w.Key("path");
+        write_setup_path(w, check.path, bound, unit_div);
+        w.EndObject();
+      }
+    }
   }
   if (include_shortest && !reach.empty()) {
     w.Key("shortest_periods_ps");
@@ -826,7 +851,7 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
     }
     w.Key("path");
     if (traced) {
-      write_setup_path(w, engine, bound, worst_endpoint, unit_div);
+      write_setup_path(w, engine.worst_path(worst_endpoint), bound, unit_div);
     } else {
       w.Null();
     }
@@ -2347,7 +2372,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("critical_src");
     w.String(src_of(ends.front().second).c_str());
     w.Key("path");
-    write_setup_path(w, engine, bound, ends.front().second, unit_div);
+    write_setup_path(w, engine.worst_path(ends.front().second), bound, unit_div);
   }
   w.Key("endpoints");
   w.StartArray();

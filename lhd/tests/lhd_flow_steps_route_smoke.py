@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 root = Path(os.environ['TEST_TMPDIR']) / 'flow_steps_route'
@@ -94,6 +95,19 @@ for e in ['200-detail_router.route', '210-detail_router.timing', '220-detail_rou
     assert (w / 'steps' / e / 'entry/entry.json').exists(), e
 listing = subprocess.run([lhd, 'synth', '--workdir', str(w), '--list-steps', '-q'], capture_output=True, text=True, cwd=root)
 assert re.search(r'200\s+detail_router\.route\s+done\s+\S+\s+entry', listing.stdout), listing.stdout
+
+# A parallel experiment may copy a checkpoint while the original workdir
+# starts a new placement. Only the copy's validated frame belongs to it.
+copy = root / 'experiment'
+shutil.copytree(w, copy)
+frame = w / 'steps/200-detail_router.route/entry/frame.def'
+saved_frame = frame.read_bytes()
+try:
+    frame.write_text('A different placement attempt\n')
+    run([lhd, 'synth', '--workdir', str(copy), '--from', 'detail_router.route', '--until', 'detail_router.route'], 'copy_route')
+    assert (copy / 'synth/route/routed.def').read_bytes() == (w / 'steps/210-detail_router.timing/entry/routed.def').read_bytes()
+finally:
+    frame.write_bytes(saved_frame)
 
 # R3 on each step, latest first (a restart rewrites the entries after its step, never the one it starts from)
 for step in ['physical_cache.store', 'detail_router.hold_repair', 'detail_router.post_size', 'detail_router.timing', 'detail_router.route']:
