@@ -141,6 +141,9 @@ int main(int argc, char** argv) {
         obj.fixed = box(o["fixed_dbu"]);
       }
       if (obj.macro) {
+        if (o.HasMember("color_id")) {
+          obj.color_id = str(o, "color_id");
+        }
         ++macros;
       } else {
         cells += obj.cells;

@@ -23,6 +23,32 @@ struct Chunk_plan_infeasible : std::runtime_error {
 };
 
 using Chunk_box = std::array<double, 4>;  // xl, yl, xh, yh in DBU
+// Prefer an escape track between neighboring cut pins. The intervening
+// slots remain legal when a forced cut runs out of preferred slots.
+inline constexpr int contact_track_stride = 2;
+inline constexpr double contact_merge_fraction = .75;
+// The cut pin allocator selects one crossing layer per edge direction.
+// Keep track phase and the one-pitch clearance at both ends of the edge.
+struct Chunk_contact_grid {
+  struct Pattern {
+    double start, step;
+    int64_t count;
+  };
+  std::array<std::vector<Pattern>, 2> lines;
+  double share = 1;
+  double slots(int axis, double lo, double hi, double fallback_rate) const;
+};
+// Physical dimensions of an automatically generated placer domain.
+struct Chunk_shape {
+  static constexpr double adaptive_max_aspect = 8;
+  double max_aspect = 4;
+  std::array<double, 2> minimum{};
+  bool fits(const Chunk_box& b) const {
+    const double w = b[2] - b[0], h = b[3] - b[1];
+    return w >= minimum[0] && h >= minimum[1] && std::min(w, h) > 0 && std::max(w, h) <= max_aspect * std::min(w, h);
+  }
+};
+
 struct Chunk_object {
   std::string id, instance, module, local;
   bool macro = false;
@@ -32,6 +58,7 @@ struct Chunk_object {
   std::array<double, 2> worker_halo{};     // per-side clearance for a macro movable in its home
   std::array<double, 2> route_blockage{};  // fraction of preferred tracks blocked by this master
   bool worker_memory = false;              // Release the parent memory pose inside its assigned home.
+  std::string color_id{};                  // Scoped synthesis color shared with logic or other macros, when present.
   Chunk_box macro_footprint(const Chunk_box& slot) const {
     const double x = std::round(slot[0] + .5 * std::max(0., slot[2] - slot[0] - width));
     const double y = std::round(slot[1] + .5 * std::max(0., slot[3] - slot[1] - height));
@@ -78,6 +105,7 @@ struct Fp_chunk {
   std::optional<Chunk_box> reference_box;  // Disjoint pre-edit layout for replay.
   bool aspect_locked = false;
   double shared_dbu2 = 0, incident_hpwl = 0, longest_span = 0;
+  Chunk_shape shape;
 };
 struct Chunk_overlap {
   int a, b;
@@ -100,6 +128,27 @@ struct Chunk_family_summary {
 struct Chunk_plan {
   Chunk_family_summary repeated_family;
   std::vector<std::pair<double, std::vector<Chunk_box>>> shape_candidates;
+  // Footprints before local seeding, in object order. Never derive the score from the winning placement.
+  std::vector<Chunk_box> global_footprints;
+  // Each fine tile survives coarsening intact, including its macro slots.
+  struct Tile {
+    std::vector<Chunk_box> pieces;
+    std::vector<int> members;
+  };
+  std::vector<Tile> fine_tiles;
+  size_t congested_merges = 0, contact_extensions = 0, congested_boundaries = 0;
+  double initial_contact_pressure = 0, final_contact_pressure = 0;
+  enum class Merge_order { compact, crossings, matching };
+  struct Trial {
+    size_t homes, peak_cells;
+    double terminals, peak_pressure, score;
+    Merge_order order = Merge_order::compact;
+    double feedthroughs = 0;
+    double estimated_crossings() const { return terminals / 2 + feedthroughs; }
+    double preferred_pressure() const { return contact_track_stride * peak_pressure; }
+  };
+  std::vector<Trial> tile_trials;
+  double fine_overlap = 0, selected_overlap = 0;
   Chunk_route_grid route;
   std::vector<Chunk_overlap> overlaps;
   unsigned overlap_cycles = 0;
@@ -120,6 +169,10 @@ struct Chunk_plan {
   std::vector<std::string> density_source;
   std::vector<int> home;
   uint64_t budget = 0, input_key = 0;
+  std::array<double, 2> pitch{};
+  uint64_t route_workspace(const Chunk_box& b, size_t cells, size_t incidences) const {
+    return predictor.route_workspace(cells, incidences, (b[2] - b[0]) / pitch[0] * ((b[3] - b[1]) / pitch[1]));
+  }
 };
 class Chunk_model {
   std::map<std::pair<bool, std::string>, int> index;
@@ -131,16 +184,19 @@ class Chunk_model {
     std::optional<Chunk_box> terminal_bounds;
   };
   std::vector<Edge> edges;
+  // Pre-tree clocks and other masked nets still need physical tracks on a cut.
+  std::map<std::vector<int>, unsigned> routing_only;
   size_t net_count = 0;
-  void order_connected(std::vector<int>& ids, uint64_t capacity, const Chunk_predictor& predictor) const;
   std::optional<Chunk_plan> plan_with(Chunk_box core, double site, double row, uint64_t budget, double density, const metadata::Bundle* input,
                                       const std::string& design, const Chunk_predictor& predictor, bool only_saved) const;
 
 public:
-  std::map<std::vector<int>, unsigned> shared_nets() const;
+  std::map<std::vector<int>, unsigned> shared_nets(bool include_routing = false) const;
   int target_homes = 0;
+  double learn_work = 0;  // Fraction of the placement work available to probe the tile hierarchy.
   unsigned shape_rank = 0;
   double area_weight = 0;
+  double flop_span_dbu = 0;  // Positive selects adaptive bounds. A flop equivalent is a square of this side.
   struct Routing_pattern {
     std::string layer;
     int axis;
@@ -150,10 +206,13 @@ public:
   std::vector<Routing_pattern> routing_patterns;
   bool spread = false;
   double signal_pitch_dbu = 0;
+  double contact_tracks_per_dbu = 0;  // One preferred layer per boundary orientation.
+  Chunk_contact_grid contact_grid;
   std::map<size_t, std::pair<std::string, int>> bus_bits;
   double track_pitch = 0;
   std::array<double, 2> tracks_per_dbu{};
   bool repeated_scopes = false;
+  bool auto_scopes = false;  // Consider siblings for a split, keeping the single-home control when it fits.
   bool pack_scopes = false;  // group whole colors and macros across instance boundaries up to the worker budget
   bool connectivity = true;
   bool replay_learned_ports = false;  // Production handoff only. Ordinary plan replay recomputes contacts.
@@ -175,7 +234,7 @@ public:
   int add_summary(Chunk_object object);
   void add_member(int object, double w, double h, std::optional<Chunk_box> fixed);
   void net(std::vector<int>& pins, bool place, std::optional<std::array<double, 2>> terminal = {}, std::string_view name = {},
-           std::optional<Chunk_box> terminal_bounds = {});
+           std::optional<Chunk_box> terminal_bounds = {}, bool routed = false);
   Chunk_plan plan(Chunk_box core, double site, double row, uint64_t budget, double density, const metadata::Bundle* guidance, const std::string& design,
                   const Chunk_predictor& predictor = {}) const;
   rapidjson::Document record(const Chunk_plan&, const std::string& design) const;

@@ -34,7 +34,10 @@ TEST(Shared_definitions, TheCostIsTheLogicOfTheExtraCopies) {
 TEST(Shared_definitions, TheCheapestGoFirstUpToTheLimit) {
   // Copies of `a` add 1024 to a design of about 17000, those of `b` 512, and those of `c` 1536.
   std::vector<Shared_definition> d(4);
-  d[0] = {.size = 16384, .instances = {{1, 5}, {2, 3}, {3, 4}}, .kept = kKept};
+  d[0] = {
+      .size = 16384, .instances = {{1, 5}, {2, 3}, {3, 4}},
+           .kept = kKept
+  };
   d[1] = {.size = 256, .kept = kKept, .optional = kOptional};
   d[2] = {.size = 256, .kept = kKept, .optional = kOptional};
   d[3] = {.size = 512, .kept = kKept, .optional = kOptional};
@@ -68,6 +71,21 @@ TEST(Shared_definitions, ASmallEditKeepsTheChoice) {
     d[1] = {.size = size, .kept = kKept, .optional = kOptional};
     EXPECT_EQ(dissolve_cheap(d, 10), 1U) << size;
   }
+}
+
+TEST(Shared_definitions, BankWrappersExposeInputsButComputeBlocksStayShared) {
+  enum { top, bank, compute, ram };
+  std::vector<Shared_definition> d(4);
+  d[top] = {
+      .size = 4096, .instances = {{bank, 8}, {compute, 8}},
+           .kept = kKept
+  };
+  d[bank] = {.size = 512, .instances = {{ram, 2}}, .kept = kKept, .optional = kOptional};
+  d[compute] = {.size = 4096, .kept = kKept, .optional = kOptional, .ram_cells = 1};
+  d[ram] = {.size = 256, .ram_cells = 1};
+  EXPECT_EQ(dissolve_cheap(d, 0), 0U);
+  EXPECT_EQ(dissolve_cheap(d, 0, 512), 1U);
+  EXPECT_EQ(kept(d), (std::vector<bool>{true, false, true, false}));
 }
 
 TEST(Shared_definitions, ALargeCountDoesNotOverflow) {

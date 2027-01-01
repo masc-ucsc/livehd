@@ -23,6 +23,8 @@ struct Cut_object {
   double load = 0;                   // what the homes divide evenly
   uint64_t bytes = 0;                // bounded per home
   std::array<double, 2> position{};  // first guess
+  bool color = true;                 // supplies an independent color for the requested split
+  bool macro = false;                // footprint may be large even when the worker load is small
 };
 struct Cut_net {
   std::vector<int> objects;

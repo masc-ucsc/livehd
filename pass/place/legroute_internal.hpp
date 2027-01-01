@@ -103,6 +103,12 @@ struct Grid {
   int col_of(double x) const { return std::clamp(int(std::floor((x - x0) / tile_w)), 0, cols - 1); }
   int row_of(double y) const { return std::clamp(int(std::floor((y - y0) / tile_h)), 0, rows - 1); }
   int tile_of(double x, double y) const { return tile(col_of(x), row_of(y)); }
+  // Capacity of the edges leaving t to the right and above. The cut bound
+  // and the maze must agree even when a tile loses its last usable track.
+  std::pair<int, int> edge_limits(int t, const std::vector<int>& h, const std::vector<int>& v, double share) const {
+    const auto limit = [share](int a, int b) { return int(std::floor(share * std::min(a, b))); };
+    return {col(t) + 1 < cols ? limit(h[t], h[t + 1]) : 0, row(t) + 1 < rows ? limit(v[t], v[t + cols]) : 0};
+  }
   // first and last track index of a layer inside a tile band (H: the tile row, V: the tile column)
   std::pair<int64_t, int64_t> tracks(int layer, int band) const;
   int64_t track_coord(int layer, int64_t index) const { return layers[layer].offset + index * layers[layer].pitch; }
@@ -256,7 +262,9 @@ struct Buffer_fit {
   std::map<int, double> sites;
   std::map<int, int> tracks, pins;
   std::vector<double> arrival_ps;
+  gcell::Buffer_assignment::Segments segments;
   double area = 0, excess = 0, pressure = 0, electrical_excess = 0;
+  double peak_share = 0;  // fraction of remaining sites or access pins consumed at the busiest tile
   double crowding = 0;  // sites and pins that single tiles lack. The density windows are the limit, a tile alone is not.
   std::map<int, double> window_charge;
   bool capacity_fit = true, alternate = false, regrouped = false, recovered_forks = false;

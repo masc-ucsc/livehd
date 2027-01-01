@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "rcx.hpp"
+#include "rcx_ordered.hpp"
 
 namespace livehd::rcx {
 std::string Rules::nominal(const physical::Technology& tech, const placement::Route_technology_rc& rc) {
@@ -272,13 +273,22 @@ void distribute(Snapshot& out, const Metal& a, const Metal* b, double x, double 
 struct Sweep {
   std::vector<Exposure> exposures;
   std::vector<Event> events;
+  std::vector<std::pair<double, double>> moments;
   std::vector<int> over;  // by layer, how many wires of it are over or under the place that the sweep is at
-  Snapshot* loop = nullptr;
+  // A coupling can charge a net outside this range. Commit both ends
+  // together once all workers have finished reading the metal.
+  struct Charge {
+    const Metal* wire;
+    const Metal* other;
+    double x, ff;
+  };
+  std::vector<Charge> charges;
+  std::vector<std::pair<const Metal*, size_t>> neighbours;
+  const Metal* loop = nullptr;
 
-  void context(const Metal& a, const Metal& b) const {
-    if (loop && b.net != Metal::supply && b.net != a.net) {
-      loop->loop_context[{a.net, a.span.from}].insert(b.net);
-      loop->loop_context[{a.net, a.span.to}].insert(b.net);
+  void context(const Metal& b) {
+    if (loop && b.net != Metal::supply && b.net != loop->net) {
+      neighbours.emplace_back(loop, b.net);
     }
   }
 
@@ -323,7 +333,7 @@ struct Sweep {
       for (auto it = plane.lines.lower_bound(int64_t(std::ceil(s.lo - reach))); it != plane.lines.end() && it->first <= s.hi + reach; ++it) {
         visit(it->second, s.cross, s.cross, [&](const Metal& wire) {
           const double half = wire.span.width / 2 + around;
-          context(a, wire);
+          context(wire);
           add(std::max<double>(s.lo, it->first - half), std::min<double>(s.hi, it->first + half), other);
         });
       }
@@ -354,10 +364,10 @@ struct Sweep {
           const auto& t = wire.span;
           const double gap = std::abs(cross - s.cross) - (s.width + t.width) / 2;
           if (!same && covers(t, s, around)) {
-            context(a, wire);
+            context(wire);
             add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), other);
           } else if (pairs && !(same && cross == s.cross) && gap / dbu <= pairs->back().gap) {
-            context(a, wire);
+            context(wire);
             add(std::max(s.lo, t.lo), std::min(s.hi, t.hi), Exposure{&wire, face, other, std::max(0., gap / dbu), pairs});
             covered = t.lo <= covered ? std::max(covered, t.hi) : covered;
             farthest = std::max(farthest, gap);
@@ -373,13 +383,13 @@ struct Sweep {
     outwards(std::make_reverse_iterator(middle), plane.lines.rend());
   }
 
-  void charge(Snapshot& out, const Metal& a, const Rules::Layer& layer, double dbu) {
+  void charge(const Metal& a, const Rules::Layer& layer, double dbu) {
     const auto& s = a.span;
     std::ranges::sort(events);
     std::array<std::set<std::tuple<int, double, size_t>>, faces> active;
     // Integrate partial overlaps before emitting. Orthogonal crossings
     // can split a long parallel run into thousands of short intervals.
-    std::vector<std::pair<double, double>> moments(exposures.size());
+    moments.assign(exposures.size(), {});
     const auto accumulate = [&](const Exposure& e, double x, double ff) {
       auto& [charge, moment] = moments[&e - exposures.data()];
       charge += ff;
@@ -416,7 +426,7 @@ struct Sweep {
       // and more of it than for a wire alone.
       const double extra = s.width / (dbu * layer.width) - 1;
       const double area = std::min(table->front().ground, table->back().ground);
-      distribute(out, a, nullptr, x, length * (ground + extra * area));
+      charges.push_back({&a, nullptr, x, length * (ground + extra * area)});
       for (auto side : {above, below}) {
         const auto* diag = nearest(side);
         if (!diag || (side == above ? top && top < diag->metal : bot > diag->metal)) {
@@ -467,7 +477,7 @@ struct Sweep {
     for (size_t i = 0; i < moments.size(); ++i) {
       const auto [ff, moment] = moments[i];
       if (ff > 0) {
-        distribute(out, a, exposures[i].wire, moment / ff, ff);
+        charges.push_back({&a, exposures[i].wire, moment / ff, ff});
       }
     }
     events.clear();
@@ -476,7 +486,7 @@ struct Sweep {
 };
 }  // namespace
 
-void extract_metal(Snapshot& out, const Rules& rules, std::vector<Metal>& metal, int64_t dbu) {
+void extract_metal(Snapshot& out, const Rules& rules, std::vector<Metal>& metal, int64_t dbu, unsigned threads) {
   metal.shrink_to_fit();  // the couplings need the room
   std::map<std::tuple<int, bool, bool>, Plane> planes;
   for (const auto& wire : metal) {
@@ -498,18 +508,50 @@ void extract_metal(Snapshot& out, const Rules& rules, std::vector<Metal>& metal,
       }
     }
   }
-  Sweep sweep;
-  sweep.over.resize(planes.empty() ? 0 : std::get<0>(planes.rbegin()->first) + 1);
-  for (const auto& wire : metal) {
+  const size_t levels = planes.empty() ? 0 : std::get<0>(planes.rbegin()->first) + 1;
+  const bool loops = std::ranges::any_of(out.nets, [](const auto& net) { return !net.parallel.empty(); });
+  const auto scan = [&](Sweep& sweep, size_t i) {
+    const auto& wire = metal[i];
     if (wire.net == Metal::supply) {
-      continue;
+      return;
     }
     const auto& layer = rules.layers.at(wire.span.layer);
-    sweep.loop = out.nets[wire.net].parallel.empty() ? nullptr : &out;
-    for (const auto& [key, plane] : planes) {
-      sweep.candidates(wire, layer, plane, std::get<1>(key) == wire.span.horizontal, dbu);
+    sweep.over.resize(levels);
+    const auto collect = [&](const Metal* loop) {
+      sweep.loop = loop;
+      for (const auto& [key, plane] : planes) {
+        sweep.candidates(wire, layer, plane, std::get<1>(key) == wire.span.horizontal, dbu);
+      }
+    };
+    collect(out.nets[wire.net].parallel.empty() ? nullptr : &wire);
+    const size_t start = sweep.charges.size();
+    sweep.charge(wire, layer, dbu);
+    // A crossing can screen a coupling from the other side of a loop.
+    // That wire need never cross the loop itself. Retain the context of
+    // the span computing the pair for both ends of the receiving span.
+    // Revisit only spans that actually put charge on a loop.
+    if (loops) {
+      for (size_t j = start; j < sweep.charges.size(); ++j) {
+        const auto* peer = sweep.charges[j].other;
+        if (peer && peer->net != Metal::supply && peer->net != wire.net && !out.nets[peer->net].parallel.empty()) {
+          collect(peer);
+          sweep.events.clear();
+          sweep.exposures.clear();
+        }
+      }
     }
-    sweep.charge(out, wire, layer, dbu);
-  }
+  };
+  const auto publish = [&](Sweep& sweep) {
+    for (const auto& [wire, neighbour] : sweep.neighbours) {
+      out.loop_context[{wire->net, wire->span.from}].insert(neighbour);
+      out.loop_context[{wire->net, wire->span.to}].insert(neighbour);
+    }
+    for (const auto& c : sweep.charges) {
+      distribute(out, *c.wire, c.other, c.x, c.ff);
+    }
+    sweep.charges.clear();
+    sweep.neighbours.clear();
+  };
+  detail::ordered_ranges<Sweep>(metal.size(), threads, 512, scan, publish);
 }
 }  // namespace livehd::rcx

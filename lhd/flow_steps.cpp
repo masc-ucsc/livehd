@@ -141,6 +141,7 @@ constexpr Prefix_rule kRules[] = {
     {                         "synth.clock.tree", false,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                 "synth.clock.gate_flatten",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {               "synth.clock.quadratic_seed",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
+    {                  "synth.place.chunk.clock",  true,             "global_router",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
     {                             "synth.place.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},

@@ -60,6 +60,10 @@ std::vector<Row_gaps> row_gaps(const physical::Technology&, const physical::Floo
 // Remove every site the rectangle overlaps from rows sorted by y.
 void reserve_gaps(std::vector<Row_gaps>& rows, const physical::Rect&);
 
+// Return the indices of new single-row cells whose wishes crossed the
+// worker boundary. Project only these wishes, before estimating their RC.
+std::vector<size_t> project_chunk_wishes(const physical::Technology&, physical::Floorplan&, size_t first_new);
+
 // Fixed WELLTAP or SPACER: physical infrastructure, not logic.
 bool fixed_physical_cell(const physical::Component&, const physical::Macro&);
 // How the model treats a frame component. Soft placement masks are ignored.

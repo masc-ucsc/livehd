@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <string_view>
@@ -126,20 +127,24 @@ std::vector<Density_group> density_groups(const std::vector<Density_color>& colo
   return result;
 }
 
-std::map<std::string, double> density_proposal(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, bool across_homes) {
+static std::map<std::string, double> exchange_space(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, bool across_homes,
+                                                    double headroom, size_t minimum) {
   struct Sample {
     const Density_group& group;
-    double reserve, max_shrink;
+    double reserve, max_shrink, max_grow;
     // All members keep their relative densities. The densest member
     // limits how much space this group can give to another.
-    double change(double reference) const { return std::clamp(group.pressure - reference, -max_shrink, max_change); }
+    double change(double reference) const { return std::clamp(group.pressure - reference, -max_shrink, max_grow); }
   };
+  const double limit = headroom > 0 ? std::min(max_change, headroom) : max_change;
   std::map<std::string_view, std::vector<Sample>> pools;
   for (const auto& group : groups) {
-    if (group.cells < density_min_cells || group.colors.empty() || !std::isfinite(group.pressure)) {
+    if (group.cells < minimum || group.colors.empty() || !std::isfinite(group.pressure)) {
       continue;
     }
-    double reserve = 0, shrink = max_change;
+    // Compression by a fraction f scales demand by 1 / (1 - f). Even a
+    // relatively quiet group must keep enough room for its measured load.
+    double reserve = 0, shrink = headroom > 0 ? std::clamp(1 - group.pressure, 0., limit) : limit;
     const auto& home = colors.at(group.colors.front()).home;
     for (int i : group.colors) {
       const auto& c = colors.at(i);
@@ -152,7 +157,7 @@ std::map<std::string, double> density_proposal(const std::vector<Density_color>&
       shrink = std::min(shrink, 1 - std::nextafter(c.density, 1.));
     }
     if (reserve > 0 && std::isfinite(reserve)) {
-      pools[across_homes ? std::string_view{} : std::string_view(home)].push_back({group, reserve, shrink});
+      pools[across_homes ? std::string_view{} : std::string_view(home)].push_back({group, reserve, shrink, limit});
     }
   }
   std::map<std::string, double> proposal;
@@ -188,5 +193,68 @@ std::map<std::string, double> density_proposal(const std::vector<Density_color>&
     }
   }
   return proposal;
+}
+std::map<std::string, double> density_proposal(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, bool across_homes,
+                                               double headroom) {
+  return exchange_space(colors, groups, across_homes, headroom, density_min_cells);
+}
+
+size_t density_sample_size(size_t cells) { return std::min<size_t>(64, std::ceil(std::sqrt(double(cells)))); }
+
+Density_prediction predict_density(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, std::span<const double> pressure) {
+  Density_prediction result;
+  if (pressure.size() != colors.size()) {
+    return result;
+  }
+  // Connected groups supply a prior for small colors. Retain the measured
+  // lower bound for congested colors, which must never donate space.
+  std::map<std::string, std::vector<Density_group>> homes;
+  for (const auto& group : groups) {
+    if (group.cells < density_min_cells || group.colors.empty() || !std::isfinite(group.pressure)) {
+      continue;
+    }
+    for (int i : group.colors) {
+      const auto& c = colors.at(i);
+      if (!c.cells || !(c.area > 0 && c.density > 0 && c.density <= 1) || !std::isfinite(pressure[i]) || pressure[i] < 0) {
+        continue;
+      }
+      const double confidence = std::min(1., double(density_sample_size(c.cells)) / 32);
+      const double p = std::lerp(group.pressure, pressure[i], confidence);
+      homes[c.home].push_back({{i}, c.cells, pressure[i] >= 1 ? std::max(pressure[i], p) : p});
+    }
+  }
+  for (const auto& [home, local] : homes) {
+    // At fixed demand, load per area scales as target / base. Minimize
+    // the integral of squared load over the new reservations. Charge the
+    // actual observations, independent of the prior used for proposals.
+    const auto cost = [&](const auto& targets) {
+      double total = 0;
+      for (const auto& item : local) {
+        const int i = item.colors.front();
+        const auto& c = colors[i];
+        auto it = targets.find(c.id);
+        const double scale = it == targets.end() ? 1. : it->second / c.density;
+        if (scale > 1 && pressure[i] * scale > 1) {
+          return std::numeric_limits<double>::infinity();
+        }
+        total += c.area / c.density * pressure[i] * pressure[i] * scale;
+      }
+      return total;
+    };
+    std::map<std::string, double> best;
+    double score = cost(best);
+    double& step = result.step[home];
+    for (double limit : {.0125, .025, max_change}) {
+      auto proposal = exchange_space(colors, local, false, limit, 1);
+      const double trial = cost(proposal);
+      if (trial < score && !proposal.empty()) {
+        step = limit;
+        score = trial;
+        best = std::move(proposal);
+      }
+    }
+    result.targets.merge(best);
+  }
+  return result;
 }
 }  // namespace livehd::placement

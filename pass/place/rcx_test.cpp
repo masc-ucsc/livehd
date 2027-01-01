@@ -686,6 +686,49 @@ TEST(Rcx, CrossingThatChangesOnlyGroundCapacitanceIdentifiesTheEditedNet) {
   EXPECT_TRUE(conflicts.empty());
 }
 
+TEST(Rcx, CrossingOverACouplingPartnerCanChangeALoopWithoutCrossingIt) {
+  Rules rules;
+  rules.layers["low"] = {.metal = 1, .width = .02, .substrate = {{.08, 0, 1}}, .diagonal = {{3, {{0, 4, 0}, {.2, 0, 0}}}}};
+  rules.layers["mid"] = {.metal = 2, .width = .02, .substrate = {{.08, 0, 1}}};
+  rules.layers["high"] = {.metal = 3, .width = .02, .substrate = {{.08, 0, 1}}};
+  const auto frame = [&](int cross) {
+    Snapshot out;
+    for (const auto* name : {"loop", "peer", "shield", "far"}) {
+      auto& net = out.nets.emplace_back();
+      net.name = name;
+      net.tree.driver = Pin_label(std::string(name) + ":Y");
+      net.tree.nodes.resize(2);
+      net.tree.edges.push_back({0, 1, 1});
+    }
+    out.nets[0].parallel.push_back({0, 1, 2});
+    // Only the low conductor is under the shield. It computes the
+    // diagonal coupling that also charges the loop on the high layer.
+    std::vector<Metal> metal{
+        {0,   {"high", true, 120, 0, 1000, 0, 1, 20}},
+        {1,      {"low", true, 0, 0, 1000, 0, 1, 20}},
+        {2, {"mid", false, cross, -40, 40, 0, 1, 20}},
+        {3,  {"mid", false, 3000, -40, 40, 0, 1, 20}},
+    };
+    extract_metal(out, rules, metal, 1000);
+    return out;
+  };
+  const auto before = frame(2000);
+  const auto after = frame(500);
+  ASSERT_EQ(before.nets[0].tree, after.nets[0].tree);
+  ph::Parasitics timed;
+  for (const auto& net : before.nets) {
+    timed.nets.push_back(net.tree);
+  }
+  const auto stage = ph::Parasitics::Stage::detailed_route;
+  ASSERT_FALSE(before.apply(timed, stage));
+  std::set<std::string> conflicts;
+  const std::set<std::string> expected{"loop", "peer", "shield"};
+  EXPECT_FALSE(after.apply(timed, stage, &before, &conflicts));
+  EXPECT_EQ(conflicts, expected);
+  EXPECT_FALSE(before.apply(timed, stage, &after, &conflicts));
+  EXPECT_EQ(conflicts, expected);
+}
+
 TEST(Rcx, ReflectedDiagonalAndCrossing) {
   Rules rules;
   for (int i = 1; i <= 2; ++i) {
@@ -1046,6 +1089,52 @@ TEST(Rcx, BadExtractionDeck) {
     std::istringstream input(std::string("Extraction Rules for OpenRCX\nMetal 1 OVER 0\nDIST count 2 width 0.02\n") + rows + "END DIST\n");
     EXPECT_THROW(Rules::read(input, tech), std::invalid_argument);
   }
+}
+
+TEST(Rcx, DetailedExtractionPreservesCouplingsAndFallbackOrderAcrossWorkers) {
+  ph::Technology tech;
+  tech.routing_layers = {"M1"};
+  tech.layers["M1"].width = .02;
+  tech.layers["M1"].pitch_y = .1;
+  Rules rules;
+  rules.layers["M1"] = {
+      .metal = 1, .width = .02, .resistance = 5, .substrate = {{.08, 4, 1}, {.28, 0, 3}}
+  };
+  ph::Floorplan fp;
+  ph::Parasitics rc;
+  Access access;
+  // Overlapping lines in adjacent ranges share capacitors. The last
+  // range is partial and several nets retain the original tree.
+  for (int i = 0; i < 1061; ++i) {
+    const auto a = "in" + std::to_string(i), b = "out" + std::to_string(i);
+    const int y = 100 * (i + 1);
+    fp.nets.push_back({
+        a, {{"PIN", a}, {"PIN", b}},
+         {{"ROUTED", {{"M1", {}, {}, {ph::Route_point{100, y, 0}, ph::Route_point{1100, y, 0}}}}}}
+    });
+    if (i % 157 == 0) {
+      fp.nets.back().wires.clear();
+    }
+    for (const auto& pin : {a, b}) {
+      const int x = pin == a ? 100 : 1100;
+      fp.terminals.push_back({pin, a, pin == a ? "INPUT" : "OUTPUT", x, y, ph::Orientation::N, ph::Status::PLACED, {{"M1", {-10, -10, 10, 10}}}});
+      access[a].push_back({pin, "M1", x, y});
+    }
+    rc.nets.push_back({
+        a, {{a, 0}, {b, 0}},
+         {{0, 1, 0}}
+    });
+  }
+  const auto serial = detailed_route(fp, tech, rc, {}, access, &rules);
+  const auto parallel = detailed_route(fp, tech, rc, {}, access, &rules, 4);
+  ASSERT_GT(serial.pairs.size(), 1000u);
+  ASSERT_EQ(serial.fallback.at("unrouted"), 7u);
+  EXPECT_EQ(serial.failed, parallel.failed);
+  EXPECT_EQ(serial.fallback, parallel.fallback);
+  std::ostringstream a, b;
+  write_spef(a, "chip", serial);
+  write_spef(b, "chip", parallel);
+  EXPECT_EQ(a.str(), b.str());
 }
 
 TEST(Rcx, AdjacentMetalPartialOverlap) {

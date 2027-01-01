@@ -1515,6 +1515,63 @@ TEST(FastEngine, PublishedClockDriversExcludeSiblingDataLogic) {
   EXPECT_FALSE(engine.clock_network(b.pin(data_buf, "A")));
   EXPECT_FALSE(engine.clock_network(b.pin(data_buf, "Y")));
 }
+TEST(FastEngine, PublishedTrunksCanBeSeparatedByCascadedGatesWithLiveEnables) {
+  Bench b({1}, fixed_delay_gate());
+  const auto clk = b.netlist->add_input_port("clk"), en = b.netlist->add_input_port("en");
+  const auto before = b.cell("BUF"), first = b.cell("ORC"), second = b.cell("ORC"), after = b.cell("BUF"), capture = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(before, "A"));
+  b.link(before, "Y", first, "A");
+  b.link(first, "Y", second, "A");
+  b.link(second, "Y", after, "A");
+  b.link(after, "Y", capture, "CLK");
+  b.netlist->connect(b.port_pin(en), b.pin(first, "B"));
+  b.netlist->connect(b.port_pin(en), b.pin(second, "B"));
+  b.netlist->connect(b.port_pin(en), b.pin(capture, "D"));
+  b.netlist->publish_clock_driver(b.port_pin(clk));
+  b.netlist->publish_clock_driver(b.pin(before, "Y"));
+  b.netlist->publish_clock_driver(b.pin(second, "Y"));
+  b.netlist->publish_clock_driver(b.pin(after, "Y"));
+  b.netlist->finalize();
+  auto constraints = single_clock(200);
+  constraints.clocks.front().propagated = true;
+  fast::Engine timer(*b.netlist, constraints);
+  timer.evaluate();
+  EXPECT_FALSE(timer.clock_network(b.pin(first, "B")));
+  EXPECT_FALSE(timer.clock_network(b.pin(second, "B")));
+  EXPECT_EQ(timer.report().unclocked_flops, 0u);
+  EXPECT_TRUE(timer.propagated_clock_sink(b.pin(capture, "CLK")));
+  EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(capture,"D"))));
+}
+
+TEST(FastEngine, UnpublishedClockBridgePreservesSkewAndLeavesDataAlone) {
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto bridge = b.cell("BUF"), trunk = b.cell("BUF"), data = b.cell("BUF"), capture = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(bridge, "A"));
+  b.netlist->connect(b.port_pin(clk), b.pin(data, "A"));
+  b.link(bridge, "Y", trunk, "A");
+  b.link(trunk, "Y", capture, "CLK");
+  const auto launch = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
+  b.link(data, "Y", launch, "D");
+  b.link(launch, "Q", capture, "D");
+  b.netlist->publish_clock_driver(b.port_pin(clk));
+  b.netlist->publish_clock_driver(b.pin(trunk, "Y"));
+  b.netlist->finalize();
+  auto constraints = single_clock(200);
+  constraints.clocks.front().propagated = true;
+  fast::Engine timer(*b.netlist, constraints);
+  timer.evaluate();
+  EXPECT_FALSE(timer.clock_network(b.pin(data, "Y")));
+  EXPECT_EQ(timer.report().unclocked_flops, 0u);
+  EXPECT_TRUE(timer.propagated_clock_sink(b.pin(capture, "CLK")));
+  const auto middle = timer.clock_edge(b.pin(trunk, "A"), 0, 0, true).arrival;
+  EXPECT_GT(middle, 0);
+  EXPECT_GT(timer.clock_edge(b.pin(capture, "CLK"), 0, 0, true).arrival, middle);
+  EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(capture, "D"))));
+  EXPECT_TRUE(std::isfinite(timer.hold_slack(b.pin(capture, "D"))));
+}
+
 TEST(FastEngine, ClockGatesAndClocksThroughBuffersAreIdeal) {
   Bench b({1.0});
   const auto clk = b.netlist->add_input_port("clk");
@@ -2822,6 +2879,15 @@ TEST(FastEngine, TheTreesOfAPlanStayAsTheyAre) {
   const auto ordered = d.evaluate();
   EXPECT_GT(ordered->virtual_kept_sinks(), 0u);
   EXPECT_GT(ordered->wns(), balanced->wns());
+  ASSERT_EQ(balanced->reorder_evaluated_trees(), true);
+  EXPECT_EQ(d.slacks(*balanced), d.slacks(*ordered));
+  EXPECT_EQ(balanced->wns(), ordered->wns());
+  EXPECT_EQ(balanced->tns(), ordered->tns());
+  EXPECT_EQ(balanced->virtual_buffer_area(), ordered->virtual_buffer_area());
+  EXPECT_EQ(balanced->virtual_kept_sinks(), ordered->virtual_kept_sinks());
+  EXPECT_EQ(balanced->reorder_evaluated_trees(), false);
+  EXPECT_EQ(d.slacks(*balanced), d.slacks(*ordered));
+  EXPECT_FALSE(planned->reorder_evaluated_trees().has_value());
 }
 
 // A gate that replaces a load on the driver, or the driver of a tree, takes over its place in the plan. One of the same type changes nothing.
@@ -4361,6 +4427,48 @@ TEST(FastEngine, SetupCreditCanSelectAnExternalLaunchBehindALaterRegisterPath) {
   EXPECT_TRUE(saw_external && saw_register && saw_switch);
 }
 
+TEST(FastEngineEdits, ChargesTheLaunchSearchWhenOnlyTheLastWireChanges) {
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk"), root = b.cell("BUF"), ff = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(root, "A"));
+  b.link(root, "Y", ff, "CLK");
+  constexpr unsigned count = 96;
+  auto pin = b.pin(ff, "Q");
+  for (unsigned i = 0; i < count; ++i) {
+    const auto gate = b.cell("INV");
+    b.netlist->connect(pin, b.pin(gate, "A"));
+    pin = b.pin(gate, "Y");
+  }
+  const auto d = b.pin(ff, "D");
+  b.netlist->connect(pin, d);
+  b.netlist->finalize();
+  auto c = single_clock(200);
+  c.clocks[0].propagated = true;
+  c.clock_derates.cell = {.75f, 1.25f};
+  fast::Wire_model wire;
+  wire.sink_delay_ps.resize(b.netlist->pins());
+  fast::Engine live(*b.netlist, c);
+  live.set_wire(wire);
+  live.evaluate();
+  EXPECT_EQ(live.edit_work(), 0u);
+  live.defer_required(true);
+  const auto original = live.wns();
+  for (const float delay : {2.f, 5.f, 2.f}) {
+    const auto mark = live.mark();
+    const auto before = live.edit_work();
+    live.set_net_wire(b.netlist->net_of(d), std::array{0.f}, std::array{d}, std::array{delay}, std::array{0.f});
+    // A wire delay also changes the slew at the capture pin and hence the setup check.
+    wire.sink_delay_ps[d] = delay;
+    fast::Engine full(*b.netlist, c);
+    full.set_wire(wire);
+    full.evaluate();
+    EXPECT_FLOAT_EQ(live.wns(), full.wns());
+    EXPECT_GE(live.edit_work() - before, count);
+    live.rollback(mark);
+    EXPECT_FLOAT_EQ(live.wns(), original);
+  }
+}
+
 TEST(FastEngine, IncrementalSetupCreditTracksCompetingLaunchesAcrossRollback) {
   Bench b({1});
   const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("data");
@@ -4989,6 +5097,56 @@ TEST(FastEngine, ASecondGateIsClockedBesideACopyOfTheFirst) {
   }
 }
 
+// An AND and a NAND implement the two arms. Only an active-low clock
+// input at the second gate compensates for the inverted copy.
+TEST(FastEngine, ComplementaryClockCopiesPreserveEnableFeedbackChecks) {
+  const auto library = enable_cells() + R"lib(
+  cell(INVERTED_COPY) {
+    pin(C) { direction : input; } pin(E) { direction : input; }
+    pin(Y) { direction : output; function : "!(C & E)";
+      timing() { related_pin : C; timing_sense : negative_unate; timing_type : combinational;
+        cell_rise(scalar) { values("12"); } cell_fall(scalar) { values("15"); }
+        rise_transition(scalar) { values("5"); } fall_transition(scalar) { values("6"); } }
+      timing() { related_pin : E; timing_sense : negative_unate; timing_type : combinational;
+        cell_rise(scalar) { values("12"); } cell_fall(scalar) { values("15"); }
+        rise_transition(scalar) { values("5"); } fall_transition(scalar) { values("6"); } }
+    }
+  })lib";
+  for (bool active_low : {false, true}) {
+    for (bool same_enable : {false, true}) {
+      Bench b({1}, library);
+      const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
+      const auto outer = b.cell("LOW"), inner = b.cell("LOW"), first = b.cell("AND_GATE"), copy = b.cell("INVERTED_COPY");
+      const auto invert = b.cell("INV"), second = b.cell(active_low ? "OR_GATE" : "AND_GATE"), state = b.cell("DROP");
+      for (const auto pin : {b.pin(outer, "G"), b.pin(first, "C"), b.pin(copy, "C")}) {
+        b.netlist->connect(b.port_pin(clk), pin);
+      }
+      b.netlist->connect(b.port_pin(enable), b.pin(outer, "D"));
+      b.link(outer, "Q", first, "E");
+      b.netlist->connect(same_enable ? b.pin(outer, "Q") : b.port_pin(enable), b.pin(copy, "E"));
+      b.link(first, "Y", inner, "G");
+      b.link(copy, "Y", second, "C");
+      b.link(inner, "Q", invert, "A");
+      b.link(invert, "Y", second, "E");
+      b.link(second, "Y", state, "CLK");
+      b.link(state, "Q", inner, "D");
+      b.netlist->finalize();
+      const bool valid = active_low && same_enable;
+      EXPECT_EQ(b.netlist->gating_latch(inner), valid);
+      EXPECT_EQ(b.netlist->loop_pins().empty(), valid);
+      if (valid) {
+        fast::Engine timer(*b.netlist, single_clock(200));
+        timer.evaluate();
+        EXPECT_TRUE(timer.report().unsupported.empty());
+        EXPECT_EQ(timer.report().unclocked_flops, 0u);
+        EXPECT_TRUE(timer.clock_network(b.pin(state, "CLK")));
+        EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(inner, "D"))));
+        EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(second, "E"))));
+      }
+    }
+  }
+}
+
 // Without a clock at the gate its enable would arrive at the registers behind it and start paths there.
 TEST(FastEngine, NothingIsLaunchedWhereNoClockArrives) {
   Bench b({1}, enable_cells());
@@ -5189,6 +5347,16 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   scheduled.evaluate();
   EXPECT_EQ(scheduled.gate_insertion_ps(ck, 0, 0), 0);
   EXPECT_NEAR(scheduled.required(en, 0, 0), 199, .001);
+
+  constraints.sink_latencies.clear();
+  constraints.clocks.front().propagated = true;
+  b.netlist->publish_clock_driver(b.port_pin(clk));
+  fast::Engine published(*b.netlist, constraints);
+  published.evaluate();
+  EXPECT_TRUE(published.propagated_clock_sink(sink));
+  EXPECT_FALSE(published.clock_network(en));
+  EXPECT_NEAR(published.clock_edge(sink, 0, 0, true).arrival, insertion + 12, .001);
+  EXPECT_NEAR(published.hold_slack(en), timer.hold_slack(en), .001);
 }
 
 // Logic that a configuration never uses leaves gates with a constant enable. A closed one ends the clock: its registers have no

@@ -75,7 +75,7 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None,
     return result, (work / "synth/place/out.def").read_text()
 
 
-def check_sites(profile, layout, expected, *, lef=None):
+def check_sites(profile, layout, expected, *, lef=None, include_fixed=False):
     lef = lef or (tech / profile / "cells.lef").read_text()
     pitch = 28 if profile == "tracks" else 168
     rows = {
@@ -86,8 +86,9 @@ def check_sites(profile, layout, expected, *, lef=None):
     }
     occupied = {}
     found = set()
+    status = "(?:PLACED|FIXED)" if include_fixed else "PLACED"
     for name, master, x, y, orient in re.findall(
-        r"^- (\S+) (\w+) \+ PLACED \( (\d+) (\d+) \) (\w+)", layout, re.MULTILINE
+        rf"^- (\S+) (\w+) \+ {status} \( (\d+) (\d+) \) (\w+)", layout, re.MULTILINE
     ):
         body = lef.split(f"MACRO {master}\n")[1].split("  PIN ")[0]
         site = re.search(r"SITE (\w+)", body)[1]
@@ -153,7 +154,9 @@ def mixed_tracks():
     detailed = result["qor"]["place"]["route"]
     assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
     layout = Path(detailed["routed_def"]).read_text()
-    check_sites("tracks", layout, expected)
+    # The routed tree fixes both the newly sited tall buffers and the clocked cells.
+    assert re.search(r"^- __pcrs_clk_\S+ B99 \+ FIXED ", layout, re.MULTILINE)
+    check_sites("tracks", layout, expected, include_fixed=True)
     for i in range(4):
         assert f"( a{i} Y ) ( b{i} A )" in layout
         assert f"( b{i} Y ) ( storage {'ABCD'[i]} )" in layout
@@ -174,7 +177,7 @@ def mixed_tracks():
     assert "pass.place.skip_busorder.multirow" in result["recipe"]
     detailed = result["qor"]["place"]["route"]
     assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
-    check_sites("tracks", Path(detailed["routed_def"]).read_text(), expected)
+    check_sites("tracks", Path(detailed["routed_def"]).read_text(), expected, include_fixed=True)
 
 
 def row_tracks():
@@ -243,7 +246,7 @@ def late_buffers():
     layout = Path(detailed["routed_def"]).read_text()
     buffers = set(re.findall(r"^- (__gr_buffer_\S+) \w+ \+ PLACED", layout, re.MULTILINE))
     assert len(buffers) == route["inserted_buffers"] > 1, route
-    check_sites("base", layout, {(name, 3) for name in buffers}, lef=lef)
+    check_sites("base", layout, {(name, 3) for name in buffers}, lef=lef, include_fixed=True)
 
 
 def row_access():
@@ -522,15 +525,22 @@ def capacity():
             assert re.search(rf"\bd{index}\s*\([^;]*\.D\(\s*1'[bh]{value}\s*\)", netlist), netlist
     diagnostics = (root / "untied_named.diag").read_text()
     assert all(f"constant-{v} tie cell" in diagnostics for v in (0, 1))
-    for label, share, fan in [
-        ("edge", "0.05", False),
-        ("blocked", "0.05", True),
-        ("rechecked", "0.8", True),
+    late_trees = None
+    for label, share, fan, late in [
+        ("edge", "0.05", False, False),
+        ("blocked", "0.05", True, False),
+        ("rechecked", "0.8", True, False),
+        ("late_blocked", "0.05", True, True),
+        ("late_rechecked", "0.8", True, True),
     ]:
         options = [
             f"synth.place.legroute.{k}={share}"
             for k in ("capacity_share", "real_share")
         ]
+        # The original edge and fanout cases include the clock in placement.
+        # With the late clock some output wires also need repeaters.
+        if not late:
+            options.append("synth.clock.tree.after_gr=false")
         # Another start moves the overfull edges and the nets that need a tree.
         options += ["synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false", "synth.place.learn=off"]
         if fan:
@@ -557,14 +567,20 @@ def capacity():
             layout.split("END COMPONENTS")[0].count("- __gr_buffer_")
             == route["inserted_buffers"]
         )
-        if label == "rechecked":
+        if late:
+            if late_trees is None:
+                late_trees = route["planned_trees"]
+                assert "a" in late_trees and len(late_trees) > 1, route
+                assert all(t == "a" or re.fullmatch(r"d\d+:Q", t) for t in late_trees)
+            assert route["planned_trees"] == late_trees
+        if label.endswith("rechecked"):
             assert route["verdict"] == "passed" and not verdict["overflow_edges"]
             assert (
                 route["rechecked_after_edits"]
                 and route["inserted_buffers"] > 0
                 and "wns_ps" in route
             )
-            assert route["inserted_trees"] == route["planned_trees"] == ["a"]
+            assert route["inserted_trees"] == route["planned_trees"] == (late_trees if late else ["a"])
         else:
             assert (
                 route["verdict"] == "failed"
@@ -575,7 +591,7 @@ def capacity():
                 route["buffer_realization"] == "blocked" and not route["inserted_trees"]
             )
             if fan:
-                assert route["planned_trees"] == ["a"]
+                assert route["planned_trees"] == (late_trees if late else ["a"])
             else:
                 assert verdict["overflow_edges"] == 1, route
 

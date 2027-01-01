@@ -197,6 +197,43 @@ Refusals refused_joint(const Timing_feedback& best, const Timing_feedback& next)
   return plan_refusals(best, reached, next, 0, Plan_goal::joint);
 }
 
+TEST(BufferRounds, SingleCornerHoldHasACostButDoesNotVetoSetup) {
+  auto best = timed(-.23, -4, 100), next = timed(-.21, -3, 101);
+  best.hold_wns = -.15;
+  next.hold_wns = -.17;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+  best.single_corner = next.single_corner = true;
+  EXPECT_TRUE(refused_joint(best, next).empty());
+  next.hold_wns = -.26;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+  next.hold_wns = -.17;
+  next.hold_tns = -1;
+  EXPECT_EQ(refused_joint(best, next), Refusals{"hold_wns"});
+  next.hold_wns.reset();
+  EXPECT_EQ(refused_joint(best, next), Refusals{"no_timing"});
+}
+
+TEST(BufferRounds, ClockCoverageIncludesSourceAndEdge) {
+  auto best = timed(-.23, -4, 100), next = timed(-.21, -3, 100);
+  using Bindings = Timing_feedback::Clock_bindings;
+  best.clocks = std::make_shared<Bindings>(Bindings{
+      {"reg/CK", "clk", false}
+  });
+  for (const auto& bad : Bindings{
+           {"other/CK",  "clk", false},
+           {  "reg/CK", "clk2", false},
+           {  "reg/CK",  "clk",  true}
+  }) {
+    next.clocks = std::make_shared<Bindings>(Bindings{bad});
+    EXPECT_EQ(refused_joint(best, next), Refusals{"clock_coverage"});
+  }
+  next.clocks = std::make_shared<Bindings>(Bindings{
+      {"mem/CK", "clk", false},
+      {"reg/CK", "clk", false}
+  });
+  EXPECT_TRUE(refused_joint(best, next).empty());
+}
+
 TEST(BufferRounds, AJointPlanIsNotRefusedForNoise) {
   const auto best = timed(-.100, -5, 100);
   // One of the two slacks gains, and the other one loses less than the wires are known.
@@ -486,6 +523,21 @@ TEST_F(Rounds, StableTreeSleepsUntilItsLoadChanges) {
   EXPECT_TRUE(asked.at(0).settled.empty());
   EXPECT_TRUE(asked.at(1).settled.contains("b:Y"));
   EXPECT_FALSE(asked.at(2).settled.contains("b:Y"));
+}
+
+TEST_F(Rounds, RejectedProjectionLeavesOtherTreesEligibleOnTheRepairedFrame) {
+  steps.local = true;
+  steps.projected = true;
+  results = {timed(-.110, -6, 100), timed(-.080, -4, 100)};
+  expanded.timing->pin("a:Y").slack = -.100;
+  results.front().pin("a:Y").slack = -.110;
+  const auto done = run(2);
+  ASSERT_EQ(done.plans, 2u);
+  EXPECT_EQ(asked[1].settled, Tree_drivers{"a:Y"});
+  EXPECT_EQ(done.kept, 1u);
+  EXPECT_EQ(done.plan, built[1]);
+  EXPECT_EQ(done.plan->buffers.at("a:Y").masters.front(), "0");
+  EXPECT_EQ(done.plan->buffers.at("b:Y").masters.front(), "2");
 }
 
 TEST_F(Rounds, JointRevisionKeepsARealGainAndProtectsHold) {

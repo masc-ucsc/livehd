@@ -256,11 +256,11 @@ cc_library(
 )
 cc_library(
     name = "rcx",
-    srcs = ["rcx.cpp", "rcx_rules.cpp"],
+    srcs = ["rcx.cpp", "rcx_ordered.hpp", "rcx_rules.cpp"],
     hdrs = ["rcx.hpp", "rcx_rules.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":routed_rc", ":gcell_hints", ":legroute", ":steiner_topology", "//synth/bsyn:wire_profile"],
+    deps = [":routed_rc", ":gcell_hints", ":legroute", ":steiner_topology", "//core", "//synth/bsyn:wire_profile"],
 )
 
 cc_test(
@@ -412,9 +412,44 @@ cc_test(
     deps = [":handoff_rows", "@googletest//:gtest_main"],
 )
 
+_FP_CHUNK_SRCS = [
+    "chunk_cut.cpp",
+    "chunk_demand.cpp",
+    "chunk_family.cpp",
+    "chunk_geometry.cpp",
+    "chunk_jobs.cpp",
+    "chunk_measure.cpp",
+    "chunk_memory.cpp",
+    "chunk_refine.cpp",
+    "chunk_regions.cpp",
+    "chunk_shapes.cpp",
+    "chunk_slots.cpp",
+    "chunk_spread.cpp",
+    "chunk_templates.cpp",
+    "chunk_topology.cpp",
+    "fp_chunks.cpp",
+]
+
+_FP_CHUNK_HDRS = [
+    "color_density.hpp",
+    "chunk_cut.hpp",
+    "chunk_demand.hpp",
+    "chunk_family.hpp",
+    "chunk_geometry.hpp",
+    "chunk_jobs.hpp",
+    "chunk_measure.hpp",
+    "chunk_memory.hpp",
+    "chunk_refine.hpp",
+    "chunk_slots.hpp",
+    "chunk_templates.hpp",
+    "chunk_topology.hpp",
+    "fp_chunks.hpp",
+    "io_spacing.hpp",
+]
+
 filegroup(
     name = "place_srcs",
-    srcs = [
+    srcs = _FP_CHUNK_SRCS + _FP_CHUNK_HDRS + [
         "//pass/place/pcrs:clock_placement_srcs",
         "//core:metadata_srcs",
         "fp_repetition.cpp",
@@ -425,6 +460,8 @@ filegroup(
         "area_fit.hpp",
         "handoff_rows.cpp",
         "handoff_rows.hpp",
+        "chunk_handoff.cpp",
+        "chunk_handoff.hpp",
         "repeater_wire_filter.cpp",
         "repeater_wire_filter.hpp",
         "handoff_pins.cpp",
@@ -501,7 +538,6 @@ filegroup(
         "macro_snap.hpp",
         "macro_state.hpp",
         "bank_plan.hpp",
-        "color_density.hpp",
         "macro_tracks.hpp",
         "magnet_report.cpp",
         "gui/gui_gp_options.hpp",
@@ -627,7 +663,6 @@ filegroup(
         "wirelength_register.cpp",
         "steiner_repair.cpp",
         "steiner_repair.hpp",
-        "io_spacing.hpp",
         "routing_tracks.cpp",
         "technology_rc.cpp",
         "routing_tracks.hpp",
@@ -992,8 +1027,8 @@ cc_test(
 
 cc_library(
     name = "fp_chunks",
-    srcs = ["fp_chunks.cpp", "chunk_cut.cpp", "chunk_family.cpp", "chunk_regions.cpp", "chunk_geometry.cpp", "chunk_demand.cpp", "chunk_topology.cpp", "chunk_templates.cpp", "chunk_refine.cpp", "chunk_jobs.cpp", "chunk_measure.cpp", "chunk_memory.cpp"],
-    hdrs = ["fp_chunks.hpp", "chunk_cut.hpp", "chunk_family.hpp", "io_spacing.hpp", "chunk_geometry.hpp", "chunk_demand.hpp", "chunk_topology.hpp", "chunk_templates.hpp", "chunk_refine.hpp", "chunk_jobs.hpp", "chunk_measure.hpp", "chunk_memory.hpp"],
+    srcs = _FP_CHUNK_SRCS,
+    hdrs = _FP_CHUNK_HDRS,
     copts = COPTS,
     deps = [":centroid_record", ":fp_repetition", ":quadratic_seed", "//core", "@rapidjson", "@dreamplace"],
 )
@@ -1054,6 +1089,7 @@ cc_test(
 cc_library(
     name = "place",
     srcs = [
+        "chunk_handoff.cpp",
         "area_fit.cpp",
         "cell_jump.cpp",
         "placement_session.cpp",
@@ -1151,6 +1187,7 @@ cc_library(
         "calibration.hpp",
         "difficulties.hpp",
         "place_internal.hpp",
+        "chunk_handoff.hpp",
         "placement_hints.hpp",
         "def_binding.hpp",
         "placement_technology.hpp",
@@ -1286,6 +1323,7 @@ cc_test(
         "//inou/lefdef:test_policy",
         ":handoff_rows",
         ":place",
+        ":power_grid",
         ":preroute",
         "//pass/opentimer:pass_opentimer",
         "@googletest//:gtest_main",

@@ -23,6 +23,60 @@ rows. A cell's centre determines its pin tile. Physical density counts the
 area in each tile the cell overlaps. Single-tile move proposals require
 room for the whole footprint.
 
+With late clocks, `synth.place.legroute.plan.headroom` requests one local
+placement update between the GR logic edits and clock siting. The default
+of zero skips it. The fraction bounds how much spare pin and site capacity
+to seek. The map includes projected data trees and clock demand. It leaves
+the core outline and physical capacity unchanged.
+
+GR splits each signal tree into paths between pins and forks. A path has
+a detour when it uses more wire than the Manhattan distance between its
+ends. A shortest L or Z costs no extra wire. A net counts once even if
+several paths detour. Only the stretch between repeated crossings of a
+row or column boundary contributes to local detour pressure. The local
+share of affected paths asks for relief even if the cells fit. GR also
+checks the straight corridor bypassed by a detour. A crossing there
+contributes only if it lacks the requested room in the bypassed direction.
+Elsewhere GR checks pin access, track use in each direction over three by
+three tiles and site demand over five by five tiles. A band of busy tracks
+can call for a pin move even with no detours. The mean excess over the
+requested track limit times local pin demand must reach at least one pin.
+
+Logic colors exchange space inside their chunk, using the same connected
+groups as the density learner. A group under less pressure can take a
+higher density. An explicit density stays fixed. Each color with cell
+area `A` and target `d` reserves `A / d`. The chunk's `logic_density` is
+`sum(A) / sum(A / d)`, the mean of the targets weighted by reserved area.
+The chunk's `density` setting supplies the target for colors without an
+override. A local exchange preserves total reserved area. The pressure
+at a cell is one plus the detoured branch fraction on a detour, or the
+largest of track, pin and window site use elsewhere. A group can release
+at most the unused fraction estimated from its mean pressure, subject to
+the requested limit, the individual densities and the learner's 5% cap.
+An easy destination gets a preference of at most one tile. Physical
+capacities still apply to each move.
+
+The update starts from the accepted locations, widths and connectivity.
+The latest slack ranking protects critical nets. Fixed cells, clock pins
+and endpoints of existing wires stay put. Spare regions can absorb nearby
+cells within the repair radius. When no move is needed the update skips
+timing and routing. Otherwise it refreshes changed RC trees and checks
+timing before rerouting with the surviving guides. Losing clock coverage,
+more than 0.5% of a critical path in setup slack or delay, or more than 1%
+of total setup deficit rejects the trial. The new route must fit. If a
+three by three neighborhood exceeds the requested track limit, its
+utilization may only stay level or fall. This also prevents a new busy
+neighborhood elsewhere. Neither the number of detoured nets nor excess
+wire length may grow. If both
+stay equal, the trial must reduce total shortage and leave at most as
+many tight tiles without increasing total global wire length.
+The report `gr_spread.json` records the original and
+trial detours, newly busy and worsening neighborhoods, proposed color
+targets, shortages, moves and verdict.
+Each color reports its cell count on detours and mean track, pin and
+site use. Moving pins away from a detour earns no credit by itself.
+Only an accepted trial changes cell locations.
+
 When a planned buffer spans multiple rows, placement first looks for a
 common run of free sites inside its assigned GCell. If none fits, it uses
 the nearest legal pose across the core and updates the buffer's tile.
@@ -238,7 +292,26 @@ own identity and area reservation.
 | `auto` | When the control lacks room, try the local allocation first, then a distinct cross-chunk proposal if the trial budget permits. |
 | `local` | Always redistribute area among colors in each chunk, keeping that chunk's total reservation. |
 | `replan` | Always redistribute area across chunks while keeping the total reservation for the design. |
+| `sample` | Compare local step sizes on a deterministic subset of each color using the short global route. Without routing, use the local demand estimate. |
 | `off` | Skip the density experiments. |
+
+In `sample` mode each color contributes up to 64 cells, selected at the
+midpoints of equal intervals in its physical member order. The count grows
+as the square root of the population. All alternatives use the same cells.
+The short route measures track load, pin and site capacity and detours
+around their locations. Small samples share evidence with their connected
+group. Within each chunk the learner tests reservation changes of up to
+1.25%, 2.5% and 5% against the unchanged control. It chooses the lowest
+predicted squared load integrated over the reservations, keeping their
+sum fixed. The combined proposal takes at most one density trial.
+The handoff from macros to cells can change which cells survive.
+The control drops any group missing a sampled cell and records
+`excluded_sample_groups`. A challenger missing any of the remaining
+samples cannot win the comparison. The actual trial still has
+to pass the normal whole-design checks for routing, timing and wirelength.
+The journal records `sample_cells`, `sample_tiles`, `sample_detours` and
+`sample_seconds` per probe, plus `density_step_by_chunk` and
+`density_prediction_seconds` for the choice.
 
 Each proposal changes a group's reservation by at most 5%. The placer
 balances the transfer after limiting each density to at most one. A
@@ -251,7 +324,7 @@ macro shelves. These are initial positions. Hard macro footprints and
 chunk boundaries still constrain legalization. In `auto` mode only the
 trials with other densities start their cells in the reservations of
 their colors, because a start without them gives shorter wires. With
-`local` or `replan`, and with movable macros, every trial does, so that
+`local`, `sample` or `replan`, and with movable macros, every trial does, so that
 the densities are the only difference between them. The planner
 keeps compatible cut nets together when the endpoints, chunk shapes and
 perimeter locations still match. It recomputes contacts on changed cuts.
@@ -263,17 +336,355 @@ membership, group size, pressure, previous advice and winning targets.
 A trial's `density_targets` and `chunk_boxes` show the proposal. The
 `changed_colors` count in each chunk reports how many proposed windows
 actually moved or resized on the site grid. A proposal that leaves all
-windows unchanged cannot win. The `color_pressure` map gives the measured demand ratio after the trial. A
-matching color's earlier win can bias a new measurement by at most half
-a step. The key covers its mapped members, incident endpoints, technology
-and routing settings. After an edit, the current design still has to win
-the placement comparison.
+windows unchanged cannot win. The `color_pressure` map gives the measured
+demand ratio after the trial.
+
+After an edit, the learner checks each color's mapped members, incident
+endpoints, technology, routing settings and configured density before
+the first cut. A matching winning target supplies the starting density
+for that color. Unmatched colors inherit the configured target. Authored
+constraints still take priority. If these partial matches no longer fit,
+the planner retries with the configured targets. The journal stores the
+starting reservations in `density_start` separately from any new transfer.
+Only an exact repeat can reuse coordinates or skip the comparison.
 
 #### From a trial to production placement
 
-With `synth.place.fp=auto`, the existing memory model and
-`lhd.ram_budget_gb` determine how many chunks to form. The control
-compares local starting positions within each multi-chunk plan. A local
+With `synth.place.fp=auto`, the memory estimate and `lhd.ram_budget_gb`
+determine when the design needs smaller chunks. Large macro plans,
+chunk exports and explicit split requests can recognize repeated sibling
+instances. When the whole design exceeds the budget, the planner keeps
+each fitting sibling together with its memories and splits oversized
+groups by connectivity.
+
+`synth.place.chunk.target` requests a worker count. A matching count
+keeps the hierarchy-derived plan. A smaller count favors merging whole
+groups that share nets and fit the real memory budget. A larger count
+subdivides the heaviest groups. Each scoped synthesis color stays in
+one home, including any movable memories in that color. A memory with
+its own synthesis color counts toward the limit. Several macros sharing
+one color count once. Generated ties do not supply another color.
+In adaptive mode the consumer that names each new tie supplies its
+color and placement block. Shared ties retain any crossing to other
+consumers. A tie on a chip output can remain uncolored.
+The planner balances macro footprints separately from worker memory
+cost. The worker memory limit can require additional splits.
+
+For each color, `fp_plan` sums the physical areas of its mapped
+standard-cell instances, including generated ties and existing buffers,
+and divides by the color's density target. The reservation excludes
+deferred buffer trees. Their later realization consumes available space
+and can raise the achieved density above the target. Macros reserve
+their own site- and row-rounded footprints with halos on both sides.
+
+If the requested cut, nearby cuts and macro groups all fail to fit,
+the planner samples smaller counts and checks the last interval for a
+finer legal partition. Whole colors and row alignment can make one count
+infeasible while a larger count fits. This search preserves the worker
+budget and any explicit floorplan constraints. It does not prove that
+the result is the largest possible partition.
+
+When the connected cut has enough logic colors to populate every
+home, it can keep several individually colored SRAM slices together.
+The slices must share a local hierarchy scope and at least two nets,
+fit the worker budget and use at most one home's share of physical
+space including clearance. This preference can separate a data array
+from a tag array in another scope. A finer cut can use individual
+memory colors. Synthesis coloring is unchanged.
+
+`synth.place.chunk.adaptive_aspect=auto` enables adaptive tiles for
+mapped worker frames and for full-flow designs at the learner's large
+design threshold. Smaller integrated designs and standalone rectangular
+exports retain their usual pin grid and rectangular cuts. Set the option
+to `true` to request adaptive tiles explicitly or `false` for rectangles.
+The rectangular planner limits each final rectangle to 4:1 after snapping
+cuts to rows and sites. Intermediate groups can be longer if their children
+fit. The limit leaves a supplied single core and explicit geometry unchanged.
+
+Adaptive planning explores ratios up to 8:1.
+On each axis a fine tile must fit the larger of two padded macro
+spans or one padded macro span plus eight flop equivalents. The span is
+the largest padded dimension on that axis, zero for a logic-only chunk.
+One flop equivalent has the side length of a square with the area of the
+smallest physical flop in the library. A library without flop masters
+uses the row height.
+
+For automatic plans with movable objects and connectivity, adaptive
+mode first spreads the global placement. The relaxed positions order
+the repeated instances, the colors within them and the memories of
+each color. Each group gets a share of the core proportional to its
+demand. A color uses a square of its density-adjusted logic area. A
+memory uses its padded dimensions. Overlapping footprints repel each
+other along their shortest escape direction. These global coordinates
+guide the cuts. They can still overlap.
+
+The planner then subdivides the core into the finest legal tiles it
+finds, keeping each color intact. It considers the footprint area
+inside each candidate and checks physical packing. Three aligned
+rectangles form a T when the middle one extends beyond both arms.
+Both remaining corners have owners. Four interlocking T shapes can
+also fill a rectangle. If a bank prevents a straight cut, the planner
+can give it the stem and subdivide both corners independently.
+Rectangles remain available where a T does not fit. Both the bounding
+box of a T and each of its two arms and stem obey the aspect and span
+limits before any worker merges. This is a heuristic search.
+
+The memory budget and requested worker count control the subsequent
+merges. A candidate pair must share an edge. Each signal on both sides
+saves one connection when the two tiles join, regardless of the number
+of sinks inside a tile. Before selecting a count the planner joins
+adjacent tiles if their estimated crossing nets use more than 75% of
+the available tracks. It includes feedthroughs and counts each branch
+of a shared net once. It uses the cut pin layer for each direction,
+the track offsets, one pitch of clearance at each end and the routing
+capacity adjustment. Without track patterns it estimates capacity
+from the contact length and track density. It counts all usable
+tracks, including the gaps reserved for the first pin assignment.
+
+Each round joins disjoint pairs in descending order of pressure and
+then recalculates the crossing trees. When no overloaded pair can join,
+the planner tries to widen a cut by absorbing a common neighbor and
+rechecks demand. The planner checks again after
+ordinary merges. This can yield fewer workers than requested. The
+report in `fp_chunks.json` records `initial_contact_pressure` and
+`final_contact_pressure` as peak fractions. `congested_merges` counts
+joins due to this rule, including `contact_extensions` through common
+neighbors. `congested_boundaries` counts remaining
+predicted overloads where geometry or memory prevented a join.
+Driver order and primary ports can change the crossing trees during
+pin assignment. For each branch the allocator first searches for a
+shortest path that stays within 75% on every shared edge. If no such
+path exists it may use the remaining legal tracks. It fails if it
+cannot make a physical connection.
+
+Compact bounds, worker size, shared edge
+length and hierarchy also influence the order. A merge cannot enclose
+another region or exceed the worker budget. Every tile retains its
+area, membership and macro slots. A merged worker can have a rectilinear
+outline. Its placer uses the enclosing rectangle with the complement
+blocked. Consecutive strips with the same blocked interval form one
+obstacle. Interface pins lie on the actual perimeter. Explicit
+geometry, fixed objects and template constraints use their own rules.
+
+Across a shared edge the planner projects the midpoint of the two
+local endpoint centroids onto the edge. If several segments are shared,
+it chooses the shortest combined distance. Both workers see the same
+point. Nets with more workers use the other endpoints' centroid for
+each perimeter choice. Contacts spread along each segment in order,
+using the signal pitch where space permits. These contacts are virtual.
+The boundary router assigns tracks and layers. Merging two tiles
+removes the interface between them.
+
+Adaptive macro planning uses one independent placer per worker, also
+for a single worker. CPU and memory admission bound parallel batches.
+The initial packing supplies feasible padded slots. Both the planner
+and the worker assign equal-size slots by proximity, consider rows
+in placement order and move toward the preferred positions within
+the available gaps. When a signal pitch is available, candidate cuts
+leave space to slide each packed strip by one track. Track alignment
+respects the same exclusions.
+The assembled placement is published only after the workers succeed.
+With `synth.place.final=false`, `fixed.def` contains the fixed macro
+handoff without provisional standard-cell positions.
+
+The planner compares three merge orders on the same fine tiles.
+`matching` joins the busiest disjoint pairs of neighbors in each round.
+`crossings` favors high traffic while deferring pairs larger than two
+average workers. `compact` favors compact worker bounds and hierarchy.
+When learning selects the count, it samples the orders and keeps the
+lowest-cost plan at each count. A net visiting `k` distinct
+workers needs at least `k - 1` connections. Their sum appears as
+`minimum_crossings` in each trial of `fp_chunks.json`. This includes
+clocks even while placement ignores their forces. The planner groups
+nets that visit the same workers and traces a shortest-hop tree for
+each group. The resulting `estimated_crossings` includes feedthroughs.
+Driver order and track occupancy can change the actual tree in
+`workers/connections.tsv`. The score accounts for the largest worker,
+total placement work, worker setup, pin count and pressure on the
+preferred contact layers. Each link incurs the cost of two local pin
+routes and a chip-wide metal check. For routing, the longest worker
+depends on its logic count and the area of its bounding rectangle.
+The estimate also charges for grid area that belongs to another
+worker inside that rectangle. Splitting adds one linear scan of the mapped
+cells for the connected clock handoff. A memory limit can still require
+a split when the extra work exceeds the predicted savings.
+`peak_pressure` estimates the largest fraction
+of available tracks used along any shared edge. The score uses
+`preferred_pressure`, which reserves every other track for pin escape
+as the allocator does on its first attempt. The allocator can fill the
+gaps if needed. The score penalizes nearly empty workers with little
+logic and little memory demand. A positive chunk target stops each
+order at the requested count or its nearest feasible count. The memory
+budget still limits each merge.
+
+Frame export stops before routing can request a larger core. On a fresh
+automatic search with learning, the planner caps the first utilization
+at 65% within the search bounds when hard macros account for at least a
+quarter of the mapped area. A requested utilization, density, search
+start or remembered target takes precedence. The density of cells in
+the remaining rows is reported separately from core utilization.
+
+For arrays above 75% macro area, automatic channel selection first
+tries two routing tiles between facing banks, using the width of a
+padded single-row clocked cell. This leaves room for pin access and
+through routes. The original spacing levels remain available when
+the wider channels do not fit. A fixed utilization, explicit macro
+channel or row strip bypasses this spacing trial.
+
+For separate final placement and GR jobs, request
+`synth.place.chunk.run=frames` with `synth.place.fp=chunks`
+and `synth.place.final=false`
+on an automatic floorplan in a named workdir. Each entry of the accepted
+`fp_chunks.json` has a directory under `synth/place/workers/` named by
+its zero-based index. The worker's `out.def` contains its mapped cells
+and nets. Its `fixed.def` freezes the macros and perimeter pins.
+`seed.tsv` supplies `synth.place.start_map` for the initial solve.
+Resynthesis and repair use the accepted placement for their trials.
+For a split plan,
+`ports.tsv` links local pins to parent nets and identifies clock inputs.
+An external clock pin determines the chip entry. For internal cuts with
+no planned pin, the contact target comes from the centers of the sinks
+in the two adjoining workers. Each cut gets its own pair of coordinates.
+The frames retain parent coordinates, row parity and routing track phase.
+The die margin for the power rails adds no placement sites.
+When power generation is enabled for a split plan, the planner builds one chip grid
+from the fixed macros and cut rows before assigning contacts. It reserves
+space for straps, via pads and wire ends on the pin tracks, then writes the portion of the grid in
+each worker box into its `fixed.def`. A via array that straddles a cut
+appears in both frames. Workers attach their cells to the supplied grid.
+The worker loads the fixed supply paths once and reuses them during
+legalization and resynthesis. It checks the exported paths against the
+original frame at signal routing, clock routing and detailed routing.
+Frame export uses the routing memory estimate when selecting the cuts.
+The initial estimate apportions the routing grid across logic and macros.
+When merging adjacent tiles the planner also estimates memory for the
+actual worker box, including the grid over any excluded corners. It
+keeps the larger estimate and checks edited boundaries again. Stopping
+at frame export cannot supply a measurement for a routed job.
+
+In a separate workdir for each worker, use
+`synth.place.chunk.run=local` with `synth.input_mapped_def` for the worker
+netlist and `synth.place.floorplan` for its fixed macro and pin frame.
+Both inputs must describe the same worker. Keep final placement enabled.
+The worker keeps the frame size and pin positions, skips partitioning
+and macro placement, and cuts the excluded regions out of the tap rows.
+Hard placement blockages in this frame reserve all routing layers for
+other workers. Macro clearance still allows wires to reach the pins.
+Supply local clock constraints for incoming clock terminals.
+With `synth.route=true --until global_router`, the usual route check
+controls whether late buffer realization and PCRS can run. Inspect
+`legroute.failure` in `qor.json` even when the step wrote a checkpoint.
+A standalone result covers paths and routes inside that worker.
+
+Run `lhd synth chunk route --workdir W` on the frame workdir to time the
+chip and implement the workers together. Supply an SDC in the original
+recipe or with `--set synth.sdc=...`. The command uses the following steps.
+
+1. Each worker places cells with fixed macros and contacts. A crossing
+   data net gets at least halfway from unit weight to the maximum
+   timing weight, including after a timing update. Each worker saves
+   its accepted signal GR and virtual-buffer model. Only one worker
+   routing grid is live at a time.
+2. The chip PCRS search reconnects those netlists, including the
+   upstream latency and load of each clock branch. The contact plan
+   in `workers/connections.tsv` names both ends of each link. A chip IO
+   has a single exterior owner. Nonadjacent workers communicate through
+   explicit feedthroughs. Both sides reserve half of one fixed track
+   on the same layer, avoiding planned power stripes. The planner
+   leaves a free track between contacts and room at corners while space
+   permits. The continuous
+   wires appear in `chip/crossings.def`. These wires overlap the reserved
+   halves and must only be counted once. The connected search exports
+   per-worker leaf schedules.
+3. Each worker resumes from its saved GR, implements the clock decisions
+   and finishes the requested routing stage. Shared pins get the same
+   routing priority as pins with limited track access. The chip check reads each
+   completed worker and reconnects its RC trees at the matching contacts.
+   `check/interfaces.tsv` records whether real signal metal reaches each
+   crossing on each side after detailed routing. The checker removes the
+   artificial worker pins and verifies each crossing net from pin to pin
+   through the worker wires, vias and fixed links. A feedthrough with
+   several links counts as one net. `check/crossing_opens.tsv` lists broken
+   nets and reasons. A net can be open both locally and in the connected check.
+4. To check for shorts and spacing conflicts, the checker retains complete
+   signal nets close to worker edges, including the interior edges of a
+   rectilinear worker. It checks their wires against nearby supply paths and the fixed links
+   in `check/boundary.def` using the native route verifier. See
+   `check/boundary_findings.tsv` for the locations. The geometry count
+   excludes opens, which have their own counters. The check counts a
+   shared fixed via array once and retains duplicates within a worker.
+5. The checker joins touching supply metal of the same name on the
+   same layer across workers. `check/supply_islands.tsv` lists the number
+   of connected groups per supply and the number of workers missing
+   that supply. Either a missing worker or multiple groups causes the
+   supply check to fail. `check/supply_shorts.tsv` records
+   one contact per conflicting pair of worker supplies. This test assumes
+   each supply is internally connected inside its worker. It does not
+   verify individual cell power connections or voltage drop.
+
+`summary.json` reports local findings, worker opens, crossing coverage
+and connected timing. The detailed routing result requires clean workers,
+complete connections, clean boundary geometry and connected supplies
+without cross-worker shorts. The timed cell and area
+counts include clock cells, realized buffers, routed repairs and macros.
+For `cell_density`, sum the physical standard-cell area at the selected
+routing stop and divide by the summed core area available to cells.
+Each worker excludes its cutouts and the union of the macro footprints
+and their placement halos. The summary reports the areas and density
+both per worker and for the chip.
+
+The `routing_memory` record compares the unpartitioned estimate and
+the largest worker estimate with measured peak resident bytes for each
+worker stage, the connected clock search and the chip check. A single
+worker includes clock planning in its own run. The measurements cover
+the individual LiveHD processes. They exclude the Python driver, child
+processes and earlier synthesis and frame generation. The stages run
+in sequence, so the summary reports the largest measurement. A missing
+measurement on replay sets `all_stages_measured` to false.
+
+The output defaults to `W/chunk_route`. Use `--output DIR` to choose a
+separate result directory. The stops are `--until signals`, `pcrs`,
+`global_router` and `detail_router`. Continue in the same directory with
+`--from pcrs` after signals, `--from global_router` after the chip search
+or `--from check` to repeat only the connected check. A one-worker plan
+uses the integrated clock path and supports the two routing stops.
+
+Each color reserves its standard-cell area divided by its assigned
+density. Each movable memory reserves its body plus both sides of the
+planning halo, rounded outward to sites and rows. Each chunk must have
+enough usable area for the sum of these reservations and a physical
+arrangement for the padded memories. A bank can run out of columns even
+when the total area fits. The planner tries alternative cuts and can
+return a different count from the target. In `fp_chunks.json`,
+`reserved_dbu2` includes the clearance and `footprint_dbu` shows just
+the memory body. `planned_fill` measures logic area over space left
+after macro reservations.
+
+`synth.place.fp.minimum` applies to centroid candidates. It does not set
+a minimum size for a chunk. Inspect `chunks` in `fp_chunks.json` for
+the actual count. For a stepped chunk, `region_dbu` lists disjoint
+pieces, `box_dbu` bounds their union and `exclusions_dbu` gives the
+areas unavailable to the worker. For a rectangle, `box_dbu` alone
+describes the region. The `fine_tiles` array lists each tile's
+`pieces_dbu`, members and final chunk index. Compare `fine_overlap_dbu2`
+with `global_overlap_dbu2` to see how much of the global footprint area
+falls inside its assigned region before and after merging. These sums
+count each object separately. Each member's `global_footprint_dbu` records
+the scoring input and each macro's `footprint_dbu` gives its seed
+inside the selected region. A macro's `color_id` names its
+scoped synthesis color when available. Compare the full identifier
+across instances because local color numbers repeat. The optional
+`worker_halo_dbu` gives per-side horizontal and vertical clearance.
+These coordinates are starting points for the placement worker.
+
+When one chunk fits and siblings are available, the learner can compare
+the single chunk with a `hierarchy` trial under the same estimated work
+budget. Both placements go through the usual timing, routing and
+wirelength comparisons. Inspect `chunk_count`, `crossing_nets` and
+`largest_chunk_bytes` in `place_lessons.json` for the actual plans.
+The chosen seed and its plan travel together on replay.
+
+The control compares local starting positions within each multi-chunk plan. A local
 solve holds the cut pins in place, tries up to the configured trial count
 and spends at most 24 GP iterations per candidate. It ranks local
 wirelength with a density penalty. For macro comparisons, both the
@@ -283,6 +694,27 @@ minimum. Skipped chunks keep their coordinates and still supply
 external pins and obstacles. Their journal entries show zero trials.
 Cell and density comparisons can still study flop seeds. Full-design
 placement, timing, routing and legality checks still cover every chunk.
+
+In the integrated flow, `chunk_refinement.json` labels this stage
+`chunk_seed_refinement`. Its `solved`, `reused` and `refined` counts
+refer to the local seeds. With learning and the seed cache off,
+multi-chunk macro placement skips the short seed solves. Its
+`placement_scope` is `per_chunk`. Each chunk gets a separate placer,
+fixed interface pins and a local legalization area, including during
+learning. The parent receives the combined coordinates only after every
+chunk succeeds. The later cell stage can still use `whole_design`
+placement with origin bounds. The separate `lhd synth chunk macro`
+command runs a local placer per exported chunk.
+
+The `footprint_dbu` records in `fp_chunks.json` describe initial macro
+locations. Learning trials record provisional handoffs in
+`place_lessons.json`. In the staged flow, `synth/place/macro/fixed.def`
+contains the hard macro coordinates and orientations passed to final
+cell placement. To trace a move, `-d macro-poses` reports `seed`, `gp`,
+`legal`, `snap` and `pin_access` coordinates in database units. The last
+step checks the routing tracks under macro signal pins and the required
+clearances. If repair fails, the error identifies the affected
+chunk and asks for a new partition.
 
 An accepted chunk boundary is hard for placement, including when learning
 is disabled. A cell or macro can touch its chunk edge. Its entire footprint
@@ -564,9 +996,15 @@ routed die that meets setup, or the best measured setup WNS if all miss.
 Without timing it uses die area. A changed seed supersedes the saved point.
 
 In placement QoR, `gp_target_density` is the working target for that stage.
-`cell_density` is physical cell area divided by core area minus hard macro
-area. Generated RFs and adders count as cells. Virtual fillers and halos
-do not count as physical area.
+`cell_density` divides standard-cell area by `cell_available_area_um2`.
+The available area is the core minus `macro_reserved_area_um2`, the union
+of hard macros with their per-instance halos clipped to the core.
+In a local worker, `core_area_um2` excludes the hard cutouts assigned
+to other workers. A halo extending into a cutout counts only inside
+the worker's region.
+`hard_macro_area_um2` gives the bare macro footprint. Generated RFs and
+adders count as cells. The route report updates the numerator after
+buffer realization, sizing and hold repair, excluding well taps and fillers.
 
 The [PicoRV32 trials](../../synth/ware/measurements.md#dense-global-routing)
 show a case where backing off from 80% to 70% improved frequency.
@@ -663,6 +1101,12 @@ This profile covers parallel overlap one track pitch away on the
 same layer. It omits cross-layer and distant fringe coupling. A failed or
 open net keeps its previous estimate with a diagnostic.
 
+During detailed extraction, workers build per-net RC networks in batches
+bounded by `lhd.jobs`. With an extraction deck they also evaluate coupling
+against the same wire geometry in parallel. Results are applied in net
+and wire order so changing the worker count preserves capacitor sums,
+SPEF ordering and fallback diagnostics.
+
 With timing enabled the report uses the latest RC network and records its
 model under `designs[0].parasitics` in `synth/timing.json`. The timers need a
 tree, so they retain the minimum-resistance spanning tree and charge each
@@ -673,11 +1117,19 @@ Set `synth.timing=false` to request the files without the signoff report.
 During hold repair, a wire crossing an existing metal loop can change the
 loop's ground capacitance even when the two wires have no mutual capacitor.
 For each loop, extraction records nearby signals at the ends of its wire
-segments. If the reduced tree changes, repair uses the old and new
+segments and at the other plate of a coupling capacitor. A wire that
+screens the other plate can change the loop without crossing it.
+If the reduced tree changes, repair uses the old and new
 neighbours to identify edits to undo. The remaining edits must still pass
 full routing verification, extraction and timing. Use `-d trial-rcx` to
 inspect conflicts and `route/post_hold.json` to see how many local retries
 each batch used.
+
+Workers keep paths through inter-chunk contacts in timing. The local hold
+planner defers a path that starts or ends at a contact because the worker
+lacks the other side's delay. It records the count in `deferred_crossings`
+in the hold round. Actual chip ports remain eligible. Check cross-chunk
+holds in the connected report after routing.
 
 When the area or cell limit prevents installing every delay chain,
 `synth.dr.hold_by_coverage=true` reserves the first chain for the worst
@@ -892,6 +1344,7 @@ Use `update --budget 768MiB` to resize an existing plan, or separate workdirs to
 For an edit, the summary reports added and removed IDs, changes in physical membership and changes to placement inputs.
 Existing macro/final results carry forward when membership, packet, worker, admission policy and shared IO still match.
 A chunk macro run legalizes its hard macros and carries movable standard cells forward as global-placement seeds.
+When macro legalization fails, the isolated worker reports the failed chunk and produces no placement handoff.
 Final placement also hands movable cells to detailed routing by default. Set `synth.place.legalize=true` when exporting the
 chunk jobs if the final workers need to produce a row-legal placement for a placement-only consumer.
 A source edit that changes a reset tree or shared contacts can affect several chunks even when their membership stays fixed.
@@ -921,6 +1374,23 @@ to reopen the plan with its accepted edits. On finishing the plan, the project p
 worker packets and switches the same browser tab to the chunk placement controls. `lhd synth chunk gui` opens those controls
 directly. Add `--gui-no-open` alongside `--gui` to work over the agent socket without launching a browser.
 
+### Memory estimates for routing
+
+When synthesis requests routing, the cold estimate in
+`fp_chunks.json` covers the whole run through detailed routing.
+It charges for bodies, pin and net incidences and a spatial grid scaled
+by the core dimensions in placement sites. This includes routing over
+macros and open channels. The recorded rates distribute the grid cost
+between logic and macro bodies by footprint. Subsequent complete runs
+can raise the prediction using observed process-tree peaks. The
+`--until global_router` checkpoint uses the same planning estimate,
+but its partial peak cannot train a completed flow.
+
+`lhd.ram_budget_gb` guides placement cuts. The integrated detailed router
+still loads the full design, so a cut alone cannot enforce a peak RSS
+limit. Isolated placement workers use a separate memory model. Each
+measurement records its scope in `place_memory.json`.
+
 ### Homes around fixed macros
 
 Without fixed macros a home comes first and its rectangle follows: hierarchy and nets decide what belongs together, then the
@@ -934,8 +1404,8 @@ homes has such macros, the order is the opposite one (`chunk_cut.cpp`): the core
   change sides one at a time while that makes the wires shorter. A color is never divided.
 * The wall stands where the free area on both sides is in proportion to the logic on them, so every home is equally full. The clearance
   around a fixed macro is not subtracted.
-* `synth.place.chunk.target` gives the number of homes. The memory limit `lhd.ram_budget_gb` can ask for more: when the indivisible
-  colors leave a home over the limit, the plan tries one home more, up to twice the number that the memory needs on paper.
+* `synth.place.chunk.target` requests a number of homes. If indivisible colors leave a home above `lhd.ram_budget_gb`,
+  the planner tries additional homes, up to twice the count predicted by the memory estimate.
 
 The record of such a plan has `"core_cut": true`. A job exported with `synth.place.chunk.run=export` or `feedback` places its own
 memories again, so these are members of their home like movable macros. The other fixed macros are obstacles there as well.
@@ -1186,7 +1656,7 @@ two capacity models.
 | `grid.density` | `64` | density-grid bins per axis |
 | `grid.density_mode` | `auto` | `auto` (`fixed`, or `dynamic` where a bin of the fixed grid would be taller than eight rows), `fixed`, `dynamic` (movable-area grid up to `grid.density_max`), or `macro` (32..64 from the macro size) |
 | `grid.density_max` | `512` | dynamic-grid cap per axis |
-| `grid.route` | `inherit` | the one routing grid for RUDY/RSMT, macro channel pressure, native legalization/detailed placement, terminal bins and SAT route-grid bins; `inherit` follows the density grid in use (`grid.density`, the chosen count in macro mode, and the configured `grid.density` in dynamic mode), or an explicit 2..1024 |
+| `grid.route` | `inherit` | routing grid for RUDY/RSMT, macro channel pressure, native legalization/detailed placement, terminal bins and SAT route-grid bins. Explicit values accept 2..1024. `inherit` follows the density grid in use. With automatic bins and no grid override, local workers with at least 131072 mapped cells and at least half their area in macros use 256 bins per axis or the configured maximum, whichever is smaller. |
 | `grid.local` | `512` | local spreading grid per axis |
 | `region.max_cells` | `10000` | movable-cell cap per region rectangle |
 | `region.merge_um` | `auto` | merge macro-edge/IO-span cut lines closer than this (auto: 20 row heights) |
@@ -1266,12 +1736,16 @@ It only proposes: callers apply the tree and
 accept it with fresh STA. `LHD_STEINER_TRACE=<n>` explains every rejected candidate on nets of at least n loads, and
 `LHD_STEINER_DUMP=<file>` records the inputs of a failed plan for `//pass/place:steiner_replay_test`.
 
-**Protected cells.** Sizing, buffer trees and buffer cleanup leave the clock and control networks alone
-(`protected_buffers` in `repair.cpp`): the cells upstream of a flop/latch clock pin (and reset pin without PCRS), a
-memory clock pin and a clock gate's clock pin, plus every buffer/inverter branch hanging off a protected cell. A clock
-gate's enable and test pins are data (timed in the "gated clock" group) and do not seed protection: as seeds they froze
-the enable cone and its buffers (Sky130 NVDLA a: minimum-size buffers on 0.6-1.1 mm, 16-load nets on every worst
-path). `LHD_PROTECT_ICG_ENABLE=1` restores the old seeds for A/B runs.
+**Protected cells.** `protected_buffers` in `repair.cpp` protects the logic driving register, latch, memory and
+clock-gate clock pins, reset trees reserved for separate repair, and unary branches of those networks.
+The timer checks integrated clock-gate enable and test pins as data. `LHD_PROTECT_ICG_ENABLE=1` also protects
+those inputs for debugging.
+
+For a discrete gate, the global buffer planner uses the same clock and sampling-edge check as PCRS.
+At a proven flop-sampled enable, the upstream walk stops at the gate's control input. A separate clock
+or reset use still protects the source. The first connected placement snapshot supplies the topology.
+During placement with virtual clocks, only long enable branches reserve repeater sites. A timed revision
+on stable guides can plan the shorter ones too. Physical insertion uses the same pin classification.
 
 **Sizing for the placed wires** (`final_plan.size`, `lhd/placed_sizing.hpp`). Synthesis sizes a netlist for the wires that it
 expects. Before the repair below, the same [sizer](../tmap/README.md) goes over the netlist again and takes every cell where
@@ -1627,18 +2101,42 @@ netlist or a request for early realization retain their protection.
   warning says so).
 - **Local sizing and signed clock requests.** Local sizing (automatic for
   constrained BSYN with virtual data loads) hands over cells that were only
-  sized along the worst paths of an estimate. The placement sizes the whole
-  netlist on its own wires, in up to three rounds. With outstanding arrival
-  requests it takes a single round along the paths. Each global-route
-  revision can strengthen urgent branches and recover room on other trees.
+  sized along the worst paths of an estimate. On a routed design with late
+  sizing, one placement sizing round corrects the critical paths on placed
+  wires. Global placement already refreshes net weights while cells move.
+  With a late clock, set `synth.place.timing_rounds` explicitly to request
+  additional global placement trials. Other placements can use up to three
+  sizing rounds, or one when there are pending clock arrival requests.
+- **Timing at the selected global route.** With BSYN and the fast timer, the
+  late clock flow defers critical cone resynthesis to the first feasible
+  route. `resynth_gr.json` records the candidates and any confirmed edits.
+  The timer ranks arcs once on demand. A joint batch needs a predicted
+  gain of 1% of path delay in WNS or 1% of total deficit in TNS (with a
+  floor of 1% of path delay), or 0.25% in both. When the more critical
+  half already captures the worst-path gain within 0.05% of the path
+  delay, a small TNS gain alone does not justify the remaining edits.
+  Confirmation places replacement cells at the previous locations where
+  possible and checks real capacity on the same grid. Drive
+  sizing follows the accepted topology. When a register already exceeds
+  its drive limits, the electrical pass can run before PCRS fixes its site.
+  PCRS builds and sites the clock tree before data buffer expansion.
+  If newly fixed clock sites leave a pin or site shortage, the first
+  projected tree revision can move nearby unwired logic once. Timing
+  sees the changed wires and proposed buffers together. Only a feasible,
+  winning revision commits those poses to the graph.
+  The timer checks the source and active edge at the previously clocked
+  register and memory pins after the clock build, expansion and routing.
+  Each global-route revision can strengthen urgent branches and recover
+  room on other trees.
   The flow tries up to `synth.place.virtual_buffers.replan` revisions
   (default four). If all paths clear the timing window, only a smaller
   plan can win. A revision is judged with the tolerances of the rounds
   described under **Rounds** below, so a gain is not lost to noise in the
   estimated wires, with two differences. Any saving in area counts when
-  the time stays the same. A hold slack that was met stays met, and one
-  that fails may lose 1% of the period, or a quarter of what the worst
-  setup slack gains. Stable trees skip subsequent proposals until timing
+  the time stays the same. A hold slack that was met stays met. A failing
+  check has a tolerance of 1% of the period or a quarter of the setup gain.
+  With one timing corner a larger estimated hold loss can be paid for by
+  setup or area savings as described below. Stable trees skip subsequent proposals until timing
   inputs or contested tiles change. The existing site and track checks
   still apply. With an incremental timer the GR drive search starts on
   the worst path, tries up to 128 individual changes and keeps at most 32
@@ -1784,22 +2282,32 @@ netlist or a request for early realization retain their protection.
   below measure the plan and take that back. Each round for room asks for a
   quarter of what is left, so a net that gives every time ends with less than a
   third of its slack.
-- **Rounds.** The first plan is made with estimated trees. Then
-  `synth.place.virtual_buffers.replan` (4) rounds realize a plan, time it and
-  plan again (`buffer_rounds.hpp`). Every net keeps its tree and its way through
+- **Rounds.** The first plan uses estimated trees. The fast timer can then
+  use the actual branch connections, strengths, capacitive loads and
+  segment wire delays of a global route plan. It looks up each buffer arc
+  at the slew reaching it. A load left at the driver bypasses those stages.
+  This keeps data buffers movable during up to
+  `synth.place.virtual_buffers.replan` (4) revisions. Only the selected
+  plan is expanded into the netlist and timed with the new physical pins.
+  Without a usable segment model the flow compares measured expansions.
+  Every net keeps its tree and its way through
   the stages, except the nets that a round is for. With local sizing each round
   is for time and room together, as described above. Without it up to 4 rounds
   are for time: a net that misses its time is planned again and takes the new
   tree when that is faster. The search by slack stays with the critical nets. Up
   to 4 more rounds are for room: nets off the critical paths give slack for fewer
   and smaller repeaters.
-  A plan replaces the best one so far when its realized setup timing
+  A plan replaces the best one so far when its setup timing
   is better, or when it is about the same with at least 1% less repeater area.
   A difference of 0.05% of the period is none, and for the total neither is 0.2%
   of it or 1% of the period. Losses count from the best slack of all plans so
-  far, so that small ones do not add up, and a clock that was met stays met. Only
-  a faster plan may lose hold slack, up to 5% of the critical path delay,
-  because hold is repaired on the routed wires. More electrical trouble needs a
+  far, so that small ones do not add up, and a clock that was met stays met.
+  The first projected revision can relieve a pin or site shortage left by
+  clock siting. Later revisions reuse these tentative locations even if
+  the first tree choice loses timing. Each revision checks capacity and
+  timing. Only a winning revision publishes the changes to the graph.
+  A faster plan may lose hold slack up to 5% of the critical path delay.
+  More electrical trouble needs a
   gain of at least 1% of the missing setup time. After a refused plan the nets
   that it made worse keep the tree they had. A plan that lacks tracks or room in
   a gcell is not realized. It is made again, and the changed trees in those
@@ -2425,10 +2933,10 @@ planning pad also keeps a movable macro that far from the core edge.
 Track alignment prefers a full wire width inside a signal pin. When snapping one
 macro at a time leaves only a partial-width connection, the legalizer tries moving
 neighboring macros together onto their best track phases. Fixed neighbors, hard
-placement blockages and required channels still take precedence. If the local
-and blocker-edge searches cannot find a legal frame, a full-core repack can
-recover movable macros whose pins each have a single routing direction. It
-keeps finite track coverage, orientations and fixed geometry intact.
+placement blockages and required channels still take precedence. Each
+individual move respects the other macros, including those still awaiting
+alignment. If neither individual nor coordinated moves fit, the track
+legalizer restores its input coordinates and reports failure.
 At perimeter IOs
 the legalizer can also leave rows for downstream buffer placement; those moves
 preserve both signal-track phase and standard-cell row or site pitch.
@@ -2612,8 +3120,14 @@ the macro pins, so it is a preference and not a rule:
   before it fits without that room. A global placement that goes on after the
   route still keeps the cells out. `open_margins` in the plan reports and in
   `gcell.hints` tells that the margins are open.
-- A separate clock stage (`synth.clock.route_stage`) runs after the global route.
+- The late PCRS flow sites and routes the clocks on the selected global route.
+  With an early tree, `synth.clock.route_stage` requests this separate stage.
   The flops that it moves may use the margins like the buffers of the tree.
+  The capacity check counts sites already occupied by fixed cells in those
+  margins toward their own pin access. Only free sites can accept more logic.
+- Placement mask nodes precede the I/O pins in the placement arrays. Both
+  powered and unpowered handoffs update the signal positions at that offset
+  so timing sees the same pin locations as the exported floorplan.
 - Signal DR can use actual free row sites within the halo if cells need to
   spread.
 
@@ -3294,10 +3808,11 @@ distinguished from absence of legal placement sites. Counts of inserted buffers
 alone do not show whether repeaters can occupy SRAM channels.
 
 A repair trial is kept when it does not lose setup WNS or TNS, hold WNS, delay or electrical margin, and gains something.
-Placement-time hold is an estimate before the clock tree, and the violations already there are repaired later, so one
-exception applies: when hold was already violating and setup is failing, a trial may lose hold slack of up to 5% of the
-critical path delay if its setup WNS gain is at least four times the loss and total negative slack does not worsen. A hold that was clean and turns
-violating is still refused. Each trial records the hold WNS it measured (`hold_wns`), so a `hold_wns` refusal shows what it
+When hold already fails, a trial may spend up to 5% of the critical path delay on hold if the setup WNS gain is
+at least four times the loss and total negative slack does not worsen. With one timing corner the timer also
+weighs setup and area gains against the larger of the estimated worst hold loss and the increase in negative
+hold slack per previously failing endpoint. Missing timing checks and lost clock bindings invalidate a trial.
+An initially clean hold check stays clean. Each trial records the hold WNS it measured (`hold_wns`), so a `hold_wns` refusal shows what it
 cost. Before this rule, a trial that took litepci from -7.3 ns to -0.2 ns of setup was refused for a hold loss in the noise,
 and whether that happened depended on the placement to the picosecond.
 
@@ -4680,10 +5195,10 @@ Each search uses the same starting handoff and frozen exterior for its control a
 
 The managed chunk overview reports repeated sibling scopes, template-color occurrences shared by all copies,
 and the number of cells outside the family. These counts are also in the plan’s `repeated_scope_candidate` record.
-Set `synth.place.chunk.repeated_scopes=true` with an automatic chunk count to try keeping repeated sibling
-occurrences together. The detector compares their multisets of module-local colors and their cell counts.
-The remaining logic gets a glue home. The worker budget can still split an oversized occurrence.
-An explicit `synth.place.chunk.target` takes precedence.
+Set `synth.place.chunk.repeated_scopes=true` with an automatic count to try separate sibling homes
+even if the whole design fits one worker. The detector compares the multisets of module-local colors
+and the cell counts. The remaining logic starts in a glue home. Set the option explicitly to
+`false` to disable sibling detection.
 
 In `io_resynth.json`, each `occurrence_timing` row includes the measured arrival and required times for that copy.
 Its `driven_wires` array gives the net count and mean wire length in µm for each observed fanout.

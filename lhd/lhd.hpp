@@ -859,6 +859,9 @@ inline constexpr std::string_view kDefaultSynthMapper = "bsyn";
 inline constexpr std::string_view kDefaultFanoutMax = "48";
 inline constexpr std::string_view kDefaultFanoutResetMax = "32";
 inline constexpr std::string_view kDefaultFanoutClockMax = "24";
+inline constexpr std::string_view kDefaultChunkAdaptiveAspect = "auto";
+inline constexpr std::string_view kDefaultDrShortSearch = "true";
+inline constexpr std::string_view kDefaultDrBudgetRetryMult = "4";
 inline constexpr std::string_view kDefaultClockGateMinBits = "4";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultWareDirect = "auto";
@@ -956,7 +959,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "connected macro banks. The last placement of the cells starts from the selected trial"},
     {"place.learn.color_density", "auto", Synth_set_option::Kind::file,
      "auto tries per-color density within the trial budget, without macros to arrange only when the control lacks room. local and replan "
-     "always compare: local keeps each chunk's area, replan redistributes area across chunks. off skips both"},
+     "always compare. local keeps each chunk's area, replan redistributes area across chunks. sample tests local targets on a subset "
+     "of each color using the short global route. off skips density trials"},
     {"place.learn.area_inverters", "0", Synth_set_option::Kind::file,
      "soft die area budget in minimum inverter footprints. Within budget, optimize setup even after meeting the clock (0 disables)"},
     {"place.learn.extra", "0", Synth_set_option::Kind::integer, "additional neighboring targets with place.learn=on (0..32), bounded by place.area_restarts"},
@@ -1132,18 +1136,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.io.macro_detour", "true", Synth_set_option::Kind::boolean,
      "automatic top-level pins pay the detour around hard macros between the pin and its logic, so pins avoid edge stretches a macro shadows"},
     {"place.chunk.area_weight", "0", Synth_set_option::Kind::file, "weight of physical area versus worker memory in target-home partitioning, from 0 to 1"},
+    {"place.chunk.adaptive_aspect", kDefaultChunkAdaptiveAspect, Synth_set_option::Kind::auto_boolean,
+     "auto enables adaptive tiles for mapped worker frames and large full-flow designs. Allow up to 8:1 when padded memories and the logic margin fit"},
     {"place.chunk.shape_rank", "0", Synth_set_option::Kind::integer, "choose a distinct feasible frame by its coarse wirelength rank"},
     {"place.chunk.target", "0", Synth_set_option::Kind::integer,
-     "number of placement homes; 0: as many as the memory budget needs. Hierarchy and nets make them, or, when the floorplan fixed macros, a cut of "
-     "the core and the nets of the colors. The separate worker memory budget still applies"},
+     "requested placement homes (0 uses the memory budget). Keep whole colors and repeated groups together when possible. "
+     "The worker memory limit can require more homes"},
     {"place.chunk.connectivity", "true", Synth_set_option::Kind::boolean, "grow memory-sized worker homes along nets connecting pairs of colors or macros"},
     {"place.chunk.repeated_scopes", "false", Synth_set_option::Kind::boolean,
-     "keep sibling occurrences with similar template-color inventories in independent homes, subject to worker memory. An explicit chunk target takes precedence"},
+     "try separate homes for similar siblings even when the design fits one worker. Set false explicitly to disable automatic sibling detection"},
     {"place.chunk.pack_scopes", "false", Synth_set_option::Kind::boolean,
      "pack hierarchy-ordered colors and macros into memory-sized worker homes across scope boundaries"},
     {"place.chunk.only", "", Synth_set_option::Kind::file, "physical home ID to project and place in export or feedback mode; default: all homes"},
     {"place.chunk.run", "flow", Synth_set_option::Kind::file,
-     "flow: full placement; feedback: place isolated homes in sequence; export: write standalone home jobs"},
+     "flow runs full placement, feedback places isolated homes, export writes standalone jobs, frames writes mapped workers after macro planning, local runs a worker with a fixed floorplan"},
+    {"place.chunk.clock", "", Synth_set_option::Kind::file,
+     "for a local worker at global_router, collect saves the stable signal frame for unified PCRS, or supply the selected worker schedule file"},
     {"place.chunk.seed_detail", "true", Synth_set_option::Kind::boolean,
      "run detailed swaps in chunk workers when synth.place.legalize=true; FP seeds and chunk macro runs skip cell detail"},
     {"place.chunk.seed_cache", "off", Synth_set_option::Kind::file,
@@ -1152,7 +1160,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.chunk.require_fit", "false", Synth_set_option::Kind::boolean,
      "guard whole-flow admission; default on for independent workers with a positive budget (check estimate and RSS)"},
     {"place.fp", "auto", Synth_set_option::Kind::file,
-     "auto|true|chunks: plan rectangular chunks of whole colors and separate macros; false: bypass; centroid: experimental centroid GP"},
+     "auto|true|chunks: plan chunks of whole colors and their macros; false: bypass; centroid: experimental centroid GP"},
     {"place.fp.auto.share", "0.2", Synth_set_option::Kind::file,
      "fp=auto: minimum share of flop+memory area inside one group of matching sibling copies (0..1)"},
     {"place.fp.auto.min_copies", "2", Synth_set_option::Kind::integer, "fp=auto: minimum matching copies in a group (at least 2)"},
@@ -1196,7 +1204,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "preserve definition-local names of anonymous registers on the private synthesis copy, including ungated controls"},
     {"clock.fixed_outputs", "", Synth_set_option::Kind::file,
      "fixed flop frame only: JSON map of direct output ports to instance:pin in the seed DEF, requires clock.report"},
-    {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock for timing and repair, then rebuild it before final legalization"},
+    {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock. Routing an automatic floorplan enables it unless explicitly disabled. See clock.tree.after_gr for scheduling"},
     {"clock.tree.retained_reach_tracks", "512", Synth_set_option::Kind::file,
      "tracks: a retained clock sink (one kept on its existing source to see its gate's edge) farther than this from the "
      "source joins the tree as an ordinary sink; 0 keeps every retained sink on the source"},
@@ -1628,6 +1636,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the regular terminal legalizer. Remaining routing overflow is reported (qor.json, legroute_plan_selection.json); "
      "on a fixed die/core it never stops the run. On by default with placement (a two-layer stack routes on both "
      "layers); false turns it off"},
+    {"place.legroute.plan.headroom", "0", Synth_set_option::Kind::file,
+     "with late PCRS, fraction of local pin and site capacity to seek as spare room after logic edits. One timing-guided placement update and route check. Zero disables it"},
     {"place.legroute.plan.dense", "true", Synth_set_option::Kind::boolean,
      "use bounded real-capacity routing to steer local tile spreading, then verify the winner at full effort. "
      "With utilization=0 search up to 80% unless area_search.max is set"},
@@ -2083,7 +2093,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "endpoints and their driver, one shared chain at the start net (launch flop output or input port) of several failing "
      "endpoints, each delay bounded by the setup slack of the pins it delays; only the cut nets are routed again; a round is kept "
      "only with no new unrouted net or finding, better hold and setup WNS not below min(before, margin); route/post_hold.json"},
-    {"dr.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with dr.hold_repair: repair rounds at most (each plans, routes and re-times), and as many again when endpoints are left that only a chain at an unshared start net can serve (see dr.hold_min_share)"},
+    {"dr.hold_repair_rounds", "auto", Synth_set_option::Kind::auto_integer,
+     "with dr.hold_repair: maximum repair rounds, plus as many for unshared start nets (dr.hold_min_share). "
+     "Auto runs one round or up to three with an explicit hold target."},
     {"dr.hold_target_percent", "1", Synth_set_option::Kind::file, "with dr.hold_repair: the hold slack (% of critical path delay) every endpoint should reach"},
     {"dr.hold_setup_margin_percent", "1", Synth_set_option::Kind::file, "with dr.hold_repair: setup slack (% of critical path delay) every delayed pin keeps"},
     {"dr.hold_max_chain", "16", Synth_set_option::Kind::integer, "with dr.hold_repair: delay cells per chain at most"},
@@ -2101,7 +2113,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.hold_keep_wns", "true", Synth_set_option::Kind::boolean,
      "with dr.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
      "the frequency the design reaches changes by no more than dr.hold_setup_tolerance_percent allows; false: only the margin"},
-    {"dr.hold_max_area_frac", "0.05", Synth_set_option::Kind::file,
+    {"dr.hold_max_area_frac", "0.025", Synth_set_option::Kind::file,
      "with dr.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
     {"dr.hold_setup_tolerance_percent", "1", Synth_set_option::Kind::file, "with dr.hold_repair: cumulative setup loss below the floor as a percentage of the initial critical path delay"},
     {"dr.hold_path_setup", "false", Synth_set_option::Kind::boolean,
@@ -2140,9 +2152,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "sites, reserve its pins, rip what closes it in) runs with its whole rip-up chain and is kept only when more nets are "
      "routed, else undone exactly, so these passes cannot lose a net; when one gains nothing the rip-up queue gets the remaining passes. 0: only the queue"},
     {"clock.route_stage", "false", Synth_set_option::Kind::boolean,
-     "with route: the clock stage. After the final solve the router sites only the clocked cells (flops, clock gates, "
-     "clock buffers) and routes only the clock nets; those cells and wires are fixed, the final solve and its global "
-     "route run again around them, and the signal route moves combinational cells only"},
+     "site the clocked cells and route their clock nets before the signal route. A late PCRS tree already runs this "
+     "stage. With an early tree this option requests the separate stage and repeats the final placement around the fixed clock"},
     {"dr.gcell_bind", "true", Synth_set_option::Kind::boolean,
      "with route: bind route-first to the global route. The final placement is global-routed once more and its gcells are "
      "handed to the router: route-first searches a net only in the gcells of its global route and sites a cell only in its "
@@ -2177,7 +2188,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.recover_victims", "0", Synth_set_option::Kind::file, "with route: most nets one crossing repair of the recovery may rip; 0 keeps the router's 8"},
     {"dr.txn_calls", "0", Synth_set_option::Kind::file,
      "with route: route calls one recovery transaction (its whole rip-up chain) may make; 0 keeps the router's 64"},
-    {"dr.budget_retry_mult", "10", Synth_set_option::Kind::file,
+    {"dr.budget_retry_mult", kDefaultDrBudgetRetryMult, Synth_set_option::Kind::file,
      "with route: a connection whose search ended on its budget gets this many times the budget on its next attempts "
      "(deterministic); 0 or 1: off"},
     {"dr.guide_heur", "true", Synth_set_option::Kind::boolean,
@@ -2299,13 +2310,14 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "false: by the resistance and capacitance of the wires alone"},
     {"dr.hweight", "1.05", Synth_set_option::Kind::file,
      "with route: weight of estimated remaining cost in signal searches and local reroutes. A higher weight favors progress toward the target"},
-    {"dr.short_search", "false", Synth_set_option::Kind::boolean,
+    {"dr.short_search", kDefaultDrShortSearch, Synth_set_option::Kind::boolean,
      "with route: a search that expands fewer stops. It estimates what is left of a connection with the price of the cheapest layer "
      "in each direction, and the later attempts of a connection get dr.budget_retry_mult times the budget of its first one (12,000 "
      "expansions and one for every two stops of its length). The routes change a little"},
     {"dr.pin_guard", "10", Synth_set_option::Kind::file,
      "with route: pitches a lower-layer wire pays for crossing a landing of another net's unrouted pin, times 1 / the "
-     "landings that pin has left (route.pin_guard of lhd route); 0 is off"},
+     "landings that pin has left. The clock stage also guards clearance at fixed pins and discourages long wires on "
+     "the pin access layer. Set 0 to disable the guard"},
     {"dr.pin_guard_span_tracks", "0", Synth_set_option::Kind::file,
      "with dr.pin_guard: nets whose pin box is wider (half perimeter, tracks) pay no guard; 0 is every net"},
     {"place.wished", "false", Synth_set_option::Kind::boolean,
@@ -2359,8 +2371,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.virtual_buffers.learn", "auto", Synth_set_option::Kind::tune_mode,
      "auto reuses compatible buffer counts, flop positions and routing shortages, on also records them after routing, off ignores them"},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
-    {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
-     "Build and site the clock on the selected global route before realizing data buffers. With either mapper the gated clocks then stay whole (synth.clock.icg_fanout auto resolves to 0)."},
+    {"clock.tree.after_gr", "auto", Synth_set_option::Kind::auto_boolean,
+     "Auto builds and sites the clock on the selected global route before late data realization unless an initial tree is requested. With either mapper the gated clocks then stay whole (synth.clock.icg_fanout auto resolves to 0)."},
     {"place.virtual_buffers.gcell_plan", "auto", Synth_set_option::Kind::auto_boolean,
      "auto follows virtual_buffers.after_gr. Cut data buffer stages on global route vertices and charge them to the gate."},
     {"place.virtual_buffers.alternate_trees", "true", Synth_set_option::Kind::boolean,
@@ -2373,7 +2385,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "each sink's slack with wire RC. The tree is kept when the modeled worst slack of the net improves and no sink that arrives later "
      "becomes critical."},
     {"place.virtual_buffers.replan", "4", Synth_set_option::Kind::integer,
-     "Maximum revisions of the realized buffer plan. Local sizing combines timing and area in each revision and keeps stable trees. "
+     "Maximum revisions before committing the final buffer plan. Local sizing combines timing and area in each revision and keeps stable trees. "
      "Outside the critical window the plan must save area. Without local sizing the limit applies separately to timing and area. "
      "Set 0 to keep the original global-route plan."},
     {"place.path_size", kDefaultPathSize, Synth_set_option::Kind::auto_integer,

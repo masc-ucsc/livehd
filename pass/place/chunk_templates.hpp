@@ -10,6 +10,7 @@ struct Interface_contact {
   std::string role;
   Chunk_point xy{};
   size_t copy_source_net = SIZE_MAX;
+  std::optional<Chunk_point> origin{};  // Local endpoint centroid for automatic tiles.
 };
 struct Interface_net {
   std::string name;
@@ -37,5 +38,6 @@ using Contact_keys = decltype(Chunk_model::contact_keys);
 Template_rules read_template_rules(const metadata::Bundle*, const std::string& design);
 void measure_chunk_ports(Chunk_plan&, const std::vector<Interface_net>&, Chunk_box);
 void refine_templates(Chunk_plan&, std::vector<Interface_net>&, const std::vector<Chunk_object>&, const Template_rules&, Chunk_box core, Chunk_point pitch,
-                      bool move_boxes, const Chunk_edits& edits, const std::vector<Interface_copy_rule>& copies = {}, const Contact_keys& keys = {});
+                      bool move_boxes, const Chunk_edits& edits, const std::vector<Interface_copy_rule>& copies = {}, const Contact_keys& keys = {},
+                      double signal_pitch = 0);
 }  // namespace livehd::placement

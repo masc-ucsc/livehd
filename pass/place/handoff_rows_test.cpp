@@ -38,6 +38,18 @@ TEST(HandoffRows, CutsOutwardToSitesAndKeepsBoundaryTouchingRows) {
   EXPECT_EQ(rows[2], (ph::Row{"r1_2", "s", 60, 10, 4, 10, ph::Orientation::N}));
   EXPECT_EQ(rows[3], fp.rows[2]);
 }
+TEST(HandoffRows, WorkerTapsAndEndcapsStayOutOfCutouts) {
+  auto [tech, fp] = fixture();
+  fp.components.clear();
+  fp.blockages.push_back({false, {}, {{0, 0, 40, 10}}});
+  fp.blockages.push_back({true, {}, {{20, 10, 90, 20}}});
+  const auto rows = cut_macro_rows(fp, tech, 10, 10, 20, true);
+  ASSERT_EQ(rows.size(), 3u);
+  EXPECT_EQ(rows[0].x, 40);
+  EXPECT_EQ(rows[0].count, 6);
+  EXPECT_EQ(rows[1], fp.rows[1]);
+  EXPECT_EQ(rows[2], fp.rows[2]);
+}
 TEST(HandoffRows, OverlappingMacrosAndMinimumSegments) {
   auto [tech, fp] = fixture();
   auto other = fp.components[0];

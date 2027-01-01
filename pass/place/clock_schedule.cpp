@@ -766,6 +766,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
                                             std::vector<pcrs::Clock_plan_cache>& plans, const std::function<void(Clock_trial_layout&)>& resolve_sdc,
                                             Clock_gate_search* gates, bool incremental, const Reset_follow* reset_follow, const Clock_rc_estimator& estimate,
                                             int threads) {
+  // The two window searches can time different layouts concurrently. Share
+  // the command's thread budget between them, including virtual tree planning.
+  const bool two_searches = initial.windows && (initial.split_windows || initial.window_hold_loss > 0);
+  ranker->set_evaluation_threads(std::max(1, threads / (two_searches ? 2 : 1)));
   Clock_trial_timer main_timer(std::move(ranker), tech, wires, estimate, incremental);
   Clock_schedule_result out{{}, initial};
   // What a search makes its trees with, and what it has made. Two searches that run at the same time share none of it.

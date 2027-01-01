@@ -1,13 +1,17 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include "inou/lefdef/physical.hpp"
+#include "inou/lefdef/tech_profile.hpp"
 #include "work_budget.hpp"
 
 namespace livehd::placement {
 // All dimensions are floorplan DBU. min_row_width is normally twice the endcap
 // width, before the two extra site widths required for cut segments.
 std::vector<physical::Row> cut_macro_rows(const physical::Floorplan& frame, const physical::Technology& tech, int64_t halo_x, int64_t halo_y,
-                                          int64_t min_row_width);
+                                          int64_t min_row_width, bool cut_hard_blockages = false);
+// The same row ends determine both the extra power feeders at a cut and
+// the endcaps in final placement.
+std::vector<physical::Row> cut_handoff_rows(const physical::Floorplan&, const physical::Technology&, const physical::Tech_profile&, bool cut_hard_blockages);
 // Generate fixed left/right endcaps for single-height horizontal rows, using
 // one master for both edges (Tech_profile::tap_master). Returned components are
 // reservations to insert BEFORE cell legalization. No top/bottom/corner master selection.

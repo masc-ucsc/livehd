@@ -23,6 +23,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "cell.hpp"
 #include "hhds/graph.hpp"
+#include "memory_policy.hpp"
 #include "node_util.hpp"
 #include "synthesis_cost.hpp"
 
@@ -104,7 +105,14 @@ struct Def_color_sizes {
 
 // Per-pass options shared by every algorithm.
 struct Color_opts {
-  absl::flat_hash_set<std::string> memory_cells;  // Liberty cells that are RAMs (synth)
+  using Clock_pins = absl::flat_hash_set<std::string>;
+  absl::flat_hash_map<std::string, Clock_pins> memory_cells;  // Liberty RAM cell -> clock inputs, possibly empty
+  synth::Memory_fold memory_mode = synth::Memory_fold::Auto;
+  uint64_t memory_max_bits = 1024;
+  bool drop_init = false;
+  [[nodiscard]] bool macro(const Node& node) const {
+    return synth::memory_decision(node, memory_mode, memory_max_bits, drop_init).macro();
+  }
   bool verbose = false;
 
   // `--stats` sink for the def currently being colored, or nullptr. It rides on

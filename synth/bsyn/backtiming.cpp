@@ -950,9 +950,19 @@ std::optional<Score> Timer::order_trees(hhds::Graph& top, const std::function<bo
   if (!timing.tree_plan()) {
     return {};
   }
+  // Rebinding the winning batch has just measured these loads. Reuse
+  // its slack unless placement geometry can change the wire adjustment.
+  const auto reordered = geometry ? std::nullopt : timing.engine().reorder_evaluated_trees();
+  if (reordered == false) {
+    return {};
+  }
   const auto before = *timing.tree_plan();
   const auto adjust = [&](const fast::Bound_graph& b, fast::Wire_model& wires) { fit(b, wires); };
-  timing.order_trees(adjust);
+  if (reordered) {
+    timing.keep_trees();
+  } else {
+    timing.order_trees(adjust);
+  }
   if (!good(capture(Loads::defer))) {
     timing.use_trees(before);
     timing.evaluate(adjust);

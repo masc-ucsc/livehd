@@ -8,6 +8,32 @@ namespace {
 using Colors = std::vector<Density_color>;
 using Nets = std::map<std::vector<int>, unsigned>;
 
+TEST(ColorDensity, PredictOnBoundedColorSamplesWithoutMovingChunkBoundaries) {
+  EXPECT_EQ(density_sample_size(0), 0u);
+  EXPECT_EQ(density_sample_size(1), 1u);
+  EXPECT_EQ(density_sample_size(100), 10u);
+  EXPECT_EQ(density_sample_size(100000), 64u);
+  const Colors colors{
+      {"busy", "A", 1250, 600, .75, 1.1},
+      {"free", "A",  900, 200,  .5, .35},
+      {   "x", "B", 3000, 300,  .4,  .8},
+      {   "y", "B", 4000, 600,  .6,  .8}
+  };
+  const auto groups = density_groups(colors, {
+                                                 {{0, 1}, 1}
+  });
+  const std::vector<double> load{1.1, .35, .8, .8};
+  const auto prediction = predict_density(colors, groups, load);
+  ASSERT_EQ(prediction.targets.size(), 2u);
+  EXPECT_EQ(prediction.targets, predict_density(colors, groups, load).targets);
+  EXPECT_GT(prediction.step.at("A"), 0.);
+  EXPECT_EQ(prediction.step.at("B"), 0.);
+  EXPECT_LT(prediction.targets.at("busy"), .75);
+  EXPECT_GT(prediction.targets.at("free"), .5);
+  EXPECT_NEAR(600 / prediction.targets.at("busy") + 200 / prediction.targets.at("free"), 1200, 1e-9);
+  EXPECT_TRUE(predict_density(colors, groups, {}).targets.empty());
+}
+
 TEST(ColorDensity, SamplesNeedTwoThousandConnectedCellsInOneHome) {
   const Colors colors{
       {"a", "A", 1100, 100, .5, 1},
@@ -101,6 +127,21 @@ TEST(ColorDensity, HomeConservationAndOptionalBoundaryMove) {
   ASSERT_EQ(proposal.size(), 2u);
   EXPECT_NEAR(300 / proposal.at("hot"), 1050, 1e-9);
   EXPECT_NEAR(900 / proposal.at("cold"), 950, 1e-9);
+}
+
+TEST(ColorDensity, RoutePressureBoundsHowMuchSpaceTheQuieterGroupCanRelease) {
+  const Colors colors{
+      {  "hot", "A", 2000, 500, .5, 1.1},
+      {"quiet", "A", 2000, 800, .8, .98}
+  };
+  const auto groups = density_groups(colors, {});
+  const auto proposal = density_proposal(colors, groups, false, .05);
+  // Only 2% left locally despite the lower pressure and a 5% limit.
+  EXPECT_NEAR(800 / proposal.at("quiet"), 980, 1e-9);
+  EXPECT_NEAR(500 / proposal.at("hot"), 1020, 1e-9);
+  const auto small = density_proposal(colors, groups, false, .01);
+  EXPECT_NEAR(800 / small.at("quiet"), 990, 1e-9);
+  EXPECT_NEAR(500 / small.at("hot"), 1010, 1e-9);
 }
 
 TEST(ColorDensity, GroupScalesAllMembersTogetherAndRespectsHeadroom) {

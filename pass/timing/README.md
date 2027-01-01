@@ -101,6 +101,11 @@ storage function. Clock inversion selects the corresponding source
 phase. Insertion prediction follows that phase through the gate and
 downstream clock logic and uses the maximum delay over all branches
 served by the same enable. Propagated clocks use actual insertion.
+When two branches use separate copies of a gated clock, the timer and
+PCRS match the enabling inputs and their polarities through the copies.
+Complementary outputs qualify only when the downstream gate and the
+storage element require opposite phases. A different enable prevents
+the match, even if both branches have the same primary clock.
 The routed audit marks the D input of an enable flop with
 `sampled_enable` and retains its physical flop identity.
 
@@ -220,6 +225,13 @@ It records only the final values and the winning predecessor in the undo log. Du
 each engine also keeps up to 16,384 delay and slew results. A hit requires both table IDs, the
 input slew and the load, with its resistance, to match exactly. The tables are immutable, so rollback can keep
 these results. Parallel timing sweeps bypass the cache.
+
+For propagated clocks, two competing launches may share different amounts
+of the capture clock path. The setup check follows the latest arrival back
+to its launch first. Its clock credit bounds how far behind that arrival
+another path can be and still win. The check queues only the remaining
+contenders, following wires and tied predecessors directly. Path reports
+retain the pin and transition ordering for ties.
 
 A reader sees the ramp of its driver through one pole, the Elmore delay of its wire. Relative to the ramp, the delay and
 the slew behind that pole depend only on the ratio of the two. The engine solves them once per set of thresholds, on a grid

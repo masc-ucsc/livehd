@@ -12,7 +12,7 @@
 #include "diag.hpp"
 #include "graph/attrs.hpp"
 #include "graph/cell.hpp"
-#include "memory_module.hpp"
+#include "memory_policy.hpp"
 #include "node_util.hpp"
 #include "sram_layout.hpp"
 #include "synth_policy.hpp"
@@ -30,91 +30,6 @@ struct Pin {
   bool input = true;
 };
 
-// What the enclosing module's Memory says; absent fields keep the values of a plain 1R1W array.
-struct Shape {
-  uint64_t bits = 0, size = 0, wensize = 1;
-  std::vector<bool> read_sync;  // per read port, in port order
-  int writes = 0;
-  bool gateable_clock = true;
-  bool contents = false;  // powers on to something other than zero
-  std::string refuse;  // why the memory has no macro realization
-};
-
-// `drop_contents` (synth.drop_init) ignores the power-on contents of an array the design writes. One that nothing
-// writes is a ROM, whose contents are its function.
-Shape shape_of(const hhds::Node_class& memory, bool drop_contents = false) {
-  Shape s;
-  const std::optional<hhds::Node_class> mem = memory;
-  if (gu::memory_image_of(memory)) {
-    s.refuse = "loader image";
-    return s;
-  }
-  std::map<int, int> rdport;  // port block -> 0 write, 1 async read, 2 sync read
-  std::set<int> disabled;     // port blocks whose enable is a constant 0
-  for (const auto& in_pin : mem->inp_sorted_pins()) {
-    const auto drv = in_pin.get_driver_pin();
-    const int pid = static_cast<int>(in_pin.get_port_id()), off = pid % Ntype::Memory_port_stride;
-    const auto cst = [&]() -> std::optional<int64_t> {
-      if (drv.is_invalid() || !drv.is_const() || gu::const_of(drv).has_unknowns() || !gu::const_of(drv).is_integer()) {
-        return std::nullopt;
-      }
-      return gu::const_of(drv).to_just_i64();
-    };
-    switch (off) {
-      case 1: s.bits = static_cast<uint64_t>(cst().value_or(0)); break;
-      case 9: s.size = static_cast<uint64_t>(cst().value_or(0)); break;
-      case 8: s.wensize = static_cast<uint64_t>(std::max<int64_t>(cst().value_or(1), 1)); break;
-      case 4:
-        if (cst() == 0) {
-          disabled.insert(pid / Ntype::Memory_port_stride);
-        }
-        break;
-      case 5:
-        if (cst().value_or(1) != 0) {
-          s.refuse = "forwarding between ports";
-        }
-        break;
-      case 6 : s.gateable_clock &= cst() == 1; break;
-      case 10: {
-        const auto kind = cst();
-        s.gateable_clock &= kind == Ntype::Memory_rdport_write || kind == Ntype::Memory_rdport_async || kind == Ntype::Memory_rdport_sync;
-        rdport[pid / Ntype::Memory_port_stride] = static_cast<int>(kind.value_or(Ntype::Memory_rdport_async));
-        break;
-      }
-      case 11: s.contents = !cst() || *cst() != 0; break;
-      case 12:
-      case 14: s.refuse = "whole-array update or reset"; break;
-      case 7:
-        if (cst().value_or(0) == Ntype::Memory_type_array) {
-          s.refuse = "combinational array";
-        }
-        break;
-      default: break;
-    }
-  }
-  for (const auto& out_pin : mem->out_sorted_pins()) {
-    if (out_pin.get_port_id() == Ntype::Memory_readall_pid) {
-      s.refuse = "whole-array read";
-    }
-  }
-  bool written = false;
-  for (const auto& [block, kind] : rdport) {
-    if (kind == 0) {
-      ++s.writes;
-      written |= !disabled.contains(block);
-    } else {
-      s.read_sync.push_back(kind == Ntype::Memory_rdport_sync);
-    }
-  }
-  if (s.refuse.empty() && s.contents && !(drop_contents && written)) {
-    s.refuse = "power-on contents";
-  }
-  if (s.refuse.empty() && (s.bits == 0 || s.size == 0)) {
-    s.refuse = "unknown width or depth";
-  }
-  return s;
-}
-
 // "rd_addr_3" -> role "rd_addr", port 3
 std::pair<std::string, int> role_of(const std::string& name) {
   const auto cut = name.rfind('_');
@@ -128,7 +43,7 @@ struct Geometry {
   double w, h;
 };
 
-std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const Sram_layout& plan, const Sram_tech& t) {
+std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const Sram_layout& plan, const Sram_tech& t, bool group_data) {
   int decimals = 3;
   for (int64_t scale = 1000; scale % t.dbu; scale *= 10) {
     if (++decimals > 9) {
@@ -146,15 +61,51 @@ std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const 
         "END\n  END {}\n",
         pin, input ? "INPUT" : "OUTPUT", clock ? "CLOCK" : "SIGNAL", layer, rect, pin);
   };
+  // A multiported array often feeds a word back through a mux to its
+  // write ports. Keep all ports of one data bit together so those paths
+  // do not have to turn a corner around the array. Permute only the
+  // existing data sites. Clock, enable and address pins keep their sites.
+  struct Site {
+    bool vertical;
+    size_t index;
+  };
+  std::vector<Site> sites;
+  std::vector<std::pair<uint32_t, size_t>> lanes;
+  for (const auto& p : pins) {
+    const bool vertical = !p.input || p.name.starts_with("clk");
+    const bool data = group_data && (p.name.starts_with("wr_din_") || p.name.starts_with("rd_dout_"));
+    for (uint32_t b = 0; b < p.bits; ++b) {
+      if (data) {
+        lanes.emplace_back(b, sites.size());
+      }
+      sites.push_back({vertical, vertical ? tb++ : lr++});
+    }
+  }
+  if (!lanes.empty()) {
+    std::vector<Site> ordered;
+    for (auto [bit, pin] : lanes) {
+      ordered.push_back(sites[pin]);
+    }
+    // Sites on opposite faces alternate in the original plan. Walk each
+    // face in turn, crossing corners at adjacent ends.
+    std::ranges::sort(ordered, {}, [](const Site& s) {
+      const bool high = s.index % 2;
+      const int face = s.vertical ? (high ? 3 : 1) : (high ? 2 : 0);
+      return std::pair{face, face >= 2 ? -int64_t(s.index) : int64_t(s.index)};
+    });
+    std::ranges::sort(lanes);
+    for (size_t i = 0; i < lanes.size(); ++i) {
+      sites[lanes[i].second] = ordered[i];
+    }
+  }
+  size_t pin = 0;
   for (const auto& p : pins) {
     const bool clock = p.input && p.name.starts_with("clk");
     for (uint32_t b = 0; b < p.bits; ++b) {
       const auto pname = p.bits > 1 ? std::format("{}[{}]", p.name, b) : p.name;
-      if (p.input && !clock) {
-        emit(pname, true, t.lr_layer, rect_text(plan.lr.at(lr++)));
-      } else {
-        emit(pname, p.input, t.tb_layer, rect_text(plan.tb.at(tb++)), clock);
-      }
+      const auto site = sites.at(pin++);
+      const auto& rect = (site.vertical ? plan.tb : plan.lr).at(site.index);
+      emit(pname, p.input, site.vertical ? t.tb_layer : t.lr_layer, rect_text(rect), clock);
     }
   }
   for (const char* rail : {"VSS", "VDD"}) {
@@ -180,7 +131,7 @@ std::string table(const std::string& tpl, double v) {
       tpl, v, v, v, v);
 }
 
-std::string liberty_of(const std::string& name, const std::vector<Pin>& pins, const Shape& s, const Geometry& g, const Sram_tech& t,
+std::string liberty_of(const std::string& name, const std::vector<Pin>& pins, const Sram_shape& s, const Geometry& g, const Sram_tech& t,
                        const std::map<std::string, bool>& sync_out) {
   const uint32_t aw = static_cast<uint32_t>(std::max<uint64_t>(1, static_cast<uint64_t>(std::ceil(std::log2(static_cast<double>(s.size))))));
   std::string o;
@@ -304,12 +255,12 @@ std::string liberty_of(const std::string& name, const std::vector<Pin>& pins, co
   return o + "}\n}\n";
 }
 
-Shape shape_of_module(const hhds::Graph& g) {
+Sram_shape shape_of_module(const hhds::Graph& g) {
   std::optional<hhds::Node_class> mem;
   for (const auto node : g.body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Memory) {
       if (mem) {
-        Shape s;
+        Sram_shape s;
         s.refuse = "several memories in one module";
         return s;
       }
@@ -317,16 +268,16 @@ Shape shape_of_module(const hhds::Graph& g) {
     }
   }
   if (!mem) {
-    Shape s;
+    Sram_shape s;
     s.refuse = "no memory in the module";
     return s;
   }
-  return shape_of(*mem);
+  return sram_shape(*mem);
 }
 
 struct Model {
   std::string kept;  // why the module has no macro
-  Shape shape;
+  Sram_shape shape;
   std::vector<Pin> pins;
   // read ports are numbered in port order: rd_dout_<k> is the k-th read, sync or not
   std::map<std::string, bool> sync_out;
@@ -395,7 +346,7 @@ std::optional<Model> model_of(hhds::Graph& graph, const Sram_tech& tech) {
 
 }  // namespace
 
-std::string sram_macro_refusal(const hhds::Node_class& mem, bool drop_contents) { return shape_of(mem, drop_contents).refuse; }
+std::string sram_macro_refusal(const hhds::Node_class& mem, bool drop_contents) { return sram_shape(mem, drop_contents).refuse; }
 
 bool drop_contents_for_macro(const hhds::Node_class& mem) {
   if (sram_macro_refusal(mem).empty() || !sram_macro_refusal(mem, true).empty()) {
@@ -416,7 +367,7 @@ std::string check_sram_arrays(const hhds::Graph& graph, uint64_t min_bits, bool 
     if (gu::type_op_of(mem) != Ntype_op::Memory) {
       continue;
     }
-    auto shape = shape_of(mem, drop_contents);
+    auto shape = sram_shape(mem, drop_contents);
     if (shape.bits && shape.size && min_bits && shape.size <= (min_bits - 1) / shape.bits) {
       continue;
     }
@@ -465,7 +416,7 @@ std::vector<std::pair<std::string, std::string>> enclose_memories(std::vector<st
       }
     }
     for (const auto& mem : memories) {
-      const auto shape = shape_of(mem);
+      const auto shape = sram_shape(mem);
       if (!shape.refuse.empty() || shape.bits * shape.size < min_bits) {
         kept.emplace_back(std::string(graph->get_name()) + "/" + std::string(gu::default_instance_name(mem)),
                           shape.refuse.empty() ? "below synth.memory.max_bits" : shape.refuse);
@@ -501,7 +452,7 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     const auto& [kept, shape, pins, sync_out, plan, size] = *model;
     const int rd = static_cast<int>(shape.read_sync.size());
     result.liberties.emplace_back(name, liberty_of(name, pins, shape, size, tech, sync_out));
-    result.lef += lef_of(name, pins, plan, tech);
+    result.lef += lef_of(name, pins, plan, tech, rd > 1 && shape.writes > 1);
     auto& macro = result.macros.emplace_back(Sram_macro{name, shape.bits, shape.size, rd, shape.writes, size.w, size.h, {}});
     // Capture port timing before deleting the body. Async reads remain live with the clock stopped.
     if (shape.gateable_clock) {

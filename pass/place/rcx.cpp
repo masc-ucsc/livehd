@@ -12,8 +12,10 @@
 #include <stdexcept>
 #include <utility>
 
+#include "core/diag.hpp"
 #include "core/hash_util.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "rcx_ordered.hpp"
 #include "steiner_net.hpp"
 
 namespace livehd::rcx {
@@ -549,7 +551,7 @@ Access take_changed_access(Access& access, const std::set<std::string>& changed)
 }
 
 Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, const ph::Parasitics& rc, pl::Route_technology_rc model, const Access& access,
-                        const Rules* rules) {
+                        const Rules* rules, unsigned threads) {
   Snapshot out;
   const auto drivers = index(rc);
   const ph::Route_components components(fp);
@@ -565,43 +567,70 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
     rules->configure(model);
   }
   Lines lines;
-  for (const auto& n : fp.nets) {
+  struct Extracted {
+    Net net;
+    std::vector<pl::Route_geometry::Span> spans;
+    std::optional<std::string> failure;
+    bool unrouted = false;
+  };
+  using Batch = std::vector<Extracted>;
+  const auto extract = [&](Batch& batch, size_t i) {
+    const auto& n = fp.nets[i];
     const auto* tree = lookup(drivers, n);
     if (!tree) {
-      continue;
+      return;
     }
+    auto& result = batch.emplace_back();
     if (!n.wires.empty()) {
       try {
         const auto it = access.find(n.name.str());
-        const auto& pins = it == access.end() ? pl::derive_route_pins(tech, fp, n, &components) : it->second;
+        std::vector<pl::Route_rc_pin> derived;
+        if (it == access.end()) {
+          derived = pl::derive_route_pins(tech, fp, n, &components);
+        }
+        const auto& pins = it == access.end() ? derived : it->second;
         pl::Route_geometry geometry;
         geometry.include_pads = rules != nullptr;
         auto routed = pl::routed_rc(tech, fp, n, tree->driver.str(), pins, model, &components, nullptr, nullptr, &geometry);
         if (rules) {
           geometry.spans.insert(geometry.spans.end(), geometry.exposed_pads.begin(), geometry.exposed_pads.end());
-          for (auto& s : geometry.spans) {
-            if (!rules->layers.contains(s.layer)) {
-              throw std::runtime_error("missing nominal-width extraction rules for routed layer " + s.layer);
-            }
-            metal.push_back({out.nets.size(), std::move(s)});
-          }
-        } else {
-          for (const auto& s : geometry.spans) {
-            lines[{s.layer, s.horizontal, s.cross}].push_back({out.nets.size(), s.lo, s.hi, s.from, s.to});
-          }
         }
-        out.nets.push_back({n.name.str(), std::move(routed), std::move(geometry.parallel)});
-        continue;
+        result.net = {n.name.str(), std::move(routed), std::move(geometry.parallel)};
+        result.spans = std::move(geometry.spans);
+        return;
       } catch (const std::logic_error& e) {
-        out.failed.emplace_back(n.name.str(), e.what());
-        const std::string_view why = e.what();
-        ++out.fallback[std::string(why.substr(0, why.find(": ")))];
+        result.failure = e.what();
       }
     } else {
-      ++out.fallback["unrouted"];
+      result.unrouted = true;
     }
-    out.nets.push_back({n.name.str(), *tree});
-  }
+    result.net = {n.name.str(), *tree};
+  };
+  const auto publish = [&](Batch& batch) {
+    for (auto& result : batch) {
+      if (result.unrouted) {
+        ++out.fallback["unrouted"];
+      } else if (result.failure) {
+        auto& message = *result.failure;
+        ++out.fallback[message.substr(0, message.find(": "))];
+        out.failed.emplace_back(result.net.name, std::move(message));
+      }
+      for (auto& s : result.spans) {
+        if (rules) {
+          if (!rules->layers.contains(s.layer)) {
+            throw std::runtime_error("missing nominal-width extraction rules for routed layer " + s.layer);
+          }
+          metal.push_back({out.nets.size(), std::move(s)});
+        } else {
+          lines[{s.layer, s.horizontal, s.cross}].push_back({out.nets.size(), s.lo, s.hi, s.from, s.to});
+        }
+      }
+      out.nets.push_back(std::move(result.net));
+    }
+    batch.clear();
+  };
+  out.nets.reserve(std::min(fp.nets.size(), rc.nets.size()));
+  detail::ordered_ranges<Batch>(fp.nets.size(), threads, 128, extract, publish);
   if (rules) {
     // The power and ground wires are neighbors of the signals, and metal above and below them.
     for (const auto& n : fp.special_nets) {
@@ -620,7 +649,7 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
           },
           true);
     }
-    extract_metal(out, *rules, metal, fp.dbu);
+    extract_metal(out, *rules, metal, fp.dbu, threads);
     return out;
   }
   // Look one nominal pitch up, visiting each pair only once. On a legal
@@ -786,6 +815,21 @@ bool Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage, const Snap
       const bool same_loop = old != old_loops.end() && old->second->tree == net.tree && old->second->parallel == net.parallel;
       if (same_loop && *previous == target) {
         continue;
+      }
+      if (baseline && diag::enabled("pass.route", "trial-rcx")) {
+        const bool same_nodes = previous->nodes.size() == target.nodes.size();
+        double max_change_ff = 0;
+        if (same_nodes) {
+          for (size_t n = 0; n < target.nodes.size(); ++n) {
+            max_change_ff = std::max(max_change_ff, std::abs(previous->nodes[n].capacitance_ff - target.nodes[n].capacitance_ff));
+          }
+        }
+        diag::info("pass.route", "trial-rcx", "time")
+            .msg("loop {} changed from {} to {} nodes, same resistors={}, same uncoupled tree={}, max effective capacitance change {}", net.name,
+                 previous->nodes.size(), target.nodes.size(),
+                 old != old_loops.end() && old->second->parallel == net.parallel && previous->edges == target.edges,
+                 old != old_loops.end() && old->second->tree == net.tree, same_nodes ? std::format("{} fF", max_change_ff) : "unavailable")
+            .emit();
       }
       unchanged = false;
       if (conflicts && covered) {

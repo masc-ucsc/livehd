@@ -57,6 +57,9 @@ struct Legroute_options {
     double reach_dbu = std::numeric_limits<double>::infinity();
     size_t max_cells = std::numeric_limits<size_t>::max();
     std::shared_ptr<const std::set<std::string>> control_drivers;
+    // The virtual clock pass reserves repeaters on long enable nets.
+    // A subsequent timed revision can consider the shorter ones too.
+    std::shared_ptr<const std::set<std::string>> sampled_enable_drivers;
     struct Strength {
       std::string master;
       double input_ff, intrinsic_ps, resistance_ohm, area, max_cap_ff;
@@ -112,6 +115,9 @@ struct Legroute_options {
   };
   std::shared_ptr<const gcell::Realization_history> history;
   std::shared_ptr<const gcell::Hints> retained_guides;  // selected grid for the post-verdict local repair
+  // A topology edit can renumber internal nets. Match unchanged connections
+  // to the original frame before looking up guides by their previous names.
+  std::shared_ptr<const physical::Floorplan> retained_frame;
   std::shared_ptr<const std::map<std::string, gcell::Hints::Net>> buffer_guides;
   // Shared by plans of one placement (route_memo()): a net whose pins stay in their tiles keeps the way it had when buffers were planned
   // the last time.
@@ -155,6 +161,11 @@ struct Legroute_options {
   // and stays within both capacities (its own pins per site, and the 5 x 5 cell density of every gcell around it).
   // Nothing is moved here; 0: no proposal (the gate's rounds; only the verdict plan asks for one).
   unsigned repair_moves = 0, repair_reach = 8;
+  double headroom = 0;                 // spare site and pin fraction to seek locally on the selected route
+  std::vector<size_t> density_sample;  // ordered floorplan indices for learning on a short route
+  // The final feasibility check routes without weights. Its local repair
+  // still needs the most recent timing of the realized cells.
+  const timing::Feedback* repair_timing = nullptr;
   bool extend_repair = false;  // Last resort for a trapped cell: search out to eight times the local radius.
   // May the lower left corner of this component stand at (x, y)? Unset: everywhere. A proposed move that the caller must drop, because it
   // leads across a wall, leaves its gcell full while there is room on this side.
@@ -208,8 +219,8 @@ struct Legroute_options {
   // Count the first via-connected metal above the cell pins as through-wire capacity. Two-metal stacks use both layers.
   bool route_escape = false;
   std::string route_layers;  // inclusive LEF LOW:HIGH limits for signal wires
-  // Hard placement exclusions (placement blockages, row notches beside macros) also take routing capacity on every layer.
-  // Otherwise only physical routing obstructions and macro bodies consume tracks.
+  // Explicit hard cutouts of a local placement frame belong to neighboring
+  // workers. Inferred row gaps beside macro pins still allow wire access.
   bool exclusions_block_routing = false;
   // Power-grid shapes shorter than the gcell along a layer's tracks (via-stack landings, fill) take each track they
   // cover in proportion to their length. When false, each covered track is counted in full.
@@ -281,6 +292,9 @@ struct Legroute_plan_report {
   };
   std::vector<Failure> failures;           // unresolved signals only; complete but overflowing trees are counted separately
   std::vector<double> component_pressure;  // floorplan component order; >= 1
+  std::vector<double> sample_pressure;     // in density_sample order, missing cells have negative pressure
+  size_t sample_tiles = 0, sample_detours = 0;
+  double sample_seconds = 0;
   // Manhattan distance in routing tiles to a hot tile; UINT_MAX for fixed cells
   // or no hotspot. Transit congestion, not a net's entire bounding box, seeds it.
   std::vector<unsigned> component_hot_distance;
@@ -381,6 +395,32 @@ struct Legroute_plan_report {
   size_t placed_local_residual() const { return std::min(local_residual(), unbuffered_local_residual.value_or(local_residual())); }
   size_t residual() const { return routing_residual() + (!local_soft ? local_residual() : local_soft_keep_hard ? hard_pin_excess : 0); }
 };
+// Keep the color allocation fixed while measuring a placement trial.
+struct Spread_tile {
+  double tracks = 0, pins = 0, sites = 0, color_sites = 0;
+  double track_excess = 0;
+  unsigned branches = 0, detours = 0, bypassed = 0;
+  double detour_share() const { return branches ? double(detours) / branches : 0.; }
+  double affected_share() const { return bypassed ? double(detours + bypassed) / (branches + bypassed) : detour_share(); }
+  double pressure() const { return detours || bypassed ? 1 + affected_share() : std::max({tracks, pins, sites}); }
+};
+struct Spread_routes {
+  size_t crossing = 0, detoured = 0;
+  int64_t wire_dbu = 0, extra_dbu = 0;
+};
+struct Spread_map {
+  std::vector<Spread_tile> tiles;
+  Spread_routes routes;
+};
+Spread_map spread_map(const gcell::Hints&, double headroom = 0);
+// A detour can trigger a trial even with zero pin and site shortfall.
+struct Placement_spread {
+  std::vector<Cell_move> moves;
+  size_t tight_tiles = 0;
+  double shortfall = 0;
+};
+Placement_spread legroute_spread(const physical::Technology&, physical::Floorplan&, const timing::Feedback&, const Legroute_options&, const gcell::Hints&,
+                                 const Spread_map&);
 // Coarse edge utilization projected onto incident tiles. X-major (x*rows+y),
 // relative to the admitted residual capacity, including PG/clock reservations.
 // Missing-route estimates are separate from routed demand; neither is a DRC label.
@@ -439,6 +479,10 @@ Legroute_plan_report legroute_plan(const physical::Technology&, physical::Floorp
                                    const Legroute_power& = {}, const physical::Tech_profile* = nullptr, size_t net_pops = 100000,
                                    Legroute_congestion* congestion = nullptr, std::ostream* tree_report = nullptr, gcell::Hints* hints = nullptr,
                                    Legroute_cut_check* cut = nullptr);
+// For the region-boundary decision only. A cut with more required nets than
+// tracks proves congestion, in which case there is no measured route.
+std::optional<Legroute_plan_report> legroute_clean_cut_probe(const physical::Technology&, physical::Floorplan&, const Legroute_options&, const Legroute_power&,
+                                                             const physical::Tech_profile*, size_t net_pops, Legroute_cut_check& bound);
 // For a plan that routes every net without overflow, but puts buffers into tiles without room for them: plans the buffers again for
 // the sites and pins that are free. True when fewer tiles are short then: the report, the congestion and the cut check are the ones of
 // the new plan. Moving cells away for these buffers costs far more, and the new places may be short of room again.

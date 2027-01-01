@@ -11,6 +11,56 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegrouteGrid, WorkerClosesNeighborTracksButRetainsWireAccessAcrossRowCuts) {
+  Fixture f;
+  // Two notches without cell sites. Only one is owned by a neighbor.
+  for (int i = 0; i < 4; ++i) {
+    f.fp.rows[i].x = 2000;
+    f.fp.rows[i].count -= 40;
+  }
+  f.fp.blockages.push_back({false, {}, {{8000, 0, 10000, 1000}}});
+  Legroute_options opt;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.exclusions_block_routing = true;
+  const auto g = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {});
+  const auto gap = g.tile_of(1200, 500), cut = g.tile_of(8800, 500);
+  EXPECT_EQ(g.placeable_sites[gap], 0);
+  EXPECT_EQ(g.placeable_sites[cut], 0);
+  ASSERT_FALSE(g.cap.empty());
+  for (const auto& layer : g.cap) {
+    EXPECT_GT(layer[gap], 0);
+    EXPECT_EQ(layer[cut], 0);
+  }
+}
+
+TEST(LegrouteGrid, WorkerCutAllowsPinEscapeOnlyOnTheOpenSide) {
+  Fixture f;
+  f.fp.blockages.push_back({
+      false, {},
+       {{2200, 400, 3750, 1100}, {5350, 0, 5650, 1200}}
+  });
+  Legroute_options opt;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.exclusions_block_routing = true;
+  const auto g = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {});
+  for (size_t i = 0; i < g.layers.size(); ++i) {
+    const auto cap = [&](int x, int y) { return g.cap[i][g.tile_of(x, y)]; };
+    EXPECT_EQ(cap(2700, 600), 0);
+    if (g.layers[i].horizontal) {
+      EXPECT_GT(cap(2100, 600), 0);
+      EXPECT_GT(cap(3800, 600), 0);
+      // A narrow obstacle spanning exactly two partial tiles still
+      // interrupts the track between the two free ends.
+      EXPECT_EQ(std::min(cap(5250, 600), cap(5750, 600)), 0);
+    } else {
+      EXPECT_GT(cap(2700, 350), 0);
+      EXPECT_GT(cap(2700, 1150), 0);
+    }
+  }
+}
+
 TEST(LegrouteGrid, BufferCentersAvoidPartialMacroTiles) {
   Fixture f;
   auto& ram = f.tech.macros["ram"];

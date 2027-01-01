@@ -44,6 +44,9 @@ struct Calibration {
   bool reused = false;
   double area_limit = 0;
   double initial_utilization = 0;
+  // Nonzero only for a fresh automatic frame search. A recorded or
+  // caller-selected starting point already incorporates its own headroom.
+  double macro_frame_cap = 0;
   bool replanning = false;
   void observe_congestion(const physical::Floorplan& frame, std::span<const double> pressure, std::span<const unsigned> distance);
   double macro_reserve(double utilization) const;

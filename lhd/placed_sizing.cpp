@@ -6,11 +6,13 @@
 #include <filesystem>
 #include <format>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 #include "core/json_util.hpp"
 #include "graph/attrs.hpp"
 #include "graph/graph_library_singleton.hpp"
+#include "pass/place/pcrs/pcrs.hpp"
 #include "pass/place/placement_technology.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/timing/window.hpp"
@@ -83,7 +85,10 @@ std::string_view resize_refusal(const placement::Timing_feedback& before, const 
   if (!before.wns || !after.wns || !(*after.wns >= floor.setup)) {
     return "the worst setup slack gets worse";
   }
-  if (before.hold_wns && after.hold_wns && !(*after.hold_wns >= floor.hold)) {
+  if (before.lost_clock(after)) {
+    return "a clock endpoint lost its source or edge";
+  }
+  if (before.hold_wns && (!after.hold_wns || (!(*after.hold_wns >= floor.hold) && !before.trades_hold_for_gain(after)))) {
     return "the worst hold slack gets worse";
   }
   if (after.violations > before.violations) {
@@ -193,9 +198,33 @@ Placed_sizing_result size_placed(placement::Result placed, std::optional<placeme
     std::filesystem::create_directories(directory);
     auto trial = placement::place_edited(placed, edit_options, *graph, evaluate, directory, directory + "/frame.def");
     const double saved = !edits && trial.rejected.empty() ? regroup_saving(placed, trial.placed) : 0;
+    // Regrouping can retire a generated reset flop. Keep the clock checks
+    // on every surviving stage, including one whose clock became untimed.
+    auto original_clocks = timing->clocks;
+    if (!centers.empty() && trial.rejected.empty() && before.lost_clock(trial.timing)) {
+      std::set<Name> retained;
+      for (const auto& c : trial.placed.floorplan.components) {
+        if (pcrs::is_pcrs_cell(c.name)) {
+          retained.insert(c.name);
+        }
+      }
+      auto surviving = std::make_shared<placement::Timing_feedback::Clock_bindings>(*original_clocks);
+      std::erase_if(*surviving, [&](const auto& binding) {
+        auto cell = binding.pin.instance();
+        return pcrs::is_pcrs_cell(cell) && !retained.contains(cell);
+      });
+      timing->clocks = std::move(surviving);
+    }
     const bool keep = trial.rejected.empty() && accepts(before, trial.timing, saved);
     const double new_wns = trial.timing.wns.value_or(0), new_tns = trial.timing.tns.value_or(0);
-    note(trial.timing, saved, keep, !keep && trial.rejected.empty() ? "no gain within timing and electrical limits" : trial.rejected);
+    if (!keep && trial.rejected.empty()) {
+      const auto* lost = before.lost_clock(trial.timing);
+      trial.rejected = lost ? std::format("lost clock {} at {} ({} to {} timed pins)", lost->source, lost->pin, before.clocks->size(),
+                                          trial.timing.clocks ? trial.timing.clocks->size() : 0)
+                            : "no gain within timing and electrical limits";
+    }
+    timing->clocks = std::move(original_clocks);
+    note(trial.timing, saved, keep, trial.rejected);
     if (!keep) {
       undo();
       break;
@@ -273,7 +302,7 @@ static Placed_resize resize_in_place(const placement::Result& placed, const plac
     return result;
   }
   returned = placement::return_misplaced_masters(placed, *graph, options);
-  bool confined = !setup.check_route;  // no cell gets wider than the free sites around it allow
+  bool confined = !setup.check_route && !setup.before_clock;  // no cell gets wider than the free sites around it allow
   const auto fund_and_fit = [&] {
     for (size_t back = 1; back != 0; returned += back) {  // what goes back for one reason can be one too many for the other
       back = placement::return_unfunded_masters(placed, *graph, options);
@@ -290,8 +319,14 @@ static Placed_resize resize_in_place(const placement::Result& placed, const plac
     const auto earlier = std::exchange(result.trial, placement::with_masters(placed, library, graph, options));  // the timer still refers to it
     after = evaluate(*result.trial);
     refusal = resize_refusal(before, after);
-    if (refusal.empty() && resized.wider && setup.check_route) {
-      const auto route = setup.check_route(*result.trial);
+    if (refusal.empty() && (setup.before_clock || (resized.wider && setup.check_route))) {
+      const auto route = [&]() -> placement::Route_verdict {
+        if (setup.before_clock) {
+          result.trial->buffer_plan = placement::resize_guides(placed, *result.trial, options, after);
+          return {result.trial->buffer_plan != nullptr, false};
+        }
+        return setup.check_route(*result.trial);
+      }();
       if (!route.passes) {
         refusal = "the global route fails";
         if (!std::exchange(confined, true)) {
@@ -323,6 +358,41 @@ static Placed_resize resize_in_place(const placement::Result& placed, const plac
     result.timing = std::move(after);
   }
   return result;
+}
+
+bool overloaded_register(const placement::Result& placed, const placement::Timing_feedback& fb, const Placed_sizing& setup,
+                         const timing::fast::Cell_types& types) {
+  // The normal timer reports absolute violations. Include the requested
+  // margin here, before PCRS can fix a pin with too little drive reserve.
+  struct Limits {
+    Name pin;
+    double load_ff, slew_ps;
+  };
+  const auto usable = 1 - setup.timing.limit_margin;
+  std::unordered_map<Name, Limits> outputs;
+  for (const auto& ladder : setup.sizing.register_ladders) {
+    for (const auto& reg : ladder) {
+      const auto type = types.find(reg.name);
+      if (type == timing::fast::no_index || !std::ranges::any_of(ladder, [&](const auto& other) { return other.area > reg.area; })) {
+        continue;
+      }
+      const auto q = types.find_pin(type, reg.q_pin);
+      if (q != timing::fast::no_index) {
+        outputs.emplace(reg.name, Limits{reg.q_pin, usable * types.max_capacitance(type, q, 0), usable * types.max_transition(type, q, 0)});
+      }
+    }
+  }
+  for (const auto& c : placed.floorplan.components) {
+    if (auto it = outputs.find(c.macro); it != outputs.end() && c.place.status == Ann_place::Status::PLACED) {
+      const auto& limits = it->second;
+      if (auto p = fb.find_label(Pin_label(c.name, limits.pin)); p
+                                                                 && (p->violations || (limits.load_ff > 0 && p->load_ff > limits.load_ff)
+                                                                     || (limits.slew_ps > 0 && p->slew.value_or(0) * fb.time_unit_ps > limits.slew_ps))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 Placed_resize meet_placed_limits(const placement::Result& placed, const placement::Timing_feedback& before, const placement::Options& options,

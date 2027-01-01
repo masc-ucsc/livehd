@@ -1244,6 +1244,71 @@ std::vector<uint8_t> Engine::mark_clock_network() {
     return latch_clock(pin) || (netlist_->pin_type(pin).clock &&
                                 type.sequential && !type.clock_gate);
   };
+  // PCRS owns the branches it builds. A gate already in the netlist, or a
+  // buffer inserted afterwards, can bridge two of those branches without
+  // carrying the publication attribute. Recover only clock-facing outputs.
+  // Walking forward through every buffer would also take data fanouts of
+  // the clock port out of data timing.
+  std::vector<uint8_t> bridges;
+  if (netlist_->has_published_clock()) {
+    bridges.resize(netlist_->pins());
+    std::vector<uint32_t> pending;
+    for (uint32_t cell = 0; cell < netlist_->cells(); ++cell) {
+      const auto& type = types_.type(netlist_->type_of(cell));
+      if (!type.sequential && !type.clock_gate && !netlist_->gating_latch(cell)) {
+        continue;
+      }
+      for (auto p = netlist_->first_pin(cell); p < netlist_->first_pin(cell + 1); ++p) {
+        if (leaf(p) || (type.clock_gate && netlist_->pin_type(p).clock)) {
+          pending.push_back(p);
+        }
+      }
+    }
+    while (!pending.empty()) {
+      const auto sink = pending.back();
+      pending.pop_back();
+      const auto net = netlist_->net_of(sink);
+      if (net == no_index || source_clock.contains(sink)) {
+        continue;
+      }
+      const auto out = netlist_->driver_of(net);
+      if (out == no_index || bridges[out] || source_clock.contains(out)) {
+        continue;
+      }
+      const auto cell = netlist_->cell_of(out);
+      const auto id = netlist_->type_of(cell);
+      const auto& type = types_.type(id);
+      const auto& shape = type.clock_shape;
+      const auto discrete = netlist_->discrete_clock_gates().find(out);
+      // Existing published cells still need their input branches traced.
+      // Never infer a clock through arbitrary logic or an enable input.
+      const bool wire = shape.kind == liberty::Clock_cell_kind::wire && shape.output == netlist_->local_of(out);
+      const bool gate = shape.kind == liberty::Clock_cell_kind::gate && shape.output == netlist_->local_of(out);
+      for (const auto& arc : types_.arcs_into(id, netlist_->local_of(out))) {
+        if (arc.kind != Arc_kind::combinational) {
+          continue;
+        }
+        const auto in = netlist_->pin(cell, arc.from);
+        if (type.clock_gate) {
+          if (!netlist_->pin_type(in).clock) {
+            continue;
+          }
+        } else if (discrete != netlist_->discrete_clock_gates().end()) {
+          if (discrete->second.clock != in) {
+            continue;
+          }
+        } else if (!wire && !gate && !netlist_->published_clock_driver(out)) {
+          // A chain of ordinary clock gates can have live enables.
+          // This reverse walk only marks possible bridges. The forward
+          // walk from actual clock sources selects the clock inputs.
+          continue;
+        }
+        bridges[out] = 1;
+        pending.push_back(in);
+      }
+    }
+  }
+  const auto clock_output = [&](uint32_t pin) { return bridges.empty() || bridges[pin] || netlist_->published_clock_driver(pin); };
   // Whether the network goes into a pin that a wire or a cell leads to.
   const auto enters = [&](uint32_t pin) {
     if (clock_pin_[pin] != 0 || fixed(pin) || source_clock.contains(pin)) {
@@ -1265,9 +1330,7 @@ std::vector<uint8_t> Engine::mark_clock_network() {
           }
           const auto out = netlist_->pin(cell, arc.to);
           const auto gate = netlist_->discrete_clock_gates().find(out);
-          return netlist_->published_clock_driver(out) &&
-                 (gate == netlist_->discrete_clock_gates().end() ||
-                  gate->second.clock == pin);
+          return clock_output(out) && (gate == netlist_->discrete_clock_gates().end() || gate->second.clock == pin);
         });
   };
   // One step along the network: the loads of a net, or the outputs of a cell.
@@ -1292,8 +1355,7 @@ std::vector<uint8_t> Engine::mark_clock_network() {
         continue;
       }
       const auto output = netlist_->pin(cell, arc.to);
-      if (netlist_->has_published_clock() &&
-          !netlist_->published_clock_driver(output)) {
+      if (!clock_output(output)) {
         continue;
       }
       const auto found = netlist_->discrete_clock_gates().find(output);
@@ -1962,22 +2024,80 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
            std::tie(b.deficit, b.pin, b.transition);
   };
   std::priority_queue<Step, absl::InlinedVector<Step, 8>, decltype(later)> todo;
-  absl::flat_hash_set<size_t> visited;
+  // A raw worst path has zero deficit all the way to its launch. Its
+  // credit often rules out most of the side paths. Until we have that
+  // bound, collect positive deficits without maintaining a heap of them.
+  // A report keeps the original predecessor order for tied paths.
+  absl::InlinedVector<Step, 16> alternatives;
+  // A net and a binding timing arc add no deficit. Their predecessors
+  // still have the minimum key, so keep walking them without a heap
+  // round trip. Path reports use the heap for the same tie break as before.
+  absl::InlinedVector<Step, 4> ready;
+  bool following_worst = !path;
+  // Reports do not change which pins a later edit has to visit. During
+  // sizing, reuse the membership array instead of allocating a hash table
+  // on every endpoint refresh. Newly appended pins stay conservative.
+  absl::flat_hash_set<size_t> trace_visited;
+  if (!path) {
+    if (setup_credit_seen_.size() < netlist_->pins()) {
+      setup_credit_seen_.resize(netlist_->pins(), 1);
+    }
+    setup_credit_epoch_ += 4;
+    if (!setup_credit_epoch_) {
+      for (auto& seen : setup_credit_seen_) {
+        seen = seen != 0;
+      }
+      setup_credit_epoch_ = 4;
+    }
+  }
   std::vector<Step> trace;
   constexpr auto end = std::numeric_limits<size_t>::max();
   todo.push({0, pin, transition, end});
   float best = inf;
   size_t winner = end;
-  while (!todo.empty() && todo.top().deficit < best) {
-    const Step step = todo.top();
-    todo.pop();
+  while (best > 0) {
+    if (ready.empty() && todo.empty() && following_worst) {
+      following_worst = false;
+      for (const auto &alternative : alternatives) {
+        if (alternative.deficit < best) {
+          todo.push(alternative);
+        }
+      }
+    }
+    Step step;
+    if (!ready.empty()) {
+      step = ready.back();
+      ready.pop_back();
+    } else if (!todo.empty()) {
+      step = todo.top();
+      todo.pop();
+    } else {
+      break;
+    }
+    if (step.deficit >= best) {
+      break;
+    }
     const auto p = step.pin, t = step.transition;
     const auto at = index(p, slot, t);
-    if (!visited.insert(at).second) {
-      continue;
-    }
-    if (!path && p < setup_credit_seen_.size()) {
-      setup_credit_seen_[p] = 1;
+    if (path) {
+      if (!trace_visited.insert(at).second) {
+        continue;
+      }
+    } else {
+      auto& seen = setup_credit_seen_[p];
+      if (seen < setup_credit_epoch_) {
+        seen = setup_credit_epoch_;
+      }
+      const auto bit = 1u << t;
+      if (seen & bit) {
+        continue;
+      }
+      seen |= bit;
+      // A single changed pin can force a search over many possible launch
+      // paths. Include that work in the same budget as forward propagation.
+      if (journal_on_) {
+        ++edit_work_;
+      }
     }
     const size_t next = path ? trace.size() : end;
     if (path) {
@@ -1999,7 +2119,12 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
     const auto net = netlist_->net_of(p);
     if (net != no_index && !netlist_->is_driver(p)) {
       // The net has just one upstream pin, so it cannot change path order.
-      todo.push({step.deficit, netlist_->driver_of(net), t, next});
+      const Step driver{step.deficit, netlist_->driver_of(net), t, next};
+      if (path) {
+        todo.push(driver);
+      } else {
+        ready.push_back(driver);
+      }
       continue;
     }
     const auto *base = types_.arcs(type).data();
@@ -2033,7 +2158,14 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
         const float deficit =
             step.deficit + std::max(0.f, arrival_[at] - candidate);
         if (deficit < best) {
-          todo.push({deficit, from, in, next});
+          const Step upstream{deficit, from, in, next};
+          if (!path && deficit == step.deficit) {
+            ready.push_back(upstream);
+          } else if (following_worst) {
+            alternatives.push_back(upstream);
+          } else {
+            todo.push(upstream);
+          }
         }
       }
     }
@@ -2180,6 +2312,26 @@ void Engine::resist_solved_wires() {
   }
 }
 
+namespace {
+// Both tree passes read a fixed timing snapshot and write only the plan
+// of the current net. Keep mutable scratch per worker and sum in net order.
+template <class MakeWorker>
+void visit_tree_nets(size_t nets, unsigned threads, MakeWorker make_worker) {
+  constexpr size_t grain = 256, small_design = 20000;
+  const auto blocks = (nets + grain - 1) / grain;
+  const auto workers = nets < small_design ? 1 : std::min<size_t>(threads, blocks);
+  livehd::parallel_for_each(blocks, workers, [&] {
+    return [&, visit = make_worker()](size_t block) mutable {
+      const auto from = block * grain;
+      for (auto net = static_cast<uint32_t>(from);
+           net < std::min(nets, from + grain); ++net) {
+        visit(net);
+      }
+    };
+  });
+}
+}  // namespace
+
 // Virtual buffer trees: decide, from the direct loads just computed, which
 // virtual roots the placement's expansion will rebuild -- over the fanout and
 // over the driver's Liberty limits (capacitance, or the output slew at that
@@ -2198,7 +2350,7 @@ void Engine::plan_virtual_trees() {
   virt_kept_ = wire_.virtual_local;
   virt_kept_count_ = 0;
   virt_ordered_ = false;
-  if (wire_.net_virtual.empty()) {
+  if (wire_.net_virtual.empty() && wire_.routed_trees.empty()) {
     return;
   }
   virt_choice_ = wire_.virtual_choice;
@@ -2223,12 +2375,35 @@ void Engine::plan_virtual_trees() {
   virt_delay_.assign(arrival_.size(), std::numeric_limits<float>::quiet_NaN());
   virt_stage_.assign(netlist_->nets() * C * stride, {});
   direct_behind_.assign(netlist_->nets() * C, 0.f);
-  for (uint32_t net = 0; net < nets; ++net) {
-    if (wire_.net_virtual[net].buffer_type != no_index) {
-      keep_direct(net);
-      plan_virtual_tree(net, keeps_tree(net), virt_choice_[net].spare_ps);
+  if (!wire_.routed_trees.empty()) {
+    // The planner chose the exact trees. All other nets drive their loads
+    // directly. In particular a tree the planner removed must stay removed.
+    for (const auto& tree : wire_.routed_trees) {
+      const auto driver = netlist_->driver_of(tree.net);
+      if (driver == no_index || clock_pin_[driver]) {
+        continue;
+      }
+      virt_levels_[tree.net] = 1;
+      virt_cells_[tree.net] = tree.count;
+      virt_buffer_[tree.net] = wire_.routed_branches[tree.first].type;
+      for (size_t k = 0; k < C; ++k) {
+        virt_stage_[(tree.net * C + k) * stride].load = tree.root_ff;
+      }
+      virtual_count_ += tree.count;
+      for (uint32_t i = 0; i < tree.count; ++i) {
+        virtual_area_ += types_.type(wire_.routed_branches[tree.first + i].type).area;
+      }
     }
+    return;
   }
+  visit_tree_nets(nets, options_.threads, [&] {
+    return [&](uint32_t net) {
+      if (wire_.net_virtual[net].buffer_type != no_index) {
+        keep_direct(net);
+        plan_virtual_tree(net, keeps_tree(net), virt_choice_[net].spare_ps);
+      }
+    };
+  });
   total_virtual_trees();
   count_kept_sinks();
 }
@@ -2935,7 +3110,7 @@ void Engine::drop_tree(uint32_t net) {
 // those on the critical paths get it again. A net without one can become
 // critical by then. Returns true when a tree changed: the timing is then stale.
 bool Engine::order_virtual_trees(bool more) {
-  if (virt_levels_.empty()) {
+  if (virt_levels_.empty() || !wire_.routed_trees.empty()) {
     return false;
   }
   const auto order = wire_.virtual_order;
@@ -2950,30 +3125,15 @@ bool Engine::order_virtual_trees(bool more) {
   const auto nets =
       std::min<size_t>(netlist_->nets(), wire_.net_virtual.size());
   std::vector<uint8_t> changed(nets, 0);
-  // A net reads the timing and writes its own plan alone, so the nets run in
-  // any order.
-  std::atomic<size_t> cursor{0};
-  const auto work = [&](size_t) {
-    constexpr size_t grain = 256;
-    std::vector<Tree_load> loads;
-    for (size_t from;
-         (from = cursor.fetch_add(grain, std::memory_order_relaxed)) < nets;) {
-      for (auto net = static_cast<uint32_t>(from);
-           net < std::min(nets, from + grain); ++net) {
-        changed[net] =
-            order == Tree_order::balanced ? relax_tree(net, limits)
-            : order == Tree_order::slots  ? fill_tree(net, limits, loads)
-            : more && virtual_net(net)    ? reorder_tree(net, limits, loads)
-                                          : shield_tree(net, limits, loads);
-      }
-    }
-  };
-  constexpr size_t small_design = 20000;
-  if (options_.threads < 2 || nets < small_design) {
-    work(0);
-  } else {
-    livehd::run_workers(options_.threads, work);
-  }
+  visit_tree_nets(nets, options_.threads, [&] {
+    return [&, loads = std::vector<Tree_load>{}](uint32_t net) mutable {
+      changed[net] =
+          order == Tree_order::balanced ? relax_tree(net, limits)
+          : order == Tree_order::slots  ? fill_tree(net, limits, loads)
+          : more && virtual_net(net)    ? reorder_tree(net, limits, loads)
+                                        : shield_tree(net, limits, loads);
+    };
+  });
   bool stale = false;
   for (uint32_t net = 0; net < nets; ++net) {
     if (changed[net]) {
@@ -3459,6 +3619,28 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink,
                                              size_t k, unsigned t, float slew,
                                              Tree_work *work) const {
   const size_t C = corners_, stride = virtual_slots;
+  if (!wire_.routed_sinks.empty()) {
+    const auto& leaf = wire_.routed_sinks[sink];
+    // Postorder links are shared between loads. Walk just the path to this
+    // pin. Its parent may be the root even on a buffered net.
+    const auto& ramp = *ramp_[k];
+    const auto visit = [&](const auto& self, uint32_t branch) -> std::pair<float, float> {
+      if (branch == no_index) {
+        return {0.f, slew};
+      }
+      const auto& stage = wire_.routed_branches[branch];
+      const auto [at, input] = self(self, stage.input.parent);
+      const auto [dw, sw] = ramp(input, stage.input.wire_ps);
+      const Query q{sw, stage.load_ff, 0.f, 0.f};
+      const auto& arc = types_.arcs(stage.type)[stage.arc];
+      const auto dt = types_.table(arc, k, 0, t);
+      const auto st = types_.table(arc, k, 1, t);
+      return {at + dw + (dt == no_index ? 0.f : types_.lookup(dt, q)), st == no_index ? sw : std::max(0.f, types_.lookup(st, q))};
+    };
+    const auto [at, input] = visit(visit, leaf.parent);
+    const auto [dw, sw] = ramp(input, leaf.wire_ps);
+    return {at + dw, sw};
+  }
   const auto levels = virt_levels_[net];
   const auto btype = virt_buffer_[net];
   const Arc *barc = nullptr;
@@ -3931,6 +4113,9 @@ struct Engine::Tree_delays {
 
   std::pair<float, float> get(Engine &engine, uint32_t net, uint32_t sink,
                               size_t k, unsigned t, float wire, float slew) {
+    if (!engine.wire_.routed_sinks.empty()) {
+      return engine.virtual_sink(net, sink, k, t, slew);
+    }
     const auto i = ((net * 5 + k) * 2 + t) % entries.size();
     const auto bit = uint64_t{1} << i;
     auto &e = entries[i];
@@ -4848,9 +5033,18 @@ Engine::setup_window(double window_percent) const {
   return window;
 }
 
+void Engine::rank_targets(const Critical_target_policy& policy) { walk_windows<false>(policy, {}); }
+
 void Engine::criticality_pass() {
   if (options_.critical_targets) {
-    walk_windows<false>(*options_.critical_targets, {});
+    rank_targets(*options_.critical_targets);
+  } else if (!cell_criticality_.empty()) {
+    cell_criticality_.clear();
+    pin_criticality_.clear();
+    contributing_arcs_.clear();
+    timed_combinational_.clear();
+    critical_relations_ = 0;
+    critical_arc_states_ = 0;
   }
 }
 
@@ -5056,7 +5250,22 @@ void Engine::rank() {
   report_.hold_computed = false;
 }
 
-void Engine::evaluate() {
+void Engine::evaluate() { evaluate_trees(0); }
+
+std::optional<bool> Engine::reorder_evaluated_trees() {
+  if (!virt_ordered_ || journal_on_ || rebased_ || !report_.hold_computed || wire_.virtual_choice.empty() || wire_.virtual_order != Tree_order::shield) {
+    return std::nullopt;
+  }
+  if (!order_virtual_trees(true)) {
+    return false;
+  }
+  // The first round changed the plan. Its new loads need the same late
+  // walk and remaining rounds as a fresh evaluation with virtual_reorder.
+  evaluate_trees(1);
+  return true;
+}
+
+void Engine::evaluate_trees(unsigned first_round) {
   // rank() without its rebased backward walk: the criticality reads the
   // requirement of each check, and the requirements end against the true ones.
   const auto late = [this] {
@@ -5071,10 +5280,8 @@ void Engine::evaluate() {
   // to start from. The trees of a plan stay as they are.
   const bool planned = !wire_.virtual_choice.empty();
   constexpr unsigned rounds = 6;
-  for (unsigned round = 0;
-       !virt_ordered_ && (!planned || wire_.virtual_reorder) &&
-       round < rounds && order_virtual_trees(planned || round != 0);
-       ++round) {
+  const bool reorder = first_round || (!virt_ordered_ && (!planned || wire_.virtual_reorder));
+  for (unsigned round = first_round; reorder && round < rounds && order_virtual_trees(planned || round != 0); ++round) {
     late();
   }
   virt_ordered_ = true;
@@ -6058,21 +6265,13 @@ size_t Engine::bytes() const {
     return vector.capacity() *
            sizeof(typename std::decay_t<decltype(vector)>::value_type);
   };
-  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) +
-         of(early_slew_) + of(hold_slack_) + of(pin_criticality_) +
-         of(cell_criticality_) + of(contributing_arcs_) +
-         of(timed_combinational_) + of(hold_launch_) + of(clock_index_) +
-         of(clock_sources_) + of(clock_late_) + of(clock_early_) + of(depth_) +
-         of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) +
-         of(early_load_) + of(edit_samples_) + of(arc_delay_) + of(cell_base_) +
-         of(port_input_) + of(electrical_pins_) + of(arc_offset_) +
-         of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) +
-         of(cut_) + of(behind_) + of(excluded_) + of(wire_.net_cap_ff) +
-         of(wire_.sink_delay_ps) + of(wire_.sink_slew_ps) +
-         of(wire_.sink_res_kohm) + of(wire_.near_cap_ff) +
-         of(wire_.far_res_kohm) + of(wire_.sink_spread_ps) + of(key_) +
-         of(queued_) + of(virt_delay_) + of(virt_stage_) + of(direct_behind_) +
-         of(endpoint_required_);
+  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) + of(early_slew_) + of(hold_slack_) + of(pin_criticality_) + of(cell_criticality_)
+         + of(contributing_arcs_) + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_) + of(clock_late_) + of(clock_early_)
+         + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) + of(early_load_) + of(edit_samples_) + of(arc_delay_) + of(cell_base_)
+         + of(port_input_) + of(electrical_pins_) + of(arc_offset_) + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_)
+         + of(behind_) + of(excluded_) + of(wire_.net_cap_ff) + of(wire_.sink_delay_ps) + of(wire_.sink_slew_ps) + of(wire_.sink_res_kohm)
+         + of(wire_.near_cap_ff) + of(wire_.far_res_kohm) + of(wire_.sink_spread_ps) + of(key_) + of(queued_) + of(virt_delay_) + of(virt_stage_)
+         + of(direct_behind_) + of(endpoint_required_) + of(setup_credit_seen_);
 }
 
 // ---- Edit sessions

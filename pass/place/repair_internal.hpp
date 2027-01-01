@@ -52,7 +52,8 @@ Inventory inventory(const Options& options, const physical::Technology& tech, co
 Special_pins scan_special_pins(const std::string& libs, bool protect_reset);
 Special_pins scan_special_pins(const liberty::Cell_library& library, bool protect_reset);
 std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cells, const Special_pins& special, bool protect_reset,
-                                        const std::string& control_ports = {}, const Timing_feedback* timing = nullptr);
+                                        const std::string& control_ports = {}, const Timing_feedback* timing = nullptr,
+                                        const std::set<std::string>& sampled_enables = {});
 void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string& path);
 // The technology with the masters that the frame has for native memories. Empty when it knows every master of the frame without them.
 std::optional<physical::Technology> technology_of_memories(const Result& placed, const Options& options);

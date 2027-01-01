@@ -19,7 +19,9 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "clock_hold.hpp"
@@ -143,6 +145,8 @@ bool hold_deficit_unfixable(double hold_wns_ps, double target_ps, unsigned max_c
 double hold_setup_floor(double wns_ps, double margin_ps, double tolerance_frac, double critical_path_ps);
 // synth.dr.hold_min_gain_*: true when a kept round gained too little to run another (both thresholds missed).
 bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps, double min_gain_frac);
+// A contact between workers has no independent external min-delay constraint.
+bool hold_crosses_chunk(const std::set<std::string_view>& contacts, std::string_view endpoint, std::span<const std::string> starts);
 struct Post_route_hold_result {
   bool changed = false;
   std::string report;      // JSON

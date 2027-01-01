@@ -110,6 +110,19 @@ cc_library(
 )
 
 cc_library(
+    name = "memory_policy",
+    srcs = ["memory_policy.cpp"],
+    hdrs = [
+        "memory_module.hpp",
+        "memory_policy.hpp",
+    ],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//graph"],
+)
+
+cc_library(
     name = "synth",
     srcs = glob(
         ["*.cpp"],
@@ -118,17 +131,19 @@ cc_library(
             "*_smoke.cpp",
             "lnet.cpp",
             "lnet_blif.cpp",
+            "memory_policy.cpp",
         ],
     ),
     hdrs = glob(
         ["*.hpp"],
-        exclude = ["synth_salt.hpp", "tune_validation.hpp"],
+        exclude = ["synth_salt.hpp", "tune_validation.hpp", "memory_policy.hpp", "memory_module.hpp"],
     ) + [":synth_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
         ":lnet",
+        ":memory_policy",
         "//core",
         "//core:file_name",
         "//graph",

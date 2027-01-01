@@ -20,6 +20,7 @@
 #include "pass/synth/lnet_ops.hpp"
 #include "pass/timing/critical_targets.hpp"
 #include "placement_technology.hpp"
+#include "power_grid.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -908,6 +909,17 @@ bool cone_pays(const Setup_slack& start, const Setup_slack& now, const Setup_sla
   return (then.tns > now.tns + gain && then.wns >= std::max(now.wns, start.wns) - eps)
          || (then.wns > now.wns + gain && then.tns >= std::max(now.tns, start.tns) - eps);
 }
+bool route_cones_pay(const Setup_slack& start, const Setup_slack& then, double critical_path_ps) {
+  // Small isolated slack gains are easily lost on new pins and wires.
+  // Measure the batch against both the longest path and the overall deficit.
+  const double worst = then.wns - start.wns;
+  const double total = then.tns - start.tns;
+  const double deficit = std::max(critical_path_ps, -start.tns);
+  // Two independent signs of an improvement can justify a smaller move.
+  // Avoid spending a route on a few isolated TNS-only edits.
+  return critical_path_ps > 0 && worst >= 0 && total >= 0
+         && (worst >= .01 * critical_path_ps || total >= .01 * deficit || (worst >= .0025 * critical_path_ps && total >= .0025 * deficit));
+}
 Repair_result resynthesize_cones(Result initial, const Options& requested, const Evaluate& evaluate, const synth::Cone_provider& provider,
                                  std::optional<Timing_feedback> prior_timing, const Trial_admission& admit_trial, const std::string& stage,
                                  const synth::Cone_provider& alternative, const synth::Cone_provider& depth) {
@@ -1006,10 +1018,72 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   unsigned attempts = 0, accepted = 0;
   // With the shared targets and an incremental timer the cones are planned on that timer, hundreds in the time of one
   // evaluation, and confirmed together by a full one.
+  // At the selected route, use the previous gcell positions for the exterior.
+  // Only the replacements need positions. A private trial cannot publish a
+  // new frame or spend the next global solve's placement history.
+  const bool routed = options.buffers_after_gr && result.placed.stable_global_route && result.placed.buffer_plan;
+  const auto place_trial = [&](hhds::Graph& graph, hhds::GraphLibrary& owner, Options& trial) {
+    if (routed) {
+      trial.legroute = false;
+      // A cone trial owns only its replacements. Rebuilding PCRS reset
+      // groups here can retire clocked flops unrelated to the edit and
+      // invalidate timing comparisons on the otherwise frozen frame.
+      trial.runtime_policy = std::make_shared<Mutation_policy>(trial.mutation_policy());
+      trial.runtime_policy->no_buffer_edits = true;
+      trial.freeze_eco_exterior = !trial.route_handoff && result.placed.cells_legal;
+      trial.placement_session.reset();
+      trial.after_stage = {};
+      trial.growth_remap = {};
+      trial.persist_parasitics = false;
+    }
+    auto placed = place(graph, owner, trial);
+    placed.gp_density_weight = result.placed.gp_density_weight;
+    if (routed) {
+      update_supply_pins(options.technology().lef, trial.previous->components, placed.floorplan);
+      placed.macro_halos = result.placed.macro_halos;
+      placed.accepted_chunk_plan = result.placed.accepted_chunk_plan;
+      placed.boundary_refined = result.placed.boundary_refined;
+      placed.pcrs_stats = result.placed.pcrs_stats;
+    }
+    return placed;
+  };
+  const auto keep_trial = [&](Result& placed, const Timing_feedback& next, const Options& trial) {
+    if (!timing_improves(score, next)) {
+      return false;
+    }
+    if (!routed) {
+      return true;
+    }
+    if (!next.gained_setup(score, .0005) && next.area >= score.area) {
+      w.Key("reason");
+      w.String("no material setup or area gain");
+      return false;
+    }
+    auto guides = options;
+    auto& route = guides.legroute_options;
+    route = real_capacity_options(route);
+    route.follow(*result.placed.buffer_plan);
+    route.retained_guides = result.placed.buffer_plan;
+    route.retained_frame = trial.previous;
+    route.keep_edge_capacity = true;
+    route.buffer_drive = global_buffer_drive(options, *placed.graph, &placed.floorplan);
+    route.rescue_pops = options.legroute_rescue_pops;
+    route.fund_deferred_tree = !options.clock_after_gr;
+    Legroute_plan_report report;
+    auto plan = global_route_hints(placed.floorplan, guides, &report, next);
+    if (const auto failure = legroute_failure(report, false, "real"); failure.failed) {
+      w.Key("reason");
+      w.String(failure.line().c_str());
+      return false;
+    }
+    placed.buffer_plan = std::make_shared<gcell::Hints>(std::move(plan));
+    placed.stable_global_route = true;
+    return true;
+  };
   const bool planned
       = options.resynth_mffc && options.whatif != nullptr && score.critical_targets && !capture_root && !options.mutation_policy().no_resynthesis;
   const auto admitted = [&] { return (!admit_trial || admit_trial()) && options.trial_available(); };
-  if (planned && admitted()) {
+  if (planned && prior_timing && admitted()) {
     // The timer must hold this placement: the evaluation before this one may have been of a trial that was not kept.
     score = evaluate(result.placed);
   }
@@ -1079,10 +1153,24 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
     }
     w.EndArray();
     w.EndObject();
+    const bool confirm = !routed || route_cones_pay({plan.wns_before, plan.tns_before}, {plan.wns_after, plan.tns_after}, score.critical_path_ps());
+    if (!confirm && !plan.cones.empty()) {
+      w.Key("skipped");
+      w.String("predicted gain below route threshold");
+    }
     w.Key("commits");
     w.StartArray();
-    // All the kept cones first; when the full evaluation does not confirm them, the more critical half.
-    for (size_t count = plan.cones.size(); count > 0 && admitted() && options.take_repair_trial(); count /= 2) {
+    // Keep the more critical half alone when it already covers the
+    // worst-path gain within timing noise. Decide from the incremental
+    // trace before paying for a placement or changing any real guides.
+    size_t batch = confirm ? plan.cones.size() : 0;
+    if (routed && batch > 1 && plan.wns_after > plan.wns_before && plan.tns_after - plan.tns_before < -.01 * plan.tns_before) {
+      const auto& half = plan.cones[batch / 2 - 1];
+      if (half.wns > plan.wns_before && half.wns >= plan.wns_after - .0005 * score.critical_path_ps()) {
+        batch /= 2;
+      }
+    }
+    for (size_t count = batch; count > 0 && admitted() && options.take_repair_trial(); count = routed ? 0 : count / 2) {
       ++attempts;
       w.StartObject();
       w.Key("cones");
@@ -1150,8 +1238,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
           }
         }
         auto owner = std::make_unique<hhds::GraphLibrary>();
-        auto placed = place(*graph, *owner, trial);
-        placed.gp_density_weight = result.placed.gp_density_weight;
+        auto placed = place_trial(*graph, *owner, trial);
         const auto next = evaluate(placed);
         for (const auto& [key, value] : {
                  std::pair{"before_wns_ps", score.wns ? *score.wns * score.time_unit_ps : 0.0},
@@ -1162,8 +1249,12 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
           w.Key(key);
           w.Double(value);
         }
-        kept = timing_improves(score, next);
+        kept = keep_trial(placed, next, trial);
         if (!kept) {
+          if (const auto* lost = score.lost_clock(next)) {
+            w.Key("lost_clock_pin");
+            w.String(std::string(lost->pin).c_str());
+          }
           w.Key("refused");
           w.StartArray();
           for (const auto why : timing_refusals(score, next)) {
@@ -1192,7 +1283,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   }
   w.Key("trials");
   w.StartArray();
-  while (!planned && attempts < 4 && options.trial_available() && !options.mutation_policy().no_resynthesis) {
+  while (!planned && attempts < (routed ? 1u : 4u) && options.trial_available() && !options.mutation_policy().no_resynthesis) {
     if (admit_trial && !admit_trial()) {
       break;
     }
@@ -1331,15 +1422,14 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
           trial.changed_cells.push_back(c.name);
         }
       }
-      trial.output_dir = options.output_dir + "/resynth/trial_" + std::to_string(attempts);
+      trial.output_dir = options.output_dir + "/" + stage + "/trial_" + std::to_string(attempts);
       std::filesystem::create_directories(trial.output_dir);
       trial.own_frame = options.own_frame || options.floorplan.empty();
       trial.floorplan = trial.output_dir + "/floorplan.def";
       detail::write_eco_floorplan(result.placed.floorplan, trial.floorplan);
       auto owner = std::make_unique<hhds::GraphLibrary>();
       require_growth_budget(*graph, trial);
-      auto placed = place(*graph, *owner, trial);
-      placed.gp_density_weight = result.placed.gp_density_weight;
+      auto placed = place_trial(*graph, *owner, trial);
       const auto next = evaluate(placed);
       w.Key("delay");
       w.Double(next.delay);
@@ -1357,7 +1447,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       }
       w.Key("area");
       w.Double(next.area);
-      kept = timing_improves(score, next);
+      kept = keep_trial(placed, next, trial);
       if (kept) {
         result.placed = std::move(placed);
         result.libraries.push_back(std::move(owner));
@@ -2359,8 +2449,8 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
                                                            : true;
         std::string plan, failure;
         if (kept && (request.boundary_feedback || growth)) {
-          kept = next.violations <= score.violations && next.electrical_excess <= score.electrical_excess
-                 && (!score.hold_wns || (next.hold_wns && *next.hold_wns >= std::min(0.0, *score.hold_wns)));
+          kept = next.violations <= score.violations && next.electrical_excess <= score.electrical_excess && !score.lost_clock(next)
+                 && (!score.hold_wns || (next.hold_wns && *next.hold_wns >= std::min(0.0, *score.hold_wns)) || score.trades_hold_for_gain(next));
           if (growth) {
             kept = kept && score.wns && score.tns && score.hold_wns && next.wns && next.tns && next.hold_wns;
           }

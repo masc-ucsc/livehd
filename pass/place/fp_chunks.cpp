@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 #include "chunk_cut.hpp"
 #include "chunk_demand.hpp"
@@ -182,7 +183,19 @@ struct Demand {
   double area = 0;
   Point minimum{};
   std::optional<Chunk_box> fixed{};
-  double occupied = 0;  // Actual cell/macro area: a chunk below this size cannot be legalized.
+  double occupied = 0;  // Hard area requirement, independent of exploratory biases in area.
+  double max_aspect = 4;
+  Point bank_pitch{};
+  size_t bank_count = 0;
+
+  // A regular bank must fit an integral number of padded rows and columns.
+  double bank_span(int k, double cross) const {
+    if (bank_count < 2 || !bank_pitch[0]) {
+      return 0;
+    }
+    const double slots = std::floor(cross / bank_pitch[k ^ 1]);
+    return slots > 0 ? bank_pitch[k] * std::ceil(bank_count / slots) : std::numeric_limits<double>::infinity();
+  }
 };
 void include(Demand& a, const Demand& b) {
   a.area += b.area;
@@ -208,10 +221,11 @@ double unit(std::string_view key, uint64_t h) {
   h ^= h >> 33;
   return double(h >> 11) / 9007199254740992.;
 }
+enum class Tile_kind { chunks, largest_first, seeds };
 // Recursive area-weighted cuts on the row/site lattice. Fixed objects of a home constrain which cuts are legal. Obstacles
 // belong to no home: a cut may cross them, and both sides get their share of the area between them.
 bool tile_impl(std::vector<int> ids, Chunk_box box, const Point& pitch, const std::vector<Demand>& demand, const std::vector<Point>& centers,
-               const Free_area& free, std::vector<Chunk_box>& out, size_t& attempts) {
+               const Free_area& free, std::vector<Chunk_box>& out, size_t& attempts, Tile_kind kind) {
   if (!attempts) {
     return false;
   }
@@ -219,7 +233,7 @@ bool tile_impl(std::vector<int> ids, Chunk_box box, const Point& pitch, const st
   const double room = free.inside(box);
   if (ids.size() == 1) {
     const auto& d = demand[ids[0]];
-    if (room < d.occupied) {
+    if (room + 1e-12 * room < d.occupied || (kind != Tile_kind::seeds && !Chunk_shape{d.max_aspect, d.minimum}.fits(box))) {
       return false;
     }
     for (int k = 0; k < 2; ++k) {
@@ -230,10 +244,16 @@ bool tile_impl(std::vector<int> ids, Chunk_box box, const Point& pitch, const st
     out[ids[0]] = box;
     return true;
   }
-  int first = box[2] - box[0] >= box[3] - box[1] ? 0 : 1;
+  const int first = box[2] - box[0] >= box[3] - box[1] ? 0 : 1;
   for (int attempt = 0; attempt < 2; ++attempt) {
     int k = first ^ attempt;
-    std::stable_sort(ids.begin(), ids.end(), [&](int i, int j) { return centers[i][k] < centers[j][k]; });
+    const double cross = box[(k ^ 1) + 2] - box[k ^ 1];
+    std::stable_sort(ids.begin(), ids.end(), [&](int i, int j) {
+      if (kind == Tile_kind::largest_first && demand[i].area != demand[j].area) {
+        return demand[i].area > demand[j].area;
+      }
+      return centers[i][k] < centers[j][k];
+    });
     size_t n = ids.size();
     std::vector<Demand> right(n);
     for (size_t i = n; i-- > 0;) {
@@ -241,17 +261,31 @@ bool tile_impl(std::vector<int> ids, Chunk_box box, const Point& pitch, const st
         right[i] = right[i + 1];
       }
       include(right[i], demand[ids[i]]);
+      if (kind != Tile_kind::seeds) {
+        right[i].minimum[k] = std::max(right[i].minimum[k], demand[ids[i]].bank_span(k, cross));
+      }
     }
     Demand left;
-    size_t best = 0;
-    double cut = 0, score = std::numeric_limits<double>::infinity();
+    using Cut = std::tuple<double, size_t, double>;
+    std::vector<Cut> choices;
     for (size_t i = 1; i < n; ++i) {
       include(left, demand[ids[i - 1]]);
+      if (kind != Tile_kind::seeds) {
+        left.minimum[k] = std::max(left.minimum[k], demand[ids[i - 1]].bank_span(k, cross));
+      }
       const auto& r = right[i];
       if (std::max(left.minimum[k ^ 1], r.minimum[k ^ 1]) > box[(k ^ 1) + 2] - box[k ^ 1]) {
         continue;
       }
       double lo = box[k] + std::max(pitch[k], left.minimum[k]), hi = box[k + 2] - std::max(pitch[k], r.minimum[k]);
+      if (kind != Tile_kind::seeds) {
+        // A cut across a bundle of m homes can cross at most m short sides.
+        // Keep enough span for those homes to split again on the other axis.
+        // For a single home these are the exact limits in both directions.
+        const double a = demand[ids.front()].max_aspect * i, b = demand[ids.back()].max_aspect * (n - i);
+        lo = std::max({lo, box[k] + cross / a, box[k + 2] - cross * b});
+        hi = std::min({hi, box[k] + cross * a, box[k + 2] - cross / b});
+      }
       lo = std::max(lo, box[k] + free.reach(box, k, left.occupied));
       hi = std::min(hi, box[k + 2] - free.reach(box, k, r.occupied, true));
       if (left.fixed) {
@@ -267,118 +301,312 @@ bool tile_impl(std::vector<int> ids, Chunk_box box, const Point& pitch, const st
       }
       double frac = left.area / (left.area + r.area);
       // Balance object count as well as area to bound recursion for very uneven macros.
-      double loss = std::abs(frac - .5) + std::abs(double(i) / double(n) - .5);
-      if (loss >= score) {
-        continue;
+      double loss = std::abs(frac - .5);
+      if (kind != Tile_kind::largest_first) {
+        loss += std::abs(double(i) / double(n) - .5);
       }
-      score = loss;
-      best = i;
       const double share = free.obstacles.empty() ? frac * (box[k + 2] - box[k]) : free.reach(box, k, frac * room);
-      cut = box[k] + pitch[k] * std::clamp(std::round(share / pitch[k]), lo, hi);
+      const double cut = box[k] + pitch[k] * std::clamp(std::round(share / pitch[k]), lo, hi);
+      if (kind == Tile_kind::seeds && !choices.empty()) {
+        choices[0] = std::min(choices[0], Cut{loss, i, cut});
+      } else {
+        choices.emplace_back(loss, i, cut);
+      }
     }
-    if (!best) {
-      continue;
-    }
-    auto a = box, b = box;
-    a[k + 2] = b[k] = cut;
-    if (tile_impl({ids.begin(), ids.begin() + best}, a, pitch, demand, centers, free, out, attempts)
-        && tile_impl({ids.begin() + best, ids.end()}, b, pitch, demand, centers, free, out, attempts)) {
-      return true;
+    // An admissible first cut can still leave a bank one column short
+    // deeper in the tree. Try the next cut under the same work bound.
+    std::sort(choices.begin(), choices.end());
+    for (const auto& [loss, split, cut] : choices) {
+      if (!attempts) {
+        return false;
+      }
+      auto a = box, b = box;
+      a[k + 2] = b[k] = cut;
+      if (tile_impl({ids.begin(), ids.begin() + split}, a, pitch, demand, centers, free, out, attempts, kind)
+          && tile_impl({ids.begin() + split, ids.end()}, b, pitch, demand, centers, free, out, attempts, kind)) {
+        return true;
+      }
     }
   }
   return false;
 }
 bool tile(std::vector<int> ids, Chunk_box box, const Point& pitch, const std::vector<Demand>& demand, const std::vector<Point>& centers,
-          std::vector<Chunk_box>& out, const Free_area& free = {}) {
+          std::vector<Chunk_box>& out, const Free_area& free, Tile_kind kind = Tile_kind::chunks) {
   size_t attempts = 8 * ids.size() + 64;
-  return tile_impl(std::move(ids), box, pitch, demand, centers, free, out, attempts);
+  // A lone home inherits the supplied core. Seed boxes inside a home can be any shape.
+  if (ids.size() == 1) {
+    kind = Tile_kind::seeds;
+  }
+  if (tile_impl(ids, box, pitch, demand, centers, free, out, attempts, kind)) {
+    return true;
+  }
+  // A large SRAM color in the middle of the centroid order can strand a
+  // single neighbor in a thin strip on each side. Keep the same homes and
+  // try the large one at an edge, sharing the other strip among the rest.
+  if (kind == Tile_kind::chunks && ids.size() > 2) {
+    attempts = 8 * ids.size() + 64;
+    return tile_impl(std::move(ids), box, pitch, demand, centers, free, out, attempts, Tile_kind::largest_first);
+  }
+  return false;
+}
+double padded(const Chunk_object& o, int k) { return (k ? o.height : o.width) + 2 * o.worker_halo[k]; }
+Point macro_slot(const Chunk_object& o, Point pitch) {
+  Point size{padded(o, 0), padded(o, 1)};
+  for (int k : {0, 1}) {
+    if (pitch[k] > 0) {
+      size[k] = pitch[k] * std::ceil(size[k] / pitch[k]);
+    }
+  }
+  return size;
+}
+double footprint(const Chunk_object& o, Point pitch) {
+  if (!o.macro || (!o.worker_halo[0] && !o.worker_halo[1])) {
+    return o.area;
+  }
+  const auto slot = macro_slot(o, pitch);
+  return slot[0] * slot[1];
+}
+struct Shelf {
+  double used, height;
+  std::vector<int> ids;
+};
+std::vector<Shelf> shelves(std::vector<int> ids, int x, double w, double h, const auto& extent, std::vector<int>* leftover = nullptr) {
+  const int y = 1 - x;
+  std::vector<Shelf> rows;
+  std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) { return std::pair{extent(a, y), extent(a, x)} > std::pair{extent(b, y), extent(b, x)}; });
+  for (int i : ids) {
+    const double dx = extent(i, x), dy = extent(i, y);
+    auto best = rows.end();
+    for (auto r = rows.begin(); r != rows.end(); ++r) {
+      if (dx <= w - r->used && dy <= r->height && (best == rows.end() || r->used > best->used)) {
+        best = r;
+      }
+    }
+    if (best == rows.end()) {
+      if (dx > w || dy > h) {
+        if (leftover) {
+          leftover->push_back(i);
+          continue;
+        }
+        return {};
+      }
+      rows.push_back({0, dy, {}});
+      h -= dy;
+      best = std::prev(rows.end());
+    }
+    best->used += dx;
+    best->ids.push_back(i);
+  }
+  return rows;
+}
+double shelf_height(const std::vector<Shelf>& rows) {
+  return std::accumulate(rows.begin(), rows.end(), 0., [](double h, const auto& r) { return h + r.height; });
+}
+
+// A rectangle with enough total area can still be a column short for a
+// regular bank. For mixed masters the grid of one master is not a bound.
+bool banks_fit(const std::vector<Fp_chunk>& chunks, const std::vector<Chunk_object>& objects, const std::vector<Chunk_box>& boxes, Point pitch) {
+  for (size_t j = 0; j < chunks.size(); ++j) {
+    Point body{};
+    size_t count = 0;
+    for (int i : chunks[j].objects) {
+      const auto& o = objects[i];
+      if (!o.macro) {
+        continue;
+      }
+      const Point size = macro_slot(o, pitch);
+      if (count && body != size) {
+        count = 0;
+        break;
+      }
+      body = size;
+      ++count;
+    }
+    const auto& box = boxes[j];
+    if (count > 1 && count > std::floor((box[2] - box[0]) / body[0]) * std::floor((box[3] - box[1]) / body[1])) {
+      return false;
+    }
+  }
+  return true;
+}
+// A fine cut can leave tall banks next to very small logic colors. Try strips
+// along either axis, giving each home enough columns for its padded macros
+// and widening it as needed for its logic. The membership stays unchanged.
+bool tile_shelves(const std::vector<int>& ids, const Chunk_box& core, Point pitch, const std::vector<Demand>& demand, const std::vector<Fp_chunk>& chunks,
+                  const std::vector<Chunk_object>& objects, std::vector<Chunk_box>& boxes) {
+  const auto up = [&](double v, int k) { return pitch[k] * std::ceil(v / pitch[k]); };
+  const auto body = [&](int i, int k) {
+    const auto& o = objects[i];
+    return up(padded(o, k), k);
+  };
+  Point minimum{};
+  std::vector<std::vector<int>> macros(chunks.size());
+  for (int j : ids) {
+    if (demand[j].fixed) {
+      return false;
+    }
+    for (int k : {0, 1}) {
+      minimum[k] = std::max(minimum[k], up(demand[j].minimum[k], k));
+    }
+    for (int i : chunks[j].objects) {
+      if (objects[i].macro) {
+        macros[j].push_back(i);
+      }
+    }
+  }
+  std::vector<Point> size(chunks.size());
+  for (int x : {0, 1}) {
+    const int y = 1 - x;
+    const double w = core[x + 2] - core[x], h = core[y + 2] - core[y];
+    const auto bands = std::min<double>(std::ceil(std::sqrt(ids.size()) * std::sqrt(h / w)), std::floor(h / minimum[y]));
+    if (bands < 1) {
+      continue;
+    }
+    const auto width = [&](int j, double height) {
+      const auto& d = demand[j];
+      const auto cols = shelves(macros[j], y, height, w, body);
+      if (height < d.minimum[y] || (cols.empty() && !macros[j].empty())) {
+        return std::numeric_limits<double>::infinity();
+      }
+      return std::max(shelf_height(cols), up(std::max(d.minimum[x], d.occupied / height), x));
+    };
+    const double band_height = pitch[y] * std::floor(h / pitch[y] / bands);
+    for (int j : ids) {
+      size[j][x] = width(j, band_height);
+      size[j][y] = band_height;
+    }
+    auto rows = shelves(ids, x, w, h, [&](int j, int k) { return size[j][k]; });
+    // When uniform rows waste a partial bank in every strip, keep neighbors
+    // from the cut together. Find each strip's minimum height on the grid.
+    const size_t columns = std::ceil(ids.size() / bands);
+    for (size_t step : {columns, columns + 1, std::max<size_t>(1, columns - 1)}) {
+      if (!rows.empty()) {
+        break;
+      }
+      for (size_t end = ids.size(); end;) {
+        auto& row = rows.emplace_back();
+        const auto begin = end - std::min(end, step);
+        row.ids.assign(ids.begin() + begin, ids.begin() + end);
+        end = begin;
+        const auto measure = [&](double height) {
+          double span = 0;
+          for (int j : row.ids) {
+            size[j][x] = width(j, height);
+            span += size[j][x];
+          }
+          return span;
+        };
+        int64_t lo = 0, hi = std::floor(h / pitch[y]);
+        while (lo + 1 < hi) {
+          const auto mid = std::midpoint(lo, hi);
+          if (measure(mid * pitch[y]) <= w) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        row.height = hi * pitch[y];
+        row.used = measure(row.height);
+        if (row.used > w || shelf_height(rows) > h) {
+          rows.clear();
+          break;
+        }
+      }
+    }
+    if (rows.empty()) {
+      continue;
+    }
+    const auto stretch = [&](double offset, double used, int k) {
+      const double extra = core[k + 2] - core[k] - used;
+      return core[k] + offset + pitch[k] * std::round(extra / pitch[k] * (offset / used));
+    };
+    std::vector<Chunk_box> trial(boxes.size());
+    const double height = shelf_height(rows);
+    double bottom = 0;
+    for (const auto& r : rows) {
+      double left = 0;
+      for (int j : r.ids) {
+        auto& b = trial[j];
+        b[x] = stretch(left, r.used, x);
+        b[y] = stretch(bottom, height, y);
+        left += size[j][x];
+        b[x + 2] = stretch(left, r.used, x);
+        b[y + 2] = stretch(bottom + r.height, height, y);
+      }
+      bottom += r.height;
+    }
+    if (ids.size() == 1 || (std::ranges::all_of(ids, [&](int j) { return chunks[j].shape.fits(trial[j]); }) && banks_fit(chunks, objects, trial, pitch))) {
+      boxes.swap(trial);
+      return true;
+    }
+  }
+  return false;
 }
 // Logic can occupy disconnected whitespace; each hard macro needs one contiguous
 // footprint. A failed guillotine cut must not put every SRAM at the same center.
-void seed_dense_home(const Fp_chunk& c, const std::vector<Chunk_object>& objects, Point pitch, std::vector<Chunk_box>& seeds) {
+// Use exactly the same packing test for a trial region and for its committed seeds.
+bool pack_slots(const std::vector<int>& members, const std::vector<Chunk_object>& objects, Point pitch, std::vector<Chunk_box> tiles,
+                std::vector<Chunk_box>* seeds, double phase_room = 0) {
   std::vector<int> macros;
   bool fixed = false;
-  for (int i : c.objects) {
-    const auto& o = objects[i];
-    seeds[i] = o.fixed.value_or(c.box);
-    if (o.macro) {
-      fixed |= o.fixed.has_value();
-      if (!o.fixed) {
-        macros.push_back(i);
-      }
-    }
-  }
-  auto extent = [&](int i, int k) { return std::ceil((k ? objects[i].height : objects[i].width) / pitch[k]) * pitch[k]; };
-  // Try shelves along both axes. Spread their spare sites between footprints,
-  // leaving whitespace for halo legalization and for the logic in this home.
-  for (int x : {0, 1}) {
-    if (fixed || macros.empty()) {
-      break;
-    }
-    const int y = 1 - x;
-    const double w = c.box[x + 2] - c.box[x], h = c.box[y + 2] - c.box[y];
-    struct Shelf {
-      double used, height;
-      std::vector<int> ids;
-    };
-    std::vector<Shelf> rows;
-    std::stable_sort(macros.begin(), macros.end(), [&](int a, int b) { return std::pair{extent(a, y), extent(a, x)} > std::pair{extent(b, y), extent(b, x)}; });
-    double used = 0;
-    bool fits = true;
-    for (int i : macros) {
-      const double dx = extent(i, x), dy = extent(i, y);
-      auto best = rows.end();
-      for (auto r = rows.begin(); r != rows.end(); ++r) {
-        if (dx <= w - r->used && dy <= r->height && (best == rows.end() || r->used > best->used)) {
-          best = r;
-        }
-      }
-      if (best == rows.end()) {
-        if (dx > w || dy > h - used) {
-          fits = false;
-          break;
-        }
-        rows.push_back({0, dy, {}});
-        used += dy;
-        best = std::prev(rows.end());
-      }
-      best->used += dx;
-      best->ids.push_back(i);
-    }
-    if (!fits) {
-      continue;
-    }
-    const double gap_y = pitch[y] * std::floor((h - used) / (pitch[y] * (rows.size() + 1)));
-    double bottom = c.box[y] + gap_y;
-    for (const auto& r : rows) {
-      const double gap_x = pitch[x] * std::floor((w - r.used) / (pitch[x] * (r.ids.size() + 1)));
-      double left = c.box[x] + gap_x;
-      for (int i : r.ids) {
-        auto& b = seeds[i];
-        b[x] = left;
-        b[y] = bottom;
-        b[x + 2] = left + extent(i, x);
-        b[y + 2] = bottom + extent(i, y);
-        left = b[x + 2] + gap_x;
-      }
-      bottom += r.height + gap_y;
-    }
-    return;
-  }
-  // A fully packed or obstructed home may have no shelf solution. Preserve
-  // fixed poses and provide distinct soft starts; only downstream placement can certify legality.
-  for (int i : macros) {
-    for (int k = 0; k < 2; ++k) {
-      const double size = extent(i, k), room = c.box[k + 2] - c.box[k] - size;
-      if (room < 0) {
+  for (int i : members) {
+    if (objects[i].macro) {
+      if (objects[i].fixed) {
+        fixed = true;
         continue;
       }
-      const double at
-          = c.box[k] + pitch[k] * std::floor(unit(objects[i].local.empty() ? objects[i].id : objects[i].local, k ? 15485863 : 32452843) * room / pitch[k]);
-      seeds[i][k] = at;
-      seeds[i][k + 2] = at + size;
+      macros.push_back(i);
     }
   }
+  if (macros.empty()) {
+    return true;
+  }
+  if (fixed) {
+    return false;
+  }
+  std::stable_sort(tiles.begin(), tiles.end(), [](const auto& a, const auto& b) { return (a[2] - a[0]) * (a[3] - a[1]) > (b[2] - b[0]) * (b[3] - b[1]); });
+  const auto extent = [&](int i, int k) { return macro_slot(objects[i], pitch)[k]; };
+  for (int x : {0, 1}) {
+    const int y = 1 - x;
+    auto pending = macros;
+    for (const auto& tile : tiles) {
+      const double w = tile[x + 2] - tile[x], h = tile[y + 2] - tile[y];
+      std::vector<int> left_over;
+      // An exactly full strip cannot slide to the pin alignment phase.
+      // Keep one track of travel across the strip, without inflating each
+      // memory's halo or changing the area charged to the color.
+      const auto rows = shelves(std::move(pending), x, w - phase_room, h - phase_room, extent, &left_over);
+      pending = std::move(left_over);
+      if (seeds) {
+        const double used = shelf_height(rows);
+        const double gap_y = pitch[y] * std::floor((h - used) / (pitch[y] * (rows.size() + 1)));
+        double bottom = tile[y] + gap_y;
+        for (const auto& r : rows) {
+          const double gap_x = pitch[x] * std::floor((w - r.used) / (pitch[x] * (r.ids.size() + 1)));
+          double left = tile[x] + gap_x;
+          for (int i : r.ids) {
+            auto& b = (*seeds)[i];
+            b[x] = left;
+            b[y] = bottom;
+            b[x + 2] = left + extent(i, x);
+            b[y + 2] = bottom + extent(i, y);
+            left = b[x + 2] + gap_x;
+          }
+          bottom += r.height + gap_y;
+        }
+      }
+      if (pending.empty()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+bool seed_dense_home(const Fp_chunk& c, const std::vector<Chunk_object>& objects, Point pitch, std::vector<Chunk_box>& seeds) {
+  for (int i : c.objects) {
+    seeds[i] = objects[i].fixed.value_or(c.box);
+  }
+  return pack_slots(c.objects, objects, pitch, {c.box}, &seeds);
 }
 struct Guidance {
   std::map<std::pair<std::string, std::string>, double> values;
@@ -424,7 +652,69 @@ Guidance read_guidance(const metadata::Bundle* bundle, const std::string& design
 Memory_counts features(const Chunk_object& o) {
   return o.macro ? Memory_counts{0, o.cells, 0, o.pins + o.nets} : Memory_counts{o.cells, 0, o.pins + o.nets, 0};
 }
+bool logic_color(const Chunk_object& o) { return !o.macro && o.id != "__ties"; }
 uint64_t add_bytes(uint64_t a, uint64_t b) { return UINT64_MAX - a < b ? UINT64_MAX : a + b; }
+// Independent SRAM colors can be slices of one memory. Prefer keeping the
+// smallest shared instance together when the slices also share signal nets.
+// This is a placement preference. A tighter worker or a finer cut can still
+// split the bank along its original color boundaries.
+void group_memory_slices(std::vector<int>& root, const std::vector<int>& ids, const std::vector<Chunk_object>& objects, const auto& edges,
+                         const std::vector<std::vector<int>>& color_members, const std::vector<uint64_t>& costs, int count, uint64_t limit, Point pitch) {
+  std::map<std::string_view, std::vector<int>> scopes;
+  double total = 0;
+  for (int i : ids) {
+    total += footprint(objects[i], pitch);
+    const auto& o = objects[i];
+    if (!o.macro || o.color_id.empty() || o.fixed || color_members[i].size() != 1) {
+      continue;
+    }
+    std::string_view path(o.id);
+    for (auto dot = path.rfind('.'); dot != path.npos; dot = path.rfind('.')) {
+      path = path.substr(0, dot);
+      scopes[path].push_back(i);
+    }
+  }
+  // In lexical order a nested scope supersedes its parent.
+  std::vector<const std::vector<int>*> sibling(objects.size());
+  for (const auto& [path, bank] : scopes) {
+    if (bank.size() > 1) {
+      for (int i : bank) {
+        sibling[i] = &bank;
+      }
+    }
+  }
+  // A shared clock alone is insufficient evidence of a bank.
+  std::vector<size_t> shared(objects.size()), incidence(objects.size());
+  for (const auto& e : edges) {
+    for (int i : e.nodes) {
+      if (const auto* bank = sibling[i]; bank && ++incidence[bank->front()] == bank->size()) {
+        ++shared[bank->front()];
+      }
+    }
+    for (int i : e.nodes) {
+      if (sibling[i]) {
+        incidence[sibling[i]->front()] = 0;
+      }
+    }
+  }
+  for (const auto& [path, bank] : scopes) {
+    const int first = bank.front();
+    if (shared[first] < 2 || !std::ranges::all_of(bank, [&](int i) { return sibling[i] == &bank; })) {
+      continue;
+    }
+    uint64_t bytes = 0;
+    double area = 0;
+    for (int i : bank) {
+      bytes = add_bytes(bytes, costs[i]);
+      area += footprint(objects[i], pitch);
+    }
+    if (bytes <= limit && area <= total / count) {
+      for (int i : bank) {
+        root[i] = first;
+      }
+    }
+  }
+}
 std::string qualified(const std::string& scope, const std::string& name) { return std::to_string(scope.size()) + ":" + scope + name; }
 struct Packed {
   std::vector<std::string> scope;
@@ -434,6 +724,71 @@ std::string packed_scope(const std::vector<int>& ids, const std::vector<Chunk_ob
   const auto i = *std::min_element(ids.begin(), ids.end(),
                                    [&](int a, int b) { return std::tie(objects[a].macro, objects[a].id) < std::tie(objects[b].macro, objects[b].id); });
   return "@joined:" + qualified(objects[i].macro ? "macro" : "color", objects[i].id);
+}
+// Keep the sibling cuts until the requested worker count is known. Joining
+// whole scopes preserves every memory's association with its local logic.
+void join_scopes(std::vector<Fp_chunk>& homes, const std::vector<Chunk_object>& objects, const auto& edges, size_t wanted, uint64_t capacity) {
+  std::vector<size_t> owner(objects.size());
+  while (homes.size() > wanted) {
+    uint64_t total = 0;
+    size_t a = 0, b = 1;
+    for (size_t j = 0; j < homes.size(); ++j) {
+      for (int i : homes[j].objects) {
+        owner[i] = j;
+      }
+      total = add_bytes(total, homes[j].bytes);
+      if (j > 1 && homes[j].bytes < homes[b].bytes) {
+        b = j;
+      }
+      if (homes[b].bytes < homes[a].bytes) {
+        std::swap(a, b);
+      }
+    }
+    auto combined = [&](size_t i, size_t j) { return add_bytes(homes[i].bytes, homes[j].bytes); };
+    if (combined(a, b) > capacity) {
+      break;  // No two homes fit together in a worker.
+    }
+    // The same 10% balance tolerance as a cut lets connectivity break near ties.
+    const auto goal = std::max(combined(a, b), total / wanted);
+    const auto limit = std::min(capacity, add_bytes(goal, goal / 10));
+    // Count only nets that would disappear from the boundary in this merge.
+    std::map<std::pair<size_t, size_t>, size_t> saved;
+    size_t best = 0;
+    for (const auto& e : edges) {
+      if (e.terminal || e.nodes.size() < 2) {
+        continue;
+      }
+      const size_t i = owner[e.nodes.front()];
+      size_t j = i;
+      for (int node : e.nodes) {
+        const size_t h = owner[node];
+        if (h != i && h != j && j != i) {
+          j = i;
+          break;
+        }
+        if (h != i) {
+          j = h;
+        }
+      }
+      if (i == j || combined(i, j) > limit) {
+        continue;
+      }
+      const auto score = ++saved[std::minmax(i, j)];
+      if (score > best || (score == best && combined(i, j) < combined(a, b))) {
+        best = score;
+        a = i;
+        b = j;
+      }
+    }
+    if (a > b) {
+      std::swap(a, b);
+    }
+    auto& joined = homes[a];
+    joined.bytes = combined(a, b);
+    joined.objects.insert(joined.objects.end(), homes[b].objects.begin(), homes[b].objects.end());
+    joined.id = joined.partition = qualified(packed_scope(joined.objects, objects), "0");
+    homes.erase(homes.begin() + b);
+  }
 }
 // The island tiling is a geometric scaffold. Remove every affordable full-edge
 // seam we can, leaving repeated templates and indivisible oversized colors intact.
@@ -515,7 +870,8 @@ void Chunk_model::add_member(int object, double w, double h, std::optional<Chunk
     o.fixed = d.fixed;
   }
 }
-void Chunk_model::net(std::vector<int>& pins, bool place, std::optional<Point> terminal, std::string_view name, std::optional<Chunk_box> terminal_bounds) {
+void Chunk_model::net(std::vector<int>& pins, bool place, std::optional<Point> terminal, std::string_view name, std::optional<Chunk_box> terminal_bounds,
+                      bool routed) {
   const size_t ordinal = net_count++;
   for (int p : pins) {
     ++objects.at(p).pins;
@@ -527,10 +883,15 @@ void Chunk_model::net(std::vector<int>& pins, bool place, std::optional<Point> t
   }
   if (place && !pins.empty() && pins.size() <= 1000 && (pins.size() > 1 || terminal)) {
     edges.push_back({pins, terminal, std::string(name), ordinal, terminal_bounds});
+  } else if (routed && pins.size() > 1) {
+    ++routing_only[pins];
   }
 }
-std::map<std::vector<int>, unsigned> Chunk_model::shared_nets() const {
+std::map<std::vector<int>, unsigned> Chunk_model::shared_nets(bool include_routing) const {
   std::map<std::vector<int>, unsigned> result;
+  if (include_routing) {
+    result = routing_only;
+  }
   for (const auto& edge : edges) {
     if (edge.nodes.size() > 1) {
       ++result[edge.nodes];
@@ -541,16 +902,19 @@ std::map<std::vector<int>, unsigned> Chunk_model::shared_nets() const {
 // Grow each capacity cut toward the unassigned object sharing the most two-object nets.
 // Each net adds two incidences regardless of how many physical pins it contains.
 // The existing hierarchy order resolves ties and seeds disconnected components.
-void Chunk_model::order_connected(std::vector<int>& ids, uint64_t capacity, const Chunk_predictor& predictor) const {
+static void order_connected(std::vector<int>& ids, uint64_t capacity, const auto& edges, const std::vector<int>& leader, const std::vector<uint64_t>& costs) {
   const auto order = ids;
-  std::vector<size_t> rank(objects.size());
+  std::vector<size_t> rank(leader.size(), order.size());
   for (size_t i = 0; i < order.size(); ++i) {
     rank[order[i]] = i;
   }
   std::vector<std::map<size_t, size_t>> neighbors(order.size());
   for (const auto& edge : edges) {
     if (edge.nodes.size() == 2) {
-      const auto a = rank[edge.nodes[0]], b = rank[edge.nodes[1]];
+      const auto a = rank[leader[edge.nodes[0]]], b = rank[leader[edge.nodes[1]]];
+      if (a == b || a == order.size() || b == order.size()) {
+        continue;  // A crossing net cannot join two objects inside this scope.
+      }
       ++neighbors[a][b];
       ++neighbors[b][a];
     }
@@ -568,7 +932,7 @@ void Chunk_model::order_connected(std::vector<int>& ids, uint64_t capacity, cons
     const size_t pick = frontier.empty() ? first : frontier.begin()->second;
     id = order[pick];
     used[pick] = true;
-    const auto cost = predictor.variable(features(objects[id]));
+    const auto cost = costs[id];
     if (load && (load >= capacity || cost > capacity - load)) {
       for (const auto& entry : frontier) {
         affinity[entry.second] = 0;
@@ -632,7 +996,7 @@ Chunk_plan Chunk_model::plan(Chunk_box core, double site, double row, uint64_t b
   return std::move(*plan_with(core, site, row, budget, density, input, design, predictor, false));
 }
 std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, double row, uint64_t budget, double density, const metadata::Bundle* input,
-                                                 const std::string& design, const Chunk_predictor& predictor, bool only_saved) const {
+                                                 const std::string& design, const Chunk_predictor& initial, bool only_saved) const {
   if (!(density > 0 && density <= 1 && site > 0 && row > 0 && core[2] > core[0] && core[3] > core[1]) || objects.empty()) {
     throw std::invalid_argument("invalid fp_plan frame, density or empty design");
   }
@@ -664,20 +1028,56 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
   }
   Memory_counts counts{};
-  uint64_t whole = predictor.baseline;
-  const auto estimate = [&](const Chunk_object& o) { return predictor.variable(features(o)); };
+  double logic_area = 0, macro_area = 0;
   for (const auto& o : objects) {
-    auto f = features(o);
-    for (int i = 0; i < 4; ++i) {
+    const auto f = features(o);
+    for (size_t i = 0; i < counts.size(); ++i) {
       counts[i] += f[i];
     }
+    (o.macro ? macro_area : logic_area) += o.area;
+  }
+  auto predictor = initial;
+  if (!only_saved) {
+    const double sites = (core[2] - core[0]) / site * ((core[3] - core[1]) / row);
+    predictor.account_for_route(counts, sites, macro_area / std::max(1., macro_area + logic_area));
+  }
+  const auto estimate = [&](const Chunk_object& o) { return predictor.variable(features(o)); };
+  uint64_t whole = predictor.baseline;
+  for (const auto& o : objects) {
     whole = add_bytes(whole, estimate(o));
   }
   const uint64_t capacity = budget > predictor.baseline ? budget - predictor.baseline : 0;
+  const bool memory_split = budget && capacity && whole > budget;
+  // A physical macro keeps its own geometry, even if synthesis grouped it
+  // with logic or other macros. Use one vertex for that color in every cut.
+  std::vector<int> leader(objects.size());
+  std::iota(leader.begin(), leader.end(), 0);
+  std::map<std::string_view, int> owners;
+  for (size_t i = 0; i < objects.size(); ++i) {
+    if (logic_color(objects[i])) {
+      owners.emplace(objects[i].id, i);
+    }
+  }
+  std::vector<std::vector<int>> color_members(objects.size());
+  std::vector<uint64_t> costs(objects.size());
+  for (size_t i = 0; i < objects.size(); ++i) {
+    const auto& o = objects[i];
+    if (o.macro && !o.color_id.empty() && !obstacle(o)) {
+      leader[i] = owners.try_emplace(o.color_id, i).first->second;
+    }
+    color_members[leader[i]].push_back(i);
+    costs[leader[i]] = add_bytes(costs[leader[i]], estimate(o));
+  }
+  const auto supplies_color = [&](int i) { return leader[i] == i && (logic_color(objects[i]) || (!objects[i].color_id.empty() && !obstacle(objects[i]))); };
   Chunk_family_summary family_summary;
-  const auto family_scopes = (pack_scopes || repeated_scopes) ? repeated_chunk_scopes(objects, family_summary) : std::vector<std::string>{};
-  const bool select_family = repeated_scopes && !target_homes && (!budget || capacity) && !family_scopes.empty();
-  const bool single = !select_family && target_homes <= 1 && (!budget || whole <= budget || !capacity);
+  const auto family_scopes = (pack_scopes || repeated_scopes || auto_scopes) ? repeated_chunk_scopes(objects, family_summary) : std::vector<std::string>{};
+  // Keep the comparison against one home when memory allows it. An oversized
+  // design starts with its siblings separated, subdividing only those that need it.
+  const int colors = owners.size();
+  const int requested = std::min(target_homes, std::max(1, colors));
+  const bool split = memory_split || requested > 1;
+  const bool select_family = (repeated_scopes || (auto_scopes && split)) && (requested != 1 || memory_split) && (!budget || capacity) && !family_scopes.empty();
+  const bool single = !select_family && !split;
   // The position of a fixed macro is a fact that no home can follow. It is an obstacle for every home and an end of its
   // nets; it joins the home around it when the walls are known. An exported job places its own memories again, so those
   // are members like the movable macros.
@@ -690,12 +1090,20 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
   }
   const auto is_obstacle = [&](int i) { return std::ranges::binary_search(obstacles, i); };
+  // Geometry authored by the user already has a topology. Build an adaptive
+  // mosaic only for automatic plans whose colors and macros can all move.
+  const auto guidance = read_guidance(input, design);
+  const bool automatic = flop_span_dbu > 0 && !shape_rank && !edges.empty() && connectivity && all_edits.empty() && home_edits.empty() && copies.empty()
+                         && std::ranges::none_of(objects, [](const auto& o) { return o.fixed.has_value(); })
+                         && std::ranges::none_of(guidance.values, [](const auto& e) { return e.first.first == "chunk" || e.first.first == "partition"; })
+                         && read_template_rules(input, design).empty();
   using Homes = std::vector<std::vector<int>>;
   // With `cut_homes` the core is cut first and the movable objects follow; `saved_homes` holds their homes in a saved plan.
-  auto solve = [&](bool macro_islands, const Packed* packed = nullptr, bool scaffold = false, bool exact_only = false, int cut_homes = 0,
+  auto solve = [&](int wanted, bool macro_islands, const Packed* packed = nullptr, bool scaffold = false, bool exact_only = false, int cut_homes = 0,
                    const Homes* saved_homes = nullptr) -> std::optional<Chunk_plan> {
-    auto hints = read_guidance(input, design);
+    auto hints = guidance;
     Chunk_plan p;
+    p.pitch = {site, row};
     p.repeated_family = family_summary;
     p.predictor = predictor;
     p.counts = counts;
@@ -703,8 +1111,8 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     p.core_cut = cut_homes > 0;
     p.budget = budget;
     const auto n = objects.size();
-    const bool use_family = select_family && !macro_islands;
-    const bool pack_hierarchy = (pack_scopes || target_homes > 0) && !single && !macro_islands;
+    const bool use_family = automatic ? !family_scopes.empty() : select_family && !macro_islands && !p.core_cut;
+    const bool pack_hierarchy = (pack_scopes || auto_scopes || requested) && !single && !macro_islands && !use_family;
     p.seeds.resize(n);
     p.density.resize(n);
     p.density_source.resize(n);
@@ -717,7 +1125,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       const auto scope = packed && !packed->scope[i].empty()              ? packed->scope[i]
                          : macro_islands && o.macro && o.instance.empty() ? "@physical:" + o.id
                                                                           : o.instance;
-      if (!p.core_cut) {
+      if (!p.core_cut && leader[i] == int(i)) {
         scopes[use_family ? family_scopes[i] : (single || pack_hierarchy) ? "" : scope].push_back(i);
       }
       const double inherited = o.module.empty() ? density : hints.get("template_color", qualified(o.module, o.local), density);
@@ -758,11 +1166,23 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       auto& root = scopes[""];
       root.insert(root.end(), glue.begin(), glue.end());
     }
+    // An otherwise empty root containing only generated ties is not
+    // a color. Fold it into the lightest sibling before counting homes.
+    if (auto root = scopes.find(""); use_family && root != scopes.end() && scopes.size() > 1 && std::ranges::none_of(root->second, supplies_color)) {
+      const auto bytes = [&](const auto& scope) {
+        return std::accumulate(scope.second.begin(), scope.second.end(), uint64_t{}, [&](uint64_t sum, int i) { return add_bytes(sum, costs[i]); });
+      };
+      auto light = std::ranges::min_element(std::next(root), scopes.end(), std::less<>{}, bytes);
+      if (!budget || add_bytes(bytes(*light), bytes(*root)) <= capacity) {
+        light->second.insert(light->second.end(), root->second.begin(), root->second.end());
+        scopes.erase(root);
+      }
+    }
     // Give a split instance a shared starting neighborhood. Independent random anchors
     // per color scatter the pieces of a core across the chip before relaxation even
     // begins. Work from the first differing scope component; a common top prefix
     // carries no placement information. These are soft seeds, never fences.
-    if (!single && !macro_islands && scopes.size() > 1) {
+    if ((!single || automatic) && !macro_islands && scopes.size() > 1) {
       auto first = scopes.upper_bound("");
       if (first != scopes.end() && first->first != scopes.rbegin()->first) {
         const std::string& lo = first->first;
@@ -830,198 +1250,360 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
     std::vector<Point> chunk_centers, cut_centers;
     std::vector<Demand> chunk_demand;
-    // The home partition must not change when replay supplies refined physical macro or IO poses.
-    // Order root colors by connectivity alone; use the anchored coordinates only for the spatial cut.
-    std::vector<double> logical_order(n), logical_seed(n), degree(n, 1);
-    for (size_t i = 0; i < n; ++i) {
-      logical_order[i] = logical_seed[i] = unit(objects[i].id, 32452843);
-    }
-    for (const auto& edge : edges) {
-      double center = 0;
-      for (int i : edge.nodes) {
-        center += logical_seed[i];
-      }
-      center /= edge.nodes.size();
-      for (int i : edge.nodes) {
-        logical_order[i] += center;
-        ++degree[i];
-      }
-    }
-    for (size_t i = 0; i < n; ++i) {
-      logical_order[i] /= degree[i];
-    }
-    // Canonical local order makes the cut reusable independently of instance placement and external nets.
-    // Only reuse a partition when the local object identities and resource counts match.
-    using Shape = std::vector<std::tuple<bool, std::string, uint64_t>>;
-    std::map<std::pair<std::string, Shape>, std::vector<size_t>> partitions;
-    // Size every copy with the largest instance interface of that module, so an extra external
-    // fanout on one core cannot silently produce a different partition for its siblings.
-    std::map<std::tuple<std::string, bool, std::string>, uint64_t> max_cost;
-    for (const auto& o : objects) {
-      if (!o.module.empty()) {
-        auto& cost = max_cost[{o.module, o.macro, o.local}];
-        cost = std::max(cost, estimate(o));
-      }
-    }
-    for (auto& [scope, ids] : scopes) {
-      std::sort(ids.begin(), ids.end(), [&](int i, int j) {
-        if (pack_hierarchy) {
-          return std::tie(objects[i].instance, objects[i].id, objects[i].macro) < std::tie(objects[j].instance, objects[j].id, objects[j].macro);
-        }
-        return std::tie(objects[i].local, objects[i].macro, objects[i].id) < std::tie(objects[j].local, objects[j].macro, objects[j].id);
-      });
-      if (!pack_hierarchy && scope.empty() && budget && std::none_of(ids.begin(), ids.end(), [&](int i) { return objects[i].macro; })) {
-        // For unstructured logic, put objects near one another in the quotient placement in the same chunk.
-        std::stable_sort(ids.begin(), ids.end(),
-                         [&](int i, int j) { return std::tie(logical_order[i], objects[i].id) < std::tie(logical_order[j], objects[j].id); });
-      }
-      if (pack_hierarchy && connectivity) {
-        order_connected(ids, capacity, predictor);
-      }
-      Shape shape;
-      for (int i : ids) {
+    if (automatic) {
+      p.global_footprints.resize(n);
+      std::vector<Floorplan_color> groups;
+      std::vector<int> extra;
+      for (size_t i = 0; i < n; ++i) {
         const auto& o = objects[i];
-        shape.emplace_back(
-            o.macro, o.local,
-            use_family || (packed && !packed->scope[i].empty()) || scope.empty() || o.module.empty() ? estimate(o) : max_cost.at({o.module, o.macro, o.local}));
-      }
-      const auto module = use_family || (packed && !packed->scope[ids[0]].empty()) || scope.empty() ? std::string{} : objects[ids[0]].module;
-      auto [it, added] = partitions.try_emplace({module, std::move(shape)});
-      if (added && target_homes && pack_hierarchy) {
-        // Keep contiguous hierarchy together. Near the desired load, prefer ending at a shallower instance boundary.
-        std::vector<uint64_t> prefix(ids.size() + 1);
-        std::vector<double> area_prefix(ids.size() + 1);
-        for (size_t j = 0; j < ids.size(); ++j) {
-          prefix[j + 1] = add_bytes(prefix[j], estimate(objects[ids[j]]));
-          area_prefix[j + 1] = area_prefix[j] + demands[ids[j]].area;
+        double space = demands[i].area;
+        if (trial_density && !o.macro && p.density_source[i] == "design") {
+          auto entry = learned_density.find(o.id);
+          if (entry != learned_density.end() && entry->second > 0 && entry->second <= 1 && std::isfinite(o.area / entry->second)) {
+            space = o.area / entry->second;
+          }
         }
-        const uint64_t limit = budget ? capacity : std::numeric_limits<uint64_t>::max();
-        for (size_t begin = 0; begin < ids.size();) {
-          const size_t bins = std::min(ids.size() - begin, std::max<size_t>(1, target_homes > int(it->second.size()) ? target_homes - it->second.size() : 1));
-          double goal = std::min<double>(limit, double(prefix.back() - prefix[begin]) / bins);
-          const double area_goal = (area_prefix.back() - area_prefix[begin]) / bins;
-          double best = INFINITY;
-          size_t cut = begin + 1;
-          for (size_t end = begin + 1; end <= ids.size() - (bins - 1); ++end) {
-            const double cost = prefix[end] - prefix[begin];
-            if (cost > limit && end > begin + 1) {
-              break;
+        const double side = std::sqrt(space);
+        const auto size = o.macro ? macro_slot(o, p.pitch) : Point{side, side};
+        for (int k : {0, 1}) {
+          const double start = centers[i][k] - .5 * size[k];
+          p.global_footprints[i][k] = start;
+          p.global_footprints[i][k + 2] = start + size[k];
+        }
+        if (leader[i] != int(i)) {
+          continue;
+        }
+        if (!supplies_color(i)) {
+          extra.push_back(i);
+          continue;
+        }
+        groups.push_back({color_members[i], costs[i], use_family ? std::string_view(family_scopes[i]) : std::string_view{}});
+      }
+      if (groups.empty()) {
+        for (int i : extra) {
+          groups.push_back({color_members[i], costs[i], {}});
+        }
+        extra.clear();
+      }
+      // Generated ties carry area and memory but cannot create another home.
+      for (int i : extra) {
+        auto& light = *std::ranges::min_element(groups, {}, &Floorplan_color::bytes);
+        light.members.insert(light.members.end(), color_members[i].begin(), color_members[i].end());
+        light.bytes = add_bytes(light.bytes, costs[i]);
+      }
+      spread_footprints(p.global_footprints, groups, core);
+      auto pack = [&](const auto& members, const auto& tiles, auto* seeds) {
+        // A user-supplied core cannot be recut. Check its actual track
+        // phases in the worker when it admits only an exact fit.
+        const auto room = tiles.size() == 1 && tiles.front() == core ? 0. : signal_pitch_dbu;
+        return pack_slots(members, objects, p.pitch, tiles, seeds, room);
+      };
+      const double work = requested || (input && !input->select(chunk_plan_class, design).empty()) ? 0 : learn_work;
+      tile_colors(p, core, groups, objects, flop_span_dbu, shared_nets(true), budget ? capacity : UINT64_MAX, std::max(1, requested), pack, work,
+                  contact_tracks_per_dbu > 0 ? contact_tracks_per_dbu : std::min(tracks_per_dbu[0], tracks_per_dbu[1]), contact_grid);
+      for (size_t j = 0; j < p.chunks.size(); ++j) {
+        auto& c = p.chunks[j];
+        c.id = c.partition = qualified("", std::to_string(j));
+      }
+    } else {
+      // The home partition must not change when replay supplies refined physical macro or IO poses.
+      // Order root colors by connectivity alone; use the anchored coordinates only for the spatial cut.
+      std::vector<double> logical_order(n), logical_seed(n), degree(n, 1);
+      for (size_t i = 0; i < n; ++i) {
+        logical_order[i] = logical_seed[i] = unit(objects[i].id, 32452843);
+      }
+      for (const auto& edge : edges) {
+        double center = 0;
+        for (int i : edge.nodes) {
+          center += logical_seed[i];
+        }
+        center /= edge.nodes.size();
+        for (int i : edge.nodes) {
+          logical_order[i] += center;
+          ++degree[i];
+        }
+      }
+      for (size_t i = 0; i < n; ++i) {
+        logical_order[i] /= degree[i];
+      }
+      // Canonical local order makes the cut reusable independently of instance placement and external nets.
+      // Only reuse a partition when the local object identities and resource counts match.
+      using Shape = std::vector<std::tuple<bool, std::string, uint64_t>>;
+      std::map<std::pair<std::string, Shape>, std::vector<size_t>> partitions;
+      // Size every copy with the largest instance interface of that module, so an extra external
+      // fanout on one core cannot silently produce a different partition for its siblings.
+      std::map<std::tuple<std::string, bool, std::string>, uint64_t> max_cost;
+      for (size_t i = 0; i < n; ++i) {
+        const auto& o = objects[i];
+        if (!o.module.empty() && leader[i] == int(i)) {
+          auto& cost = max_cost[{o.module, o.macro, o.local}];
+          cost = std::max(cost, costs[i]);
+        }
+      }
+      for (auto& [scope, ids] : scopes) {
+        // A sibling that fits retains its original internal order regardless of
+        // how many of the other siblings need smaller worker homes.
+        const bool split_scope = use_family && memory_split && std::accumulate(ids.begin(), ids.end(), uint64_t{}, [&](uint64_t sum, int i) {
+                                                                 return add_bytes(sum, costs[i]);
+                                                               }) > capacity;
+        const bool pack = use_family ? split_scope : pack_hierarchy;
+        std::sort(ids.begin(), ids.end(), [&](int i, int j) {
+          if (pack) {
+            return std::tie(objects[i].instance, objects[i].id, objects[i].macro) < std::tie(objects[j].instance, objects[j].id, objects[j].macro);
+          }
+          return std::tie(objects[i].local, objects[i].macro, objects[i].id) < std::tie(objects[j].local, objects[j].macro, objects[j].id);
+        });
+        if (!pack && scope.empty() && budget && std::none_of(ids.begin(), ids.end(), [&](int i) { return objects[i].macro; })) {
+          // For unstructured logic, put objects near one another in the quotient placement in the same chunk.
+          std::stable_sort(ids.begin(), ids.end(),
+                           [&](int i, int j) { return std::tie(logical_order[i], objects[i].id) < std::tie(logical_order[j], objects[j].id); });
+        }
+        if (pack && connectivity) {
+          order_connected(ids, budget ? capacity : std::numeric_limits<uint64_t>::max(), edges, leader, costs);
+        }
+        Shape shape;
+        for (int i : ids) {
+          const auto& o = objects[i];
+          shape.emplace_back(
+              o.macro, o.local,
+              use_family || (packed && !packed->scope[i].empty()) || scope.empty() || o.module.empty() ? costs[i] : max_cost.at({o.module, o.macro, o.local}));
+        }
+        const auto module = use_family || (packed && !packed->scope[ids[0]].empty()) || scope.empty() ? std::string{} : objects[ids[0]].module;
+        auto [it, added] = partitions.try_emplace({module, std::move(shape)});
+        if (added && requested && pack_hierarchy) {
+          // Keep contiguous hierarchy together. Near the desired load, prefer ending at a shallower instance boundary.
+          std::vector<uint64_t> prefix(ids.size() + 1);
+          std::vector<double> area_prefix(ids.size() + 1);
+          std::vector<size_t> color_prefix(ids.size() + 1);
+          for (size_t j = 0; j < ids.size(); ++j) {
+            prefix[j + 1] = add_bytes(prefix[j], costs[ids[j]]);
+            color_prefix[j + 1] = color_prefix[j] + supplies_color(ids[j]);
+            area_prefix[j + 1] = area_prefix[j];
+            for (int i : color_members[ids[j]]) {
+              area_prefix[j + 1] += demands[i].area;
             }
-            unsigned depth = 0;
-            if (end < ids.size()) {
-              const auto& l = objects[ids[end - 1]].id;
-              const auto& r = objects[ids[end]].id;
-              for (size_t pos = 0; pos < std::min(l.size(), r.size()) && l[pos] == r[pos]; ++pos) {
-                depth += l[pos] == '.';
+          }
+          const uint64_t limit = budget ? capacity : std::numeric_limits<uint64_t>::max();
+          for (size_t begin = 0; begin < ids.size();) {
+            const size_t bins = std::min(ids.size() - begin, std::max<size_t>(1, wanted > int(it->second.size()) ? wanted - it->second.size() : 1));
+            double goal = std::min<double>(limit, double(prefix.back() - prefix[begin]) / bins);
+            const double area_goal = (area_prefix.back() - area_prefix[begin]) / bins;
+            double best = INFINITY;
+            size_t cut = begin + 1;
+            for (size_t end = begin + 1; end <= ids.size() - (bins - 1); ++end) {
+              const double cost = prefix[end] - prefix[begin];
+              if (cost > limit && end > begin + 1) {
+                break;
+              }
+              if (color_prefix.back() - color_prefix[begin] >= bins
+                  && (color_prefix[end] == color_prefix[begin] || color_prefix.back() - color_prefix[end] < bins - 1)) {
+                continue;
+              }
+              unsigned depth = 0;
+              if (end < ids.size()) {
+                const auto& l = objects[ids[end - 1]].id;
+                const auto& r = objects[ids[end]].id;
+                for (size_t pos = 0; pos < std::min(l.size(), r.size()) && l[pos] == r[pos]; ++pos) {
+                  depth += l[pos] == '.';
+                }
+              }
+              double load = cost / std::max(1., goal);
+              if (area_goal > 0) {
+                load = std::lerp(load, (area_prefix[end] - area_prefix[begin]) / area_goal, area_weight);
+              }
+              double loss = std::abs(load - 1.) + .12 * depth;
+              if (bins == 1 && end == ids.size()) {
+                loss = -1;
+              }
+              if (loss < best) {
+                best = loss;
+                cut = end;
+              }
+              if (load > 1.5) {
+                break;
               }
             }
-            double load = cost / std::max(1., goal);
-            if (area_goal > 0) {
-              load = std::lerp(load, (area_prefix[end] - area_prefix[begin]) / area_goal, area_weight);
+            it->second.push_back(cut);
+            begin = cut;
+          }
+        } else if (added) {
+          uint64_t load = 0;
+          for (size_t j = 0; j < ids.size(); ++j) {
+            uint64_t cost = std::get<2>(it->first.second[j]);
+            if (!single && budget && load && (load >= capacity || cost > capacity - load)) {
+              it->second.push_back(j);
+              load = 0;
             }
-            double loss = std::abs(load - 1.) + .12 * depth;
-            if (bins == 1 && end == ids.size()) {
-              loss = -1;
+            load = add_bytes(load, cost);
+          }
+          it->second.push_back(ids.size());
+        }
+        size_t start = 0;
+        for (auto end : it->second) {
+          Fp_chunk c;
+          c.bytes = predictor.baseline;
+          for (size_t j = start; j < end; ++j) {
+            const auto& group = color_members[ids[j]];
+            c.objects.insert(c.objects.end(), group.begin(), group.end());
+          }
+          std::string slot = std::to_string(start);
+          c.id = qualified(scope, slot);
+          c.partition = module.empty() ? c.id : qualified(module, slot);
+          p.chunks.push_back(std::move(c));
+          start = end;
+        }
+      }
+      // Build the memory-constrained hierarchy first. A requested count
+      // changes its parallelism, without replacing the hierarchy by a flat order.
+      if (use_family && wanted > 1 && p.chunks.size() > size_t(wanted) && obstacles.empty()) {
+        for (auto& c : p.chunks) {
+          c.bytes = 0;
+          for (int i : c.objects) {
+            c.bytes = add_bytes(c.bytes, estimate(objects[i]));
+          }
+        }
+        join_scopes(p.chunks, objects, edges, wanted, budget ? capacity : UINT64_MAX);
+      }
+      if (p.core_cut || (use_family && p.chunks.size() < size_t(wanted) && obstacles.empty())) {
+        const auto cut = [&](const std::vector<int>& ids, int count) {
+          std::vector<int> compact(n, -1);
+          std::vector<Cut_object> parts;
+          std::vector<std::vector<int>> expand;
+          double area = 0;
+          uint64_t bytes = 0;
+          const bool require_logic = std::ranges::count_if(ids, [&](int i) { return logic_color(objects[i]); }) >= count;
+          auto vertices = leader;
+          if (connectivity && require_logic && obstacles.empty()) {
+            group_memory_slices(vertices, ids, objects, edges, color_members, costs, count, budget ? capacity : UINT64_MAX, p.pitch);
+          }
+          for (int i : ids) {
+            const int root = vertices[i];
+            if (compact[root] < 0) {
+              compact[root] = parts.size();
+              parts.emplace_back().color = require_logic ? logic_color(objects[root]) : supplies_color(root);
+              expand.emplace_back();
             }
-            if (loss < best) {
-              best = loss;
-              cut = end;
+            compact[i] = compact[root];
+            expand[compact[i]].push_back(i);
+            auto& part = parts[compact[i]];
+            part.macro |= objects[i].macro;
+            const auto cost = estimate(objects[i]);
+            part.bytes = add_bytes(part.bytes, cost);
+            const auto& o = objects[i];
+            const double space = o.macro ? footprint(o, p.pitch) : demands[i].area;
+            part.area += space;
+            for (int k : {0, 1}) {
+              part.position[k] = std::lerp(part.position[k], centers[i][k], space / part.area);
             }
-            if (load > 1.5) {
+            area += space;
+            bytes = add_bytes(bytes, cost);
+          }
+          for (auto& o : parts) {
+            o.load = bytes ? std::lerp(double(o.bytes) / double(bytes), o.area / area, area_weight) : o.area / area;
+          }
+          std::vector<Cut_net> cut_nets;
+          for (const auto& e : edges) {
+            Cut_net net;
+            const auto fix = [&](const Chunk_box& b) {
+              if (!net.fixed) {
+                net.fixed = b;
+              }
+              for (int k = 0; k < 2; ++k) {
+                (*net.fixed)[k] = std::min((*net.fixed)[k], b[k]);
+                (*net.fixed)[k + 2] = std::max((*net.fixed)[k + 2], b[k + 2]);
+              }
+            };
+            for (int i : e.nodes) {
+              if (compact[i] < 0) {
+                fix({centers[i][0], centers[i][1], centers[i][0], centers[i][1]});
+              } else {
+                net.objects.push_back(compact[i]);
+              }
+            }
+            if (e.terminal) {
+              fix(e.terminal_bounds.value_or(Chunk_box{(*e.terminal)[0], (*e.terminal)[1], (*e.terminal)[0], (*e.terminal)[1]}));
+            }
+            if (parts.size() < ids.size()) {
+              std::ranges::sort(net.objects);
+              net.objects.erase(std::unique(net.objects.begin(), net.objects.end()), net.objects.end());
+            }
+            if (net.objects.size() > 1 || (net.fixed && !net.objects.empty())) {
+              cut_nets.push_back(std::move(net));
+            }
+          }
+          auto result = cut_core(core, free, count, budget ? capacity : 0, std::move(parts), cut_nets);
+          for (auto& home : result) {
+            auto groups = std::move(home.objects);
+            home.objects.clear();
+            for (int g : groups) {
+              home.objects.insert(home.objects.end(), expand[g].begin(), expand[g].end());
+            }
+          }
+          return result;
+        };
+        if (p.core_cut) {
+          size_t slot = 0;
+          const auto add = [&](std::vector<int> members) {
+            std::sort(members.begin(), members.end(), [&](int i, int j) {
+              return std::tie(objects[i].instance, objects[i].id, objects[i].macro) < std::tie(objects[j].instance, objects[j].id, objects[j].macro);
+            });
+            auto& c = p.chunks.emplace_back();
+            c.id = c.partition = qualified("", std::to_string(slot));
+            slot += members.size();
+            c.objects = std::move(members);
+          };
+          if (saved_homes) {
+            std::ranges::for_each(*saved_homes, add);
+          } else {
+            std::vector<int> ids;
+            for (size_t i = 0; i < n; ++i) {
+              if (!is_obstacle(i)) {
+                ids.push_back(i);
+              }
+            }
+            for (auto& home : cut(ids, cut_homes)) {
+              add(std::move(home.objects));
+              cut_centers.push_back({(home.box[0] + home.box[2]) / 2, (home.box[1] + home.box[3]) / 2});
+            }
+          }
+        } else {
+          // Lower the effective worker size, splitting the heaviest remaining
+          // scope first. Leave the real budget and every unaffected home alone.
+          const auto parents = std::move(p.chunks);
+          p.chunks.clear();
+          std::vector<int> pieces(parents.size(), 1), available(parents.size());
+          std::vector<uint64_t> load(parents.size());
+          for (size_t j = 0; j < parents.size(); ++j) {
+            for (int i : parents[j].objects) {
+              load[j] = add_bytes(load[j], estimate(objects[i]));
+              available[j] += supplies_color(i);
+            }
+          }
+          for (int count = parents.size(); count < wanted; ++count) {
+            size_t best = parents.size();
+            for (size_t j = 0; j < parents.size(); ++j) {
+              if (pieces[j] < available[j] && (best == parents.size() || load[j] / pieces[j] > load[best] / pieces[best])) {
+                best = j;
+              }
+            }
+            if (best == parents.size()) {
               break;
             }
+            ++pieces[best];
           }
-          it->second.push_back(cut);
-          begin = cut;
-        }
-      } else if (added) {
-        uint64_t load = 0;
-        for (size_t j = 0; j < ids.size(); ++j) {
-          uint64_t cost = std::get<2>(it->first.second[j]);
-          if (!single && budget && load && (load >= capacity || cost > capacity - load)) {
-            it->second.push_back(j);
-            load = 0;
-          }
-          load = add_bytes(load, cost);
-        }
-        it->second.push_back(ids.size());
-      }
-      size_t start = 0;
-      for (auto end : it->second) {
-        Fp_chunk c;
-        c.bytes = predictor.baseline;
-        c.objects.assign(ids.begin() + start, ids.begin() + end);
-        std::string slot = std::to_string(start);
-        c.id = qualified(scope, slot);
-        c.partition = module.empty() ? c.id : qualified(module, slot);
-        p.chunks.push_back(std::move(c));
-        start = end;
-      }
-    }
-    if (p.core_cut) {
-      const auto add = [&](std::vector<int> members) {
-        std::sort(members.begin(), members.end(), [&](int i, int j) {
-          return std::tie(objects[i].instance, objects[i].id, objects[i].macro) < std::tie(objects[j].instance, objects[j].id, objects[j].macro);
-        });
-        size_t slot = 0;
-        for (const auto& c : p.chunks) {
-          slot += c.objects.size();
-        }
-        auto& c = p.chunks.emplace_back();
-        c.id = c.partition = qualified("", std::to_string(slot));
-        c.objects = std::move(members);
-      };
-      if (saved_homes) {
-        std::ranges::for_each(*saved_homes, add);
-      } else {
-        std::vector<int> compact(n, -1), ids;
-        std::vector<Cut_object> parts;
-        double area = 0;
-        uint64_t bytes = 0;
-        for (size_t i = 0; i < n; ++i) {
-          if (!is_obstacle(i)) {
-            compact[i] = parts.size();
-            ids.push_back(i);
-            parts.push_back({demands[i].area, 0, estimate(objects[i]), centers[i]});
-            area += parts.back().area;
-            bytes = add_bytes(bytes, parts.back().bytes);
-          }
-        }
-        for (auto& o : parts) {
-          o.load = std::lerp(double(o.bytes) / std::max(1., double(bytes)), o.area / area, area_weight);
-        }
-        std::vector<Cut_net> cut_nets;
-        for (const auto& e : edges) {
-          Cut_net net;
-          const auto fix = [&](const Chunk_box& b) {
-            if (!net.fixed) {
-              net.fixed = b;
+          for (size_t j = 0; j < parents.size(); ++j) {
+            const auto& parent = parents[j];
+            if (pieces[j] == 1) {
+              p.chunks.push_back(parent);
+              continue;
             }
-            for (int k = 0; k < 2; ++k) {
-              (*net.fixed)[k] = std::min((*net.fixed)[k], b[k]);
-              (*net.fixed)[k + 2] = std::max((*net.fixed)[k + 2], b[k + 2]);
-            }
-          };
-          for (int i : e.nodes) {
-            if (is_obstacle(i)) {
-              fix({centers[i][0], centers[i][1], centers[i][0], centers[i][1]});
-            } else {
-              net.objects.push_back(compact[i]);
+            size_t slot = 0;
+            for (auto& home : cut(parent.objects, pieces[j])) {
+              auto& c = p.chunks.emplace_back();
+              c.id = c.partition = qualified(parent.id, std::to_string(slot++));
+              c.objects = std::move(home.objects);
             }
           }
-          if (e.terminal) {
-            fix(e.terminal_bounds.value_or(Chunk_box{(*e.terminal)[0], (*e.terminal)[1], (*e.terminal)[0], (*e.terminal)[1]}));
-          }
-          if (net.objects.size() > 1 || (net.fixed && !net.objects.empty())) {
-            cut_nets.push_back(std::move(net));
-          }
-        }
-        for (auto& home : cut_core(core, free, cut_homes, budget ? capacity : 0, std::move(parts), cut_nets)) {
-          for (int& i : home.objects) {
-            i = ids[i];
-          }
-          add(std::move(home.objects));
-          cut_centers.push_back({(home.box[0] + home.box[2]) / 2, (home.box[1] + home.box[3]) / 2});
         }
       }
     }
@@ -1044,7 +1626,8 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       c.target_source = hints.values.contains({"chunk", c.id}) ? "chunk" : hints.values.contains({"partition", c.partition}) ? "partition" : "design";
       Point xy{};
       Demand d;
-      double logic = 0, macro = 0, total = 0, learned_logic = 0, learned_space = 0, inherited_space = 0;
+      Point largest{};
+      double logic = 0, total = 0, learned_logic = 0, learned_space = 0, inherited_space = 0;
       for (int i : c.objects) {
         p.home[i] = j;
         const auto& o = objects[i];
@@ -1069,19 +1652,27 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         include(d, demands[i]);
         // The solver expands a movable macro by its halo before legalization.
         // Keep seed rectangles physical, but reserve the complete envelope in the home.
-        if (o.worker_halo[0] || o.worker_halo[1]) {
-          const double w = o.width + 2 * o.worker_halo[0], h = o.height + 2 * o.worker_halo[1];
-          d.minimum[0] = std::max(d.minimum[0], w);
-          d.minimum[1] = std::max(d.minimum[1], h);
-          d.occupied += w * h - o.width * o.height;
+        if (o.macro) {
+          const auto slot = macro_slot(o, p.pitch);
+          for (int k : {0, 1}) {
+            largest[k] = std::max(largest[k], slot[k]);
+          }
+          if (d.bank_count == 0) {
+            d.bank_pitch = slot;
+          } else if (d.bank_pitch != slot) {
+            d.bank_pitch = {};
+          }
+          ++d.bank_count;
+          d.occupied += footprint(o, p.pitch) - o.area;
         }
-        (o.macro ? macro : logic) += o.area;
+        if (!o.macro) {
+          logic += o.area;
+        }
         total += o.area;
         for (int k = 0; k < 2; ++k) {
           xy[k] += centers[i][k] * o.area;
         }
       }
-      d.occupied += total;
       if (learned_logic > 0) {
         c.target_source = "learned";
         if (std::abs(learned_space - learned_logic / c.density) <= 1e-10 * learned_space) {
@@ -1095,13 +1686,38 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
           changed_density = true;
         }
       }
-      c.reserved = d.area = std::max(d.area, macro + logic / c.density);
+      // Honor each color's actual density. A high-density color may
+      // release space even if the surrounding home has a lower default.
+      d.area += d.occupied;
+      c.reserved = d.occupied = d.area;
+      // Both dimensions have to work in physical units. The short side of
+      // an adaptive home accommodates the widest padded pair or a padded
+      // macro and eight flop equivalents, whichever needs more room.
+      if (flop_span_dbu > 0 && p.chunks.size() > 1) {
+        d.max_aspect = Chunk_shape::adaptive_max_aspect;
+        for (int k : {0, 1}) {
+          largest[k] = std::max(2 * largest[k], largest[k] + 8 * flop_span_dbu);
+        }
+      }
+      for (int k : {0, 1}) {
+        d.minimum[k] = std::max(d.minimum[k], largest[k]);
+      }
+      c.shape = {d.max_aspect, d.minimum};
+      d.occupied = std::max(d.occupied, d.minimum[0] * d.minimum[1]);
       c.allowance = budget ? std::max(budget, c.bytes) : 0;
       chunk_centers.push_back({xy[0] / total, xy[1] / total});
       chunk_demand.push_back(d);
 
       if (!scaffold && !home_edits.empty() && budget && c.objects.size() > 1 && c.bytes > budget) {
         throw std::invalid_argument("chunk topology: " + c.id + " predicts " + std::to_string(c.bytes) + " bytes, above budget " + std::to_string(budget));
+      }
+    }
+    for (size_t i = 0; i < n; ++i) {
+      if (p.home[leader[i]] != p.home[i]) {
+        if (saved_homes) {
+          return {};
+        }
+        throw std::invalid_argument("chunk topology splits synthesis color " + objects[i].color_id);
       }
     }
     if (cut_centers.size() == p.chunks.size() && home_edits.empty()) {
@@ -1151,6 +1767,28 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
     mix(std::bit_cast<uint64_t>(site));
     mix(std::bit_cast<uint64_t>(row));
+    if (flop_span_dbu > 0) {
+      mix(std::bit_cast<uint64_t>(flop_span_dbu));
+      mix(std::bit_cast<uint64_t>(Chunk_shape::adaptive_max_aspect));
+      mix(automatic);
+      if (automatic) {
+        text("color-tiling-v6");
+        mix(contact_track_stride);
+        mix(std::bit_cast<uint64_t>(contact_merge_fraction));
+        mix(std::bit_cast<uint64_t>(contact_grid.share));
+        for (const auto& lines : contact_grid.lines) {
+          mix(lines.size());
+          for (auto t : lines) {
+            mix(std::bit_cast<uint64_t>(t.start));
+            mix(std::bit_cast<uint64_t>(t.step));
+            mix(t.count);
+          }
+        }
+        mix(std::bit_cast<uint64_t>(contact_tracks_per_dbu));
+        mix(std::bit_cast<uint64_t>(signal_pitch_dbu));
+        mix(requested);
+      }
+    }
     mix(budget);
     if (input) {
       for (auto* rec : input->select(chunk_guidance_class, design)) {
@@ -1179,6 +1817,9 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         const auto& o = objects[i];
         text(o.id);
         mix(o.macro);
+        if (!o.color_id.empty()) {
+          text(o.color_id);
+        }
         mix(o.cells);
         mix(o.pins);
         mix(o.nets);
@@ -1191,8 +1832,10 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         }
       }
     }
+    if (p.core_cut || wanted != requested) {
+      mix(requested);
+    }
     if (p.core_cut) {
-      mix(target_homes);
       for (int i : obstacles) {
         text(objects[i].id);
         mix(objects[i].pins);
@@ -1282,12 +1925,13 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         throw std::invalid_argument("invalid saved fp_plan chunks");
       }
       auto read_box = [&](const rapidjson::Value& v, const Chunk_box& outer, const char* field = "box_dbu") {
-        if (!v.IsObject() || !v.HasMember(field) || !v[field].IsArray() || v[field].Size() != 4) {
+        const auto& coords = field && v.IsObject() && v.HasMember(field) ? v[field] : v;
+        if (!coords.IsArray() || coords.Size() != 4) {
           throw std::invalid_argument("invalid saved fp_plan box");
         }
         Chunk_box b;
         for (unsigned k = 0; k < 4; ++k) {
-          const auto& x = v[field][k];
+          const auto& x = coords[k];
           if (!x.IsNumber() || !std::isfinite(x.GetDouble())) {
             throw std::invalid_argument("invalid fp_plan coordinate");
           }
@@ -1311,7 +1955,11 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       std::vector<Event> events;
       double covered = 0;
       for (unsigned j = 0; j < p.chunks.size(); ++j) {
-        p.chunks[j].box = read_box(r["chunks"][j], core);
+        const auto b = read_box(r["chunks"][j], core);
+        if (automatic && b != p.chunks[j].box) {
+          throw std::invalid_argument("saved fp_plan disagrees with merged tile bounds");
+        }
+        p.chunks[j].box = b;
       }
       adopt_obstacles();
       for (unsigned j = 0; j < p.chunks.size(); ++j) {
@@ -1324,10 +1972,27 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         if (!edits.empty()) {
           c.reference_box = read_box(in, core, "reference_box_dbu");
         }
-        const auto home = c.reference_box.value_or(c.box);
-        events.emplace_back(home[0], 1, home[1], home[3]);
-        events.emplace_back(home[2], 0, home[1], home[3]);
-        covered += (home[2] - home[0]) * (home[3] - home[1]);
+        auto account = [&](const Chunk_box& home) {
+          events.emplace_back(home[0], 1, home[1], home[3]);
+          events.emplace_back(home[2], 0, home[1], home[3]);
+          covered += (home[2] - home[0]) * (home[3] - home[1]);
+        };
+        if (automatic && !c.region.empty()) {
+          if (!in.HasMember("region_dbu") || !in["region_dbu"].IsArray() || in["region_dbu"].Size() != c.region.size()) {
+            throw std::invalid_argument("missing saved fp_plan tile");
+          }
+          for (unsigned k = 0; k < c.region.size(); ++k) {
+            if (read_box(in["region_dbu"][k], c.box, nullptr) != c.region[k]) {
+              throw std::invalid_argument("saved fp_plan region differs from merged tiles");
+            }
+            account(c.region[k]);
+          }
+        } else {
+          if (automatic && in.HasMember("region_dbu")) {
+            throw std::invalid_argument("unexpected saved fp_plan tile");
+          }
+          account(c.reference_box.value_or(c.box));
+        }
         for (unsigned k = 0; k < c.objects.size(); ++k) {
           const auto& m = in["members"][k];
           int i = c.objects[k];
@@ -1376,14 +2041,16 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     if (exact_only && !replayed) {
       return {};
     }
-    bool kept_frame = false;
+    bool kept_frame = automatic;
     const auto around = p.core_cut ? free : Free_area{};
-    if (!replayed) {
+    if (!replayed && !automatic) {
       std::vector<int> ids(p.chunks.size());
       std::iota(ids.begin(), ids.end(), 0);
       std::vector<Chunk_box> boxes(ids.size());
-      const bool have_boxes
-          = home_edits.empty() && packed && std::all_of(p.chunks.begin(), p.chunks.end(), [&](const auto& c) { return packed->boxes.contains(c.id); });
+      const bool have_boxes = home_edits.empty() && packed && std::all_of(p.chunks.begin(), p.chunks.end(), [&](const auto& c) {
+                                auto it = packed->boxes.find(c.id);
+                                return it != packed->boxes.end() && (ids.size() == 1 || c.shape.fits(it->second));
+                              });
       // The scaffold already proved these cuts. Retile only if guidance requests new space.
       if (!scaffold && !home_edits.empty() && !home_edits.back().before.empty()) {
         const auto& op = home_edits.back();
@@ -1434,10 +2101,13 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         for (size_t j = 0; j < boxes.size(); ++j) {
           boxes[j] = packed->boxes.at(p.chunks[j].id);
         }
+      } else if (requested > 1 && obstacles.empty() && (use_family || p.core_cut)
+                 && tile_shelves(ids, core, {site, row}, chunk_demand, p.chunks, objects, boxes)) {
+        kept_frame = true;
       } else {
         return {};
       }
-      if (target_homes && !kept_frame && !have_boxes && ids.size() > 1 && home_edits.empty()) {
+      if ((shape_rank || (requested && !use_family)) && !kept_frame && !have_boxes && ids.size() > 1 && home_edits.empty()) {
         auto wire_cost = [&](const std::vector<Chunk_box>& frame) {
           double cost = 0;
           for (const auto& e : edges) {
@@ -1470,7 +2140,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
           }
           return most;
         };
-        const double limit = std::max(1., fullest(boxes));
+        const double limit = 1. + 1e-12;
         p.shape_candidates.emplace_back(wire_cost(boxes), boxes);
         // Screen mirrored home assignments and alternative area splits on the same physical lattice. A smaller home has
         // shorter wires on paper; it must still keep the density target.
@@ -1485,6 +2155,10 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
                 }
               }
               demand_try[j].area *= j % 2 ? bias : 1 / bias;
+              // Screen the actual biased proposal against the original
+              // reservations below. Clamping it to a density boundary
+              // would turn an infeasible trial into a different cut.
+              demand_try[j].occupied = std::min(demand_try[j].occupied, demand_try[j].area);
             }
             auto trial = boxes;
             if (tile(ids, core, {site, row}, demand_try, centers_try, trial, around) && fullest(trial) <= limit) {
@@ -1501,6 +2175,13 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         }
         boxes = p.shape_candidates[shape_rank].second;
       }
+      if (ids.size() > 1 && !kept_frame && obstacles.empty() && home_edits.empty() && !shape_rank && !banks_fit(p.chunks, objects, boxes, {site, row})) {
+        if (!tile_shelves(ids, core, {site, row}, chunk_demand, p.chunks, objects, boxes)) {
+          return {};
+        }
+        kept_frame = true;
+        p.shape_candidates.clear();
+      }
       for (size_t j = 0; j < boxes.size(); ++j) {
         p.chunks[j].box = boxes[j];
       }
@@ -1508,6 +2189,17 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
     if (scaffold) {
       return p;
+    }
+    if (automatic) {
+      std::map<std::string, std::vector<Chunk_box>> masks;
+      for (auto& c : p.chunks) {
+        if (c.region.empty()) {
+          continue;
+        }
+        masks.emplace(c.id, std::exchange(c.region, {}));
+      }
+      // Install real edges and worker exclusions before assigning any contacts.
+      apply_chunk_regions(p, masks, objects, core, p.pitch);
     }
     struct Piece {
       std::vector<int> nodes;
@@ -1555,6 +2247,18 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
           }
         }
         wire.contacts.push_back({j, std::move(role), {}});
+        if (automatic) {
+          // Average distinct incident color and macro locations on each side.
+          // A wide bus or a large fanout inside one color gets one vote.
+          Point center{};
+          for (int i : ids) {
+            const auto& b = p.seeds[i];
+            for (int k : {0, 1}) {
+              center[k] += .5 * (b[k] + b[k + 2]) / ids.size();
+            }
+          }
+          wire.contacts.back().origin = center;
+        }
         if (!replayed) {
           indices.push_back(pieces[j].size());
           pieces[j].push_back({std::move(ids), {}});
@@ -1596,7 +2300,8 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         saved_geometry.push_back(c.box);
       }
     }
-    refine_templates(p, wires, objects, rules, core, {site, row}, !replayed && !macro_islands && !p.core_cut && !kept_frame, valid_edits, copies, contact_keys);
+    refine_templates(p, wires, objects, rules, core, {site, row}, !replayed && !macro_islands && !p.core_cut && !kept_frame, valid_edits, copies, contact_keys,
+                     signal_pitch_dbu);
     for (size_t i = 0; i < saved_geometry.size(); ++i) {
       if (p.chunks[i].box != saved_geometry[i]) {
         throw std::invalid_argument("saved chunk box disagrees with its geometry edits");
@@ -1612,7 +2317,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         }
       }
     }
-    if (!replayed) {
+    if (!replayed && !automatic) {
       std::vector<Point> local(n);
       for (size_t j = 0; j < p.chunks.size(); ++j) {
         auto& c = p.chunks[j];
@@ -1664,11 +2369,18 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
           if (p.core_cut && is_obstacle(i)) {
             p.seeds[i] = *objects[i].fixed;
           } else {
+            const auto& o = objects[i];
+            if (o.macro && !o.fixed) {
+              demands[i].minimum = macro_slot(o, p.pitch);
+              demands[i].area = footprint(o, p.pitch);
+            }
             members.push_back(i);
           }
         }
-        if (!tile(members, c.box, {site, row}, demands, local, p.seeds, around)) {
-          seed_dense_home(c, objects, {site, row}, p.seeds);
+        if (!tile(members, c.box, {site, row}, demands, local, p.seeds, around, Tile_kind::seeds)) {
+          if (!seed_dense_home(c, objects, {site, row}, p.seeds)) {
+            return {};
+          }
           // A macro shelf can leave disconnected whitespace. Keep the
           // ordinary whole-home start as the control. A density proposal
           // must still change the soft logic starts to test its allocation.
@@ -1681,7 +2393,7 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
               logic.push_back(i);
             }
           }
-          if (logic.size() > 1 && logic.size() < c.objects.size() && !tile(logic, c.box, {site, row}, demands, local, p.seeds, around)) {
+          if (logic.size() > 1 && logic.size() < c.objects.size() && !tile(logic, c.box, {site, row}, demands, local, p.seeds, around, Tile_kind::seeds)) {
             // A failed recursive cut can have written a partial tree.
             for (int i : logic) {
               p.seeds[i] = c.box;
@@ -1695,6 +2407,28 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       apply_chunk_step(p, *edit, objects, {site, row});
     }
     apply_chunk_regions(p, regions, objects, core, {site, row});
+    // Recheck the actual frame, including saved geometry, edited seams
+    // and each side's share of overlaps. A seed is never a waiver of space.
+    for (auto& c : p.chunks) {
+      const auto area = [](const Chunk_box& b) { return (b[2] - b[0]) * (b[3] - b[1]); };
+      const double room = c.region.empty() ? area(c.box) - .5 * c.shared_dbu2
+                                           : std::accumulate(c.region.begin(), c.region.end(), 0., [&](double a, const auto& b) { return a + area(b); });
+      if (room + room * 1e-12 < c.reserved) {
+        return {};
+      }
+      if (predictor.context.starts_with(route_memory_prefix)) {
+        size_t cells = 0, incidences = 0;
+        for (int i : c.objects) {
+          cells += objects[i].cells;
+          incidences += objects[i].pins + objects[i].nets;
+        }
+        const auto bytes = add_bytes(predictor.baseline, p.route_workspace(c.worker_box(), cells, incidences));
+        if (budget && bytes > budget && bytes > c.bytes) {
+          return {};
+        }
+        c.bytes = std::max(c.bytes, bytes);
+      }
+    }
     if (replayed && replay_learned_ports) {
       p.learned_ports_restored = restore_learned_ports(p, *replayed);
     } else if (!replayed && prior_chunk_plan && rules.empty() && copies.empty()) {
@@ -1711,11 +2445,29 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     }
     return p;
   };
+  if (automatic) {
+    auto p = solve(requested, false, nullptr, false, only_saved);
+    if (!p && !only_saved) {
+      throw Chunk_plan_infeasible("fp_plan: insufficient usable area for the assigned densities and padded memories");
+    }
+    return p;
+  }
+  const bool adjustable = requested > 1 && !shape_rank && connectivity && home_edits.empty() && all_edits.empty() && copies.empty()
+                          && (!input || input->select(chunk_guidance_class, design).empty());
   // Two kinds of saved plans tell their homes apart only by their members: the names of their homes or the wires of the
   // planned design decided them. Take the members from the record, the normal checks decide whether it still applies.
   if (input && !single) {
     const auto rec = input->select(chunk_plan_class, design);
     const auto flag = [&](const char* name) { return rec[0]->HasMember(name) && (*rec[0])[name].IsBool() && (*rec[0])[name].GetBool(); };
+    // Recreate a reduced hierarchy at the count that fit. Its fingerprint also checks the original request.
+    if (adjustable && !rec.empty() && !flag("macro_islands") && !flag("core_cut") && (*rec[0]).HasMember("chunks") && (*rec[0])["chunks"].IsArray()) {
+      const auto count = (*rec[0])["chunks"].Size();
+      if (count > 1 && count < unsigned(requested)) {
+        if (auto p = solve(count, false, nullptr, false, true)) {
+          return std::move(*p);
+        }
+      }
+    }
     if (!rec.empty() && (flag("macro_islands") || flag("core_cut")) && rec[0]->HasMember("budget_bytes") && (*rec[0])["budget_bytes"].IsUint64()
         && (*rec[0])["budget_bytes"].GetUint64() == budget && rec[0]->HasMember("chunks") && (*rec[0])["chunks"].IsArray()) {
       Packed saved;
@@ -1753,19 +2505,31 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
         homes.push_back(std::move(ids));
       }
       if (flag("macro_islands")) {
-        if (auto p = solve(true, &saved, false, true)) {
+        if (auto p = solve(requested, true, &saved, false, true)) {
           return std::move(*p);
         }
       } else if (assigned + obstacles.size() == objects.size()) {
-        if (auto p = solve(false, nullptr, false, true, homes.size(), &homes)) {
+        if (auto p = solve(requested, false, nullptr, false, true, homes.size(), &homes)) {
           return std::move(*p);
         }
       }
     }
   }
   const bool cut_first = !single && !obstacles.empty() && obstacles.size() < objects.size();
+  // With no repeated hierarchy, use the same load-bounded net cuts for
+  // movable memories. They travel with their logic through each cut.
+  if (!only_saved && split && !select_family && obstacles.empty() && macro_area > 0 && connectivity && (requested || auto_scopes || pack_scopes)
+      && home_edits.empty()) {
+    const auto need = memory_split ? 1 + (whole - predictor.baseline - 1) / capacity : 1;
+    const int homes = std::max(requested, int(std::min<uint64_t>(need, colors)));
+    if (auto cut = homes > 1 ? solve(requested, false, nullptr, false, false, homes) : std::nullopt;
+        cut && cut->chunks.size() == size_t(homes)
+        && (!budget || std::ranges::all_of(cut->chunks, [&](const auto& c) { return c.bytes <= budget || c.objects.size() == 1; }))) {
+      return std::move(*cut);
+    }
+  }
   // A plan that was made while its macros could still move keeps its homes after the macros are fixed.
-  if (auto p = solve(false, nullptr, false, only_saved || (cut_first && !select_family))) {
+  if (auto p = solve(requested, false, nullptr, false, only_saved || (cut_first && !select_family))) {
     return std::move(*p);
   }
   if (only_saved) {
@@ -1779,10 +2543,10 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
     // Colors are indivisible and the macros join late, so the fewest homes that the memory allows can still leave one over
     // its target. Ask for more then, and settle for the first plan when that does not help.
     const int movable = objects.size() - obstacles.size();
-    const int least = std::max(std::max(2, target_homes), budget && capacity ? int(std::min<uint64_t>(movable, bytes / capacity + 1)) : 0);
+    const int least = std::max(std::max(2, requested), budget && capacity ? int(std::min<uint64_t>(movable, bytes / capacity + 1)) : 0);
     std::optional<Chunk_plan> first;
     for (int homes = least; homes <= 2 * least; ++homes) {
-      auto p = solve(false, nullptr, false, false, homes);
+      auto p = solve(requested, false, nullptr, false, false, homes);
       if (p && (!budget || std::ranges::all_of(p->chunks, [&](const auto& c) {
             return c.bytes <= budget || c.objects.size() - std::ranges::count_if(c.objects, is_obstacle) <= 1;
           }))) {
@@ -1796,16 +2560,69 @@ std::optional<Chunk_plan> Chunk_model::plan_with(Chunk_box core, double site, do
       return std::move(*first);
     }
   } else if (!single) {
-    if (auto fine = solve(true, nullptr, true)) {
+    // One more cut can divide a narrow strip across its long axis. Fewer
+    // homes can also remove a stranded sliver. Never relax a worker budget,
+    // split a color or change the topology of an authored plan to get there.
+    const auto fits_budget = [&](const Chunk_plan& p) { return !budget || std::ranges::all_of(p.chunks, [&](const auto& c) { return c.bytes <= budget; }); };
+    if (adjustable) {
+      for (int homes : {requested + 1, requested - 1}) {
+        if (homes < 2 || homes > colors) {
+          continue;
+        }
+        if (auto alt = solve(requested, false, nullptr, false, false, homes); alt && fits_budget(*alt)) {
+          return std::move(*alt);
+        }
+      }
+    }
+    std::optional<Chunk_plan> one_home;
+    if (auto fine = solve(requested, true, nullptr, true)) {
       auto packed = pack_islands(*fine, objects);
-      if (auto p = solve(true, &packed)) {
-        return std::move(*p);
+      if (auto p = solve(requested, true, &packed)) {
+        if (!adjustable || p->chunks.size() > 1) {
+          return std::move(*p);
+        }
+        if (fits_budget(*p)) {
+          one_home = std::move(p);
+        }
+      }
+    }
+    if (adjustable) {
+      // Snapping cuts and fitting whole colors makes feasibility nonmonotonic. Sample
+      // smaller counts, then check the last interval from the top. This bounds the
+      // extra work to O(sqrt(requested)) cuts before accepting a single home.
+      const auto retry = [&](int count) -> std::optional<Chunk_plan> {
+        if (auto p = solve(count, false); p && p->chunks.size() == size_t(count) && fits_budget(*p)) {
+          return p;
+        }
+        if (count < requested - 1) {
+          if (auto p = solve(requested, false, nullptr, false, false, count); p && fits_budget(*p)) {
+            return p;
+          }
+        }
+        return {};
+      };
+      const int stride = std::ceil(std::sqrt(requested));
+      for (int high = requested; high > 2;) {
+        const int low = std::max(2, high - stride);
+        if (auto coarse = retry(low)) {
+          for (int count = high - 1; count > low; --count) {
+            if (auto finer = retry(count)) {
+              return std::move(*finer);
+            }
+          }
+          return std::move(*coarse);
+        }
+        high = low;
+      }
+      if (one_home) {
+        return std::move(*one_home);
       }
     }
   }
   std::ostringstream reason;
-  reason << "fp_plan: no rectangular cut can accommodate the color and fixed macro footprints inside " << core[0] << ',' << core[1] << ".." << core[2] << ','
-         << core[3] << " DBU";
+  reason << "fp_plan: no rectangular cut can accommodate the assigned color densities and padded macros with a maximum chunk aspect of "
+         << (flop_span_dbu > 0 ? Chunk_shape::adaptive_max_aspect : Chunk_shape{}.max_aspect) << ":1 inside " << core[0] << ',' << core[1] << ".." << core[2]
+         << ',' << core[3] << " DBU";
   size_t shown = 0;
   for (const auto& o : objects) {
     if (shown++ == 32) {
@@ -1839,6 +2656,45 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
       .AddMember("schema_version", 1, a)
       .AddMember("budget_bytes", p.budget, a)
       .AddMember("input_key", p.input_key, a);
+  if (!p.fine_tiles.empty()) {
+    d.AddMember("congested_merges", p.congested_merges, a)
+        .AddMember("contact_extensions", p.contact_extensions, a)
+        .AddMember("congested_boundaries", p.congested_boundaries, a)
+        .AddMember("initial_contact_pressure", p.initial_contact_pressure, a)
+        .AddMember("final_contact_pressure", p.final_contact_pressure, a);
+    if (!p.tile_trials.empty()) {
+      rapidjson::Value trials(rapidjson::kArrayType);
+      for (const auto& t : p.tile_trials) {
+        rapidjson::Value stats(rapidjson::kObjectType);
+        using Order = Chunk_plan::Merge_order;
+        const auto* order = t.order == Order::matching ? "matching" : t.order == Order::crossings ? "crossings" : "compact";
+        stats.AddMember("chunks", t.homes, a)
+            .AddMember("peak_cells", t.peak_cells, a)
+            .AddMember("merge_order", rapidjson::StringRef(order), a)
+            .AddMember("weighted_pins", t.terminals, a)
+            .AddMember("minimum_crossings", t.terminals / 2, a)
+            .AddMember("estimated_crossings", t.estimated_crossings(), a)
+            .AddMember("peak_pressure", t.peak_pressure, a)
+            .AddMember("preferred_pressure", t.preferred_pressure(), a)
+            .AddMember("score", t.score, a);
+        trials.PushBack(stats, a);
+      }
+      d.AddMember("tile_trials", trials, a);
+    }
+    rapidjson::Value fine(rapidjson::kArrayType);
+    for (const auto& t : p.fine_tiles) {
+      rapidjson::Value entry(rapidjson::kObjectType), pieces(rapidjson::kArrayType), members(rapidjson::kArrayType);
+      for (const auto& b : t.pieces) {
+        pieces.PushBack(box(b), a);
+      }
+      for (int i : t.members) {
+        members.PushBack(str(objects[i].id), a);
+      }
+      entry.AddMember("chunk", p.home[t.members.front()], a).AddMember("pieces_dbu", pieces, a).AddMember("members", members, a);
+      fine.PushBack(entry, a);
+    }
+    d.AddMember("fine_tiles", fine, a).AddMember("fine_overlap_dbu2", p.fine_overlap, a).AddMember("global_overlap_dbu2", p.selected_overlap, a);
+  }
   if (!p.predictor.context.empty()) {
     rapidjson::Value mem(rapidjson::kObjectType), feature(rapidjson::kArrayType), rate(rapidjson::kArrayType), maxima(rapidjson::kArrayType);
     for (unsigned j = 0; j < 4; ++j) {
@@ -2046,12 +2902,16 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
   rapidjson::Value chunks(rapidjson::kArrayType);
   for (const auto& c : p.chunks) {
     rapidjson::Value v(rapidjson::kObjectType), members(rapidjson::kArrayType);
-    double cells = 0, macros = 0;
+    double cells = 0, macros = 0, logic_reserved = 0;
     unsigned fixed_macros = 0;
     std::set<std::string> scopes;
     for (int i : c.objects) {
       const auto& o = objects[i];
-      (o.macro ? macros : cells) += o.area;
+      const double space = footprint(o, p.pitch);
+      (o.macro ? macros : cells) += space;
+      if (!o.macro) {
+        logic_reserved += o.area / p.density[i];
+      }
       fixed_macros += o.macro && o.fixed.has_value();
       if (!o.instance.empty()) {
         scopes.insert(o.instance);
@@ -2064,9 +2924,20 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
           .AddMember("area_dbu2", o.area, a)
           .AddMember("density", p.density[i], a)
           .AddMember("density_source", str(p.density_source[i]), a)
-          .AddMember("reserved_dbu2", o.area / p.density[i], a);
+          .AddMember("reserved_dbu2", space / p.density[i], a);
+      if (!p.global_footprints.empty()) {
+        m.AddMember("global_footprint_dbu", box(p.global_footprints[i]), a);
+      }
       if (o.macro) {
         m.AddMember("footprint_dbu", box(o.macro_footprint(p.seeds[i])), a);
+        if (o.worker_halo[0] || o.worker_halo[1]) {
+          rapidjson::Value halo(rapidjson::kArrayType);
+          halo.PushBack(o.worker_halo[0], a).PushBack(o.worker_halo[1], a);
+          m.AddMember("worker_halo_dbu", halo, a);
+        }
+        if (!o.color_id.empty()) {
+          m.AddMember("color_id", str(o.color_id), a);
+        }
       }
       if (p.core_cut && obstacle(o)) {
         m.AddMember("obstacle", true, a);
@@ -2089,7 +2960,10 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
     if (fixed_macros) {
       v.AddMember("fixed_macros", fixed_macros, a);
     }
-    const double usable = (c.box[2] - c.box[0]) * (c.box[3] - c.box[1]) - .5 * c.shared_dbu2 - macros;
+    const auto area = [](const Chunk_box& b) { return (b[2] - b[0]) * (b[3] - b[1]); };
+    const double usable = (c.region.empty() ? area(c.box) - .5 * c.shared_dbu2
+                                            : std::accumulate(c.region.begin(), c.region.end(), 0., [&](double s, const auto& b) { return s + area(b); }))
+                          - macros;
     rapidjson::Value ports(rapidjson::kArrayType);
     for (const auto& port : c.ports) {
       rapidjson::Value contact(rapidjson::kObjectType), xy(rapidjson::kArrayType);
@@ -2153,6 +3027,9 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
         .AddMember("target_aspect", c.target_aspect, a)
         .AddMember("box_dbu", box(c.box), a)
         .AddMember("density", c.density, a)
+        // The authored target can differ from the reservation-weighted
+        // density of the colors when an individual color overrides it.
+        .AddMember("logic_density", logic_reserved > 0 ? cells / logic_reserved : 0., a)
         .AddMember("density_source", str(c.target_source), a)
         .AddMember("reserved_dbu2", c.reserved, a)
         .AddMember("estimated_bytes", c.bytes, a)

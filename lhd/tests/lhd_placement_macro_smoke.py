@@ -73,6 +73,16 @@ def run(name,extra=(),success=True,unset=()):
 def check_chunk_stages():
     import urllib.request
     exe = str(Path('lhd/lhd').resolve())
+    # The four directly chained memories belong to one color. Share the
+    # write enable with just one of two more colors to exercise partial updates.
+    staged_source = root / 'stages.v'
+    staged_source.write_text(source.read_text().replace(
+        'module top(input clk,we,', 'module top(input clk,we,input [15:0] x,y,output reg [15:0] count,acc,'
+    ).replace(' bank u0(', ''' always @(posedge clk) begin
+   count <= count + x;
+   acc <= acc ^ y ^ {16{we}};
+ end
+ bank u0('''))
     work = root / 'chunk_stages'
     tech = f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}'
     options = ['--top', 'top',
@@ -82,7 +92,7 @@ def check_chunk_stages():
                '--set', 'synth.place.density=0.5', '--set', 'synth.place.halo_tracks=0.5',
                '--set', 'synth.place.iterations=10',
                '--set', 'synth.place.chunk.require_fit=false', '-q']
-    subprocess.run([exe, 'synth', 'chunk', 'plan', str(source), '--workdir', str(work),
+    subprocess.run([exe, 'synth', 'chunk', 'plan', str(staged_source), '--workdir', str(work),
                     '--set', 'lhd.ram_budget_gb=0.0000390625', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
     directory = work / 'synth/place'
     frame = (directory / 'chunk-plan.def').read_text()
@@ -727,13 +737,134 @@ def check_macro_seed():
     # Multiple homes force routing-track snapping at chunk edges. Every candidate must
     # consume the same accepted boxes, members and cut-net contacts.
     args[args.index('synth.place.fp=centroid')] = 'synth.place.fp=chunks'
-    args += ['--set', 'lhd.ram_budget_gb=0.000078125', '--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
+    args += ['--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
     homes = []
     for method in ('free', 'color-quadratic', 'hierarchy-spread'):
-        physical = synth(root / ('chunks-' + method), '--set', 'synth.place.final=false', '--set', 'synth.place.macro.seed_method=' + method)
+        physical = synth(root / ('chunks-' + method), '--set', 'synth.place.final=false', '--set', 'synth.place.macro.seed_method=' + method,
+                         '--set', 'lhd.ram_budget_gb=0.000078125')
         plan, = json.loads((physical / 'fp_chunks.json').read_text())
         homes.append(plan['chunks'])
     assert len(homes[0]) > 1 and homes[0] == homes[1] == homes[2]
+    # The adaptive macro-only stop must expose the same fixed coordinates
+    # as the assembled pose, without leaking provisional cell locations.
+    tied = root / 'tied.v'
+    tied.write_text(design.read_text().replace('.A(a)', ".A({a[2:1],1'b0})"))
+    adaptive = synth(root / 'adaptive', '--set', 'synth.place.final=false',
+                     '--set', 'synth.place.chunk.target=1', '--set', 'synth.place.chunk.run=frames', args=[str(tied), *args[1:]])
+    plan, = json.loads((adaptive / 'fp_chunks.json').read_text())
+    assert len(plan['chunks']) == 1 and plan['fine_tiles']
+    assert plan['memory_prediction']['context'].startswith('route-flow-')
+    # Exporting one packet stops before routing and cannot train a routed peak.
+    assert not (adaptive.parent.parent / 'place_memory.json').exists()
+    assert all(m['id'] != '__ties' for m in plan['chunks'][0]['members'])
+    frame = (adaptive / 'out.def').read_text()
+    assert '__place_tielo_' in frame
+    fixed = memories(adaptive / 'fixed.def')
+    assert len(fixed) == 4 and fixed == dict(re.findall(pattern.replace('FIXED', 'PLACED'), frame, re.M))
+    assert re.search(r'^COMPONENTS 4 ;', (adaptive / 'fixed.def').read_text(), re.M)
+    assert not json.loads((adaptive / 'qor.json').read_text())['cells_legalized']
+    # Local final placement uses the mapped connectivity and the exact
+    # macro frame. It must not run the partitioner or macro placer again.
+    local = ['--set', 'synth.place.chunk.run=local', '--until', 'global_router']
+    synth(root / 'missing-frame', *local, success=False)
+    worker_args = [x.replace('synth.place.legroute=false', 'synth.place.legroute=true') for x in args[1:]]
+    packet = adaptive / 'workers/0'
+    assert memories(packet / 'fixed.def') == fixed
+    worker = synth(root / 'worker', *local, '--set', f'synth.input_mapped_def={packet / "out.def"}',
+                   '--set', f'synth.place.floorplan={packet / "fixed.def"}', '--set', f'synth.place.start_map={packet / "seed.tsv"}',
+                   args=[str(tied), *worker_args])
+    assert memories(worker / 'out.def') == fixed
+    assert not (worker / 'fp_chunks.json').exists() and not (worker / 'macro').exists()
+    assert json.loads((worker / 'qor.json').read_text())['legroute']['signals'] > 0
+    split = synth(root / 'worker-frames', '--set', 'synth.place.final=false',
+                  '--set', 'synth.place.chunk.target=2', '--set', 'synth.place.chunk.run=frames', args=[str(tied), *args[1:]])
+    pieces, = json.loads((split / 'fp_chunks.json').read_text())
+    assert len(pieces['chunks']) == 2
+    assert pieces['memory_prediction']['context'].startswith('route-flow-')
+    assert pieces['memory_prediction']['whole_design_bytes'] > max(c['estimated_bytes'] for c in pieces['chunks'])
+    packets = [split / 'workers' / str(i) for i in range(2)]
+    def instances(path):
+        body = (path / 'out.def').read_text().split('END COMPONENTS')[0]
+        return set(re.findall(r'^- (\S+) ', body, re.M))
+    a, b = map(instances, packets)
+    assert a and b and a.isdisjoint(b) and a | b == instances(split)
+    assert {name: pose for p in packets for name, pose in memories(p / 'fixed.def').items()} == memories(split / 'fixed.def')
+    interfaces = {}
+    pins = {}
+    worker_area = 0
+    for i, p in enumerate(packets):
+        rows = (p / 'ports.tsv').read_text().splitlines()[1:]
+        assert rows
+        for row in rows:
+            net, _, pin, direction, x, y, clock_net = row.split('\t')
+            pins.setdefault(pin, []).append((str(i), direction, x, y))
+            interfaces.setdefault(net, []).append((direction, x, y))
+            assert f'( PIN {pin} )' in (p / 'out.def').read_text()
+        routed = synth(root / f'local-{i}', *local, '--set', f'synth.input_mapped_def={p / "out.def"}',
+                       '--set', f'synth.place.floorplan={p / "fixed.def"}', '--set', f'synth.place.start_map={p / "seed.tsv"}',
+                       args=[str(tied), *worker_args])
+        assert memories(routed / 'out.def') == memories(p / 'fixed.def')
+        local_qor = json.loads((routed / 'qor.json').read_text())
+        assert local_qor['legroute']['signals'] > 0
+        worker_area += local_qor['core_area_um2']
+    assert abs(worker_area - json.loads((split / 'qor.json').read_text())['core_area_um2']) < 1e-8
+    assert any({d for d, _, _ in taps} == {'INPUT', 'OUTPUT'} and len({(x, y) for _, x, y in taps}) == 1
+               for taps in interfaces.values())
+    links = (split / 'workers/connections.tsv').read_text().splitlines()[1:]
+    assert links
+    for row in links:
+        pin, src, dst, x, y, layer = row.split('\t')
+        assert layer and sorted(pins.pop(pin)) == sorted([(src, 'OUTPUT', x, y), (dst, 'INPUT', x, y)])
+    assert all(len(owners) == 1 for owners in pins.values())
+    chip = root / 'connected'
+    timed_library = root / 'worker.lib'
+    timed_library.write_text(library.read_text().replace('timing_type: rising_edge; }', '''timing_type: rising_edge;
+        cell_rise(scalar) { values("0.08"); } cell_fall(scalar) { values("0.08"); }
+        rise_transition(scalar) { values("0.04"); } fall_transition(scalar) { values("0.04"); } }'''))
+    joined = subprocess.run(['lhd/lhd', 'synth', 'chunk', 'route', '--workdir', str(split.parent.parent),
+                             '--output', str(chip), '--until', 'global_router', '--set', f'synth.liberty={timed_library}',
+                             '--set', 'synth.place.iterations=10', '--set', 'synth.place.final.iterations=10',
+                             '--set', 'synth.place.resynth=false', '--set', 'synth.place.wl_resynth=false'],
+                            capture_output=True, timeout=25)
+    assert joined.returncode == 0, (joined.stdout, joined.stderr)
+    summary = json.loads((chip / 'summary.json').read_text())
+    coverage = summary['connected_timing']
+    joined_units = json.loads((chip / 'check/timing.json').read_text())['time_unit']
+    assert joined_units == json.loads((chip / '0/work/synth/timing.json').read_text())['time_unit']
+    memory = summary['routing_memory']
+    assert memory['unpartitioned_estimate_bytes'] == pieces['memory_prediction']['whole_design_bytes']
+    assert memory['largest_worker_estimate_bytes'] == max(c['estimated_bytes'] for c in pieces['chunks'])
+    peaks = memory['process_peak_rss_bytes']
+    assert set(peaks) == {'0/signals', '1/signals', '0/global_router', '1/global_router', 'chip', 'check'}
+    assert memory['all_stages_measured'] and min(peaks.values()) > 0
+    assert max(peaks.values()) == memory['largest_measured_rss_bytes'] == peaks[memory['largest_measured_stage']]
+    assert coverage['crossings'] == coverage['paired'] == len(links)
+    # Clock routes may already exist at GR. Signal guides cannot prove
+    # that the contacts are physically connected across every worker.
+    assert coverage['crossing_nets_checked'] == coverage['crossing_open_nets'] == 0
+    for i in range(2):
+        local_rc = chip / str(i) / 'work/synth/place/worker.rc'
+        assert 'virtual_buffers' not in json.loads(local_rc.read_text())
+        timed, = json.loads((chip / str(i) / 'work/synth/timing.json').read_text())['designs']
+        assert summary['chunks'][i]['cells'] == timed['cells']
+        assert summary['chunks'][i]['area_um2'] == timed['area']
+        physical = json.loads((chip / str(i) / 'global_router.json').read_text())['qor']['place']
+        assert summary['chunks'][i]['cell_area_um2'] == physical['global_route']['cell_area_um2']
+        assert summary['chunks'][i]['cell_density'] == physical['global_route']['cell_density']
+    available = sum(c['core_area_um2'] - c['macro_reserved_area_um2'] for c in summary['chunks'])
+    assert abs(available - summary['cell_available_area_um2']) < 1e-8
+    assert abs(summary['cell_density'] - sum(c['cell_area_um2'] for c in summary['chunks']) / available) < 1e-10
+    assert coverage['estimated_links'] == coverage['unclocked_flops'] == 0
+    assert 'ROW ' in (chip / 'chip/crossings.def').read_text()
+    assert (chip / 'chip/crossings.def').read_bytes() == (chip / 'check/crossings.def').read_bytes()
+    standalone = synth(root / 'standalone', '--set', 'synth.place.chunk.run=export', '--set', 'synth.place.macro=none',
+                       '--set', 'synth.place.chunk.adaptive_aspect=true', '--set', 'synth.place.chunk.target=1',
+                       args=[str(tied), *args[1:]])
+    exported, = json.loads((standalone / 'fp_chunks.json').read_text())
+    assert plan['communication']['fixed_contacts'] == exported['communication']['fixed_contacts']
+    assert plan['fine_tiles'] == exported['fine_tiles']
+    assert plan['chunks'][0]['members'] == exported['chunks'][0]['members']
+
 
 
 def check_macro_backoff():

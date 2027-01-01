@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -110,6 +111,8 @@ public:
   };
 
   explicit Physical_ranker(Options options);
+  // For subsequent bindings, including independent search lanes made with twin().
+  void set_evaluation_threads(unsigned threads) { options_.engine.threads = threads; }
   void propagate_clocks() {
     if (!options_.propagate_clocks) {
       options_.propagate_clocks = true;
@@ -133,11 +136,23 @@ public:
   // Trace the actual limiting setup view after the last SI round.
   void trace_worst_setup() { trace_worst_setup_ = true; }
 
+  // The selected buffer strengths, loads and RC are borrowed only until
+  // evaluate returns. Parent indices increase toward the source. The last
+  // load belongs to the source and remaining inputs are the original sinks.
+  struct Route_tree {
+    std::string_view driver;
+    std::span<const std::string> sinks, masters;
+    std::span<const uint32_t> parent;
+    std::span<const float> wire_ps, load_ff;
+  };
+  // No plan uses the generic virtual model. An explicit, empty plan drives every sink directly.
+  using Route_plan = std::optional<std::span<const Route_tree>>;
+
   // The detailed evaluation: everything `rank` does, then true requirements, hold, the electrical limits, and the
   // per-pin arrival, required, slack, hold slack, slew, load and capacitance (`Feedback::dense`), the worst path and
   // the totals, as OpenTimer's detailed physical evaluation returns them.
   [[nodiscard]] livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
-                                                  const std::set<std::string>& cuts);
+                                                  const std::set<std::string>& cuts, Route_plan plan = {});
 
   // The same evaluation of a graph that is bound anew, with wires that the caller solved: `fill` gives the capacitance of each net and the
   // delay and slew of each sink, which are zero before. For a search that times one layout after the other, knows which nets did not
@@ -190,6 +205,7 @@ public:
   // (Engine::hold_port_origin), else every input port of the cone. Empty for an unknown label or an empty cone.
   [[nodiscard]] std::vector<std::vector<std::string>> hold_starts(std::span<const std::string> endpoints, unsigned depth = 8);
   void evaluate_edits() { engine_->evaluate_edits(); }
+  [[nodiscard]] std::shared_ptr<const Critical_targets> rank_targets(const Critical_target_policy& policy);
   [[nodiscard]] const Engine* engine() const { return engine_.get(); }
   [[nodiscard]] const Bound_graph* bound() const { return bound_.get(); }
   // The binding is current for `graph`: the next rank() or evaluate() on it does not bind again (lhd flow steps: a
@@ -215,7 +231,9 @@ private:
   };
 
   static std::unique_ptr<Physical_ranker> read_checkpoint(std::string_view bytes, const Timing_model& model);
-  void prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc, const std::set<std::string>& cuts);
+  void prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc, const std::set<std::string>& cuts,
+               Route_plan plan = {});
+  void install_plan(Wire_model& wire, std::span<const Route_tree> trees) const;
   void bind(const std::shared_ptr<hhds::Graph>& graph);
   uint64_t binding_epoch(const hhds::Graph& graph) const;
   void build_engine(const std::set<std::string>& cuts, const physical::Parasitics& rc);
@@ -225,7 +243,7 @@ private:
   void remap(const physical::Parasitics& rc);
   uint32_t resolve_label(const Pin_label& label) const;
   Wire_model ideal_wires() const;
-  Wire_model wire_model(const physical::Parasitics& rc);
+  Wire_model wire_model(const physical::Parasitics& rc, Route_plan plan);
   void set_wires(Wire_model wire);
   // engine_->evaluate(), the rounds of set_si, and what trace_worst_setup() asked for.
   void evaluate_engine();

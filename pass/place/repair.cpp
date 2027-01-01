@@ -29,6 +29,7 @@
 #include "buffer_rounds.hpp"
 #include "chunk_legalize.hpp"
 #include "clock_model.hpp"
+#include "color_density.hpp"
 #include "core/debug_env.hpp"
 #include "core/diag.hpp"
 #include "custom_cells.hpp"
@@ -40,10 +41,12 @@
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/liberty/timing_model.hpp"
 #include "pass/partition/flatten.hpp"
+#include "pass/place/pcrs/clock_gate.hpp"
 #include "pass/route/route_tech.hpp"
 #include "pass/timing/window.hpp"
 #include "path_mover.hpp"
 #include "placement_technology.hpp"
+#include "power_grid.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -169,7 +172,7 @@ Special_pins scan_special_pins(const liberty::Cell_library& library, bool protec
   return special;
 }
 std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cells, const Special_pins& special, bool protect_reset,
-                                        const std::string& control_ports, const Timing_feedback* timing) {
+                                        const std::string& control_ports, const Timing_feedback* timing, const std::set<std::string>& sampled_enables) {
   std::set<std::string> protected_names;
   // Protection is keyed by instance name, but control trees pass through unnamed wiring nodes. Every unnamed node
   // keyed as "" made one shared entry: once any control tree crossed an unnamed node, every buffer driven by ANY
@@ -210,6 +213,11 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
     const bool wiring = !n.get_subnode_io() && op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory;
     if (b || wiring) {
       for (auto sink : n.inp_sorted_pins()) {
+        // Only stop this walk at the proven enable input. A separate clock
+        // or reset use of the same source still protects its entire tree.
+        if (!sampled_enables.empty() && sampled_enables.contains(physical_label(sink))) {
+          continue;
+        }
         for (auto upstream : sink.get_driver_pins()) {
           self(self, upstream);
         }
@@ -1657,6 +1665,9 @@ std::vector<Edit> final_buffer_candidates(const Result& state, const Inventory& 
 }
 
 std::vector<std::string_view> retention_failures(const Timing_feedback& before, const Timing_feedback& after) {
+  if (before.lost_clock(after)) {
+    return {"clock_coverage"};
+  }
   constexpr double epsilon = 1e-6;
   const auto not_worse = [&](auto a, auto b) { return !a || (b && *b + epsilon >= *a); };
   std::vector<std::string_view> failures;
@@ -1682,7 +1693,7 @@ std::vector<std::string_view> retention_failures(const Timing_feedback& before, 
       const double loss = std::min(0.0, *before.hold_wns) - std::min(0.0, *after.hold_wns);
       traded = loss * before.time_unit_ps <= kHoldTrade * before.critical_path_ps() && (*after.wns - *before.wns) >= 4 * loss;
     }
-    if (!traded) {
+    if (!traded && !before.trades_hold_for_gain(after)) {
       failures.emplace_back("hold_wns");
     }
   }
@@ -2071,10 +2082,72 @@ static void keep_moves_home(const Result& placed, const Options& options, Legrou
   };
 }
 
+void Staged_poses::publish() {
+  for (auto& [node, place] : poses) {
+    node.attr(attrs::place).set(place);
+  }
+  poses.clear();
+}
+
+template <class Keep>
+static size_t try_spread(Result& placed, const Options& options, const Clock_chunk_homes& homes, std::span<const Cell_move> moves, Keep keep,
+                         Staged_poses* pending = nullptr) {
+  // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
+  // clock endpoint are fixed in the planning frame. Recompute RC and STA before scoring the new splits.
+  // Index only proposed cells. The graph's component order can change
+  // during buffer insertion and does not necessarily match the frame.
+  absl::flat_hash_map<std::string_view, Node> nodes;
+  for (const auto& move : moves) {
+    nodes.try_emplace(placed.floorplan.components.at(move.component).name.view());
+  }
+  for (auto node : placed.graph->body().nodes()) {
+    if (auto it = nodes.find(node.get_name()); it != nodes.end()) {
+      it->second = node;
+    }
+  }
+  auto next = placed;
+  size_t applied = 0;
+  for (const auto& move : moves) {
+    auto& cell = next.floorplan.components.at(move.component);
+    auto& location = cell.place;
+    if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
+      throw std::logic_error("global-route repair proposed moving a fixed cell");
+    }
+    if (!homes.regions.empty() && !fits_repair_home(homes, nodes.at(cell.name.view()), cell, next, options, move.x, move.y)) {
+      continue;
+    }
+    location.x = move.x;
+    location.y = move.y;
+    ++applied;
+  }
+  if (!applied) {
+    return 0;
+  }
+  next.cells_legal = false;
+  refresh_changed_parasitics(next, placed.floorplan, options);
+  if (!keep(next)) {
+    return 0;
+  }
+  // The graph keeps each cell's pose like the other late edits do: the accepted moves go back to their nodes.
+  for (const auto& move : moves) {
+    const auto& c = next.floorplan.components.at(move.component);
+    auto node = nodes.at(c.name.view());
+    if (!node.is_invalid() && c.place != placed.floorplan.components.at(move.component).place) {
+      if (pending) {
+        pending->poses.emplace_back(node, c.place);
+      } else {
+        node.attr(attrs::place).set(c.place);
+      }
+    }
+  }
+  placed = std::move(next);
+  return applied;
+}
+
 // Both the clocked plan and the realized frame can overfill a tile. Use
 // the same placement feedback and accept only measured improvements.
 template <class Measure>
-static size_t spread_congested_tiles(Result& placed, const Options& options, Legroute_plan_report& report, Measure measure) {
+static size_t spread_congested_tiles(Result& placed, const Options& options, Legroute_plan_report& report, Measure measure, Staged_poses* pending = nullptr) {
   size_t moves = 0;
   const Clock_chunk_homes homes(report.repairs.empty() ? nullptr : repair_plan(placed, options));
   const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
@@ -2085,43 +2158,20 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
     if (report.hard_pin_full_gcells) {
       break;
     }
-    // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
-    // clock endpoint are fixed in the planning frame. Recompute RC and STA before scoring the new splits.
-    // Index only proposed cells. The graph's component order can change
-    // during buffer insertion and does not necessarily match the frame.
-    absl::flat_hash_map<std::string_view, Node> nodes;
-    for (const auto& move : report.repairs) {
-      nodes.try_emplace(placed.floorplan.components.at(move.component).name.view());
-    }
-    for (auto node : placed.graph->body().nodes()) {
-      if (auto it = nodes.find(node.get_name()); it != nodes.end()) {
-        it->second = node;
-      }
-    }
-    auto next = placed;
-    size_t applied = 0;
-    for (const auto& move : report.repairs) {
-      auto& cell = next.floorplan.components.at(move.component);
-      auto& location = cell.place;
-      if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
-        throw std::logic_error("global-route repair proposed moving a fixed cell");
-      }
-      if (!homes.regions.empty() && !fits_repair_home(homes, nodes.at(cell.name.view()), cell, next, options, move.x, move.y)) {
-        continue;
-      }
-      location.x = move.x;
-      location.y = move.y;
-      ++applied;
-    }
-    if (!applied) {
-      break;
-    }
-    next.cells_legal = false;
-    refresh_changed_parasitics(next, placed.floorplan, options);
     Legroute_plan_report trial;
-    auto accept = measure(next, trial);
-    if (std::pair(trial.unrouted, trial.overflow_tracks) > std::pair(report.unrouted, report.overflow_tracks) || trial.hard_pin_full_gcells
-        || local_shortage(trial) >= local_shortage(report)) {
+    const size_t applied = try_spread(
+        placed, options, homes, report.repairs,
+        [&](const Result& next) {
+          auto accept = measure(next, trial);
+          if (std::pair(trial.unrouted, trial.overflow_tracks) > std::pair(report.unrouted, report.overflow_tracks) || trial.hard_pin_full_gcells
+              || local_shortage(trial) >= local_shortage(report)) {
+            return false;
+          }
+          accept();
+          return true;
+        },
+        pending);
+    if (!applied) {
       break;
     }
     diag::outcome("synth.gr", "gr-local-spread", "time")
@@ -2129,23 +2179,13 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
              local_shortage(trial))
         .emit();
     moves += applied;
-    // The graph keeps each cell's pose like the other late edits do: the accepted moves go back to their nodes.
-    for (const auto& move : report.repairs) {
-      const auto& c = next.floorplan.components.at(move.component);
-      auto node = nodes.at(c.name.view());
-      if (!node.is_invalid() && c.place != placed.floorplan.components.at(move.component).place) {
-        node.attr(attrs::place).set(c.place);
-      }
-    }
-    placed = std::move(next);
     report = std::move(trial);
-    accept();
   }
   return moves;
 }
 
 gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate,
-                                     Legroute_plan_report& report) {
+                                     Legroute_plan_report& report, Staged_poses* pending) {
   auto guides = options;
   guides.legroute_options.repair_moves = options.legroute_repair_passes ? options.legroute_repair_moves : 0;
   guides.legroute_options.repair_reach = options.legroute_repair_reach;
@@ -2154,18 +2194,22 @@ gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, con
   keep_moves_home(placed, options, guides.legroute_options);
   auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
   guides.legroute_options.open_margins = hints.open_margins;
-  spread_congested_tiles(placed, guides, report, [&](const Result& next, Legroute_plan_report& trial) {
-    auto candidate = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
-    return [&hints, next_hints = std::move(candidate)]() mutable { hints = std::move(next_hints); };
-  });
+  spread_congested_tiles(
+      placed, guides, report,
+      [&](const Result& next, Legroute_plan_report& trial) {
+        auto candidate = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
+        return [&hints, next_hints = std::move(candidate)]() mutable { hints = std::move(next_hints); };
+      },
+      pending);
   return hints;
 }
 
-Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves) {
+Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves, const Timing_feedback* timing) {
   auto check = options;
   // GCell proposals are wishes. Only the pre-legal handoff can accept them.
   const bool can_move = !placed.cells_legal && placed.graph && placed.parasitics && options.legroute_repair_passes;
   check.legroute_options.repair_moves = can_move ? options.legroute_repair_moves : 0;
+  check.legroute_options.repair_timing = can_move ? timing : nullptr;
   check.legroute_options.repair_reach = options.legroute_repair_reach;
   check.legroute_options.extend_repair = options.channel_refine;
   keep_moves_home(placed, options, check.legroute_options);
@@ -2242,6 +2286,32 @@ static auto owner_limits(const Options& options, hhds::Graph& graph) {
     }
   }
   return limits;
+}
+
+static bool protect_reset_tree(const Options& options) { return options.reset_after_gr || !pcrs_active(options); }
+
+// A flop sampling an enable on the opposite edge launches a timed data
+// path to the gate. Use the same phase proof as PCRS when reserving and
+// realizing repeaters. Leave the two clock arms and latch forks intact.
+static std::set<std::string> repeater_controls(const Options& options, hhds::Graph& graph, const Inventory& cells, const physical::Floorplan* frame,
+                                               Legroute_options::Buffer_drive* drive = nullptr) {
+  const auto& tech = options.technology();
+  const bool protect_reset = protect_reset_tree(options);
+  std::set<std::string> enables;
+  if (frame && !frame->nets.empty() && options.plan_global_buffers && options.control_ports.empty() && !tech.cells.dffs.empty()) {
+    std::set<std::string> sources;
+    const auto clocks = prects_networks(tech.lef, *frame, prects_library(tech.cells)).clock_nets;
+    for (const auto& gate : pcrs::discrete_gate_paths(*frame, tech.cells, clocks).gates) {
+      if (gate.edge_triggered_enable) {
+        enables.emplace(gate.instance + ":" + gate.control_pin);
+        sources.emplace(gate.latch);
+      }
+    }
+    if (drive && !sources.empty()) {
+      drive->sampled_enable_drivers = std::make_shared<const std::set<std::string>>(std::move(sources));
+    }
+  }
+  return protected_buffers(graph, cells, scan_special_pins(tech.cells, protect_reset), protect_reset, options.control_ports, nullptr, enables);
 }
 
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame) {
@@ -2331,9 +2401,7 @@ Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds:
   if (options.plan_global_buffers || options.reset_after_gr) {
     // PCRS can have already installed a clock tree. Protect its graph cone even on internal
     // branches whose physical net has no clock annotation or direct clock sink.
-    const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
-    drive.control_drivers = std::make_shared<const std::set<std::string>>(
-        protected_buffers(graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports));
+    drive.control_drivers = std::make_shared<const std::set<std::string>>(repeater_controls(options, graph, cells, frame, &drive));
   }
   if (const auto& budget = options.growth_budget) {
     const auto now = physical_size(graph, tech, nullptr, {}, &budget->constants);
@@ -3315,6 +3383,7 @@ void sync_signal_terminal_nets(physical::Floorplan& frame) {
 static void install_realized_trees(Result& placed, const Options& options, const Inventory& cells, const Apply_index& index,
                                    const std::vector<Realized_tree>& trees) {
   auto& frame = placed.floorplan;
+  const auto original_cells = frame.components.size();
   placed.parasitics = std::make_shared<physical::Parasitics>(*placed.parasitics);
   auto& rc = *placed.parasitics;
   rc.identity.clear();
@@ -3352,10 +3421,18 @@ static void install_realized_trees(Result& placed, const Options& options, const
       frame.components.push_back({name, std::string(node.get_subnode_io()->get_name()), node.attr(attrs::place).get()});
     }
   }
+  bool shifted = false;
+  if (options.legroute_options.exclusions_block_routing) {
+    for (const auto i : project_chunk_wishes(tech, frame, component)) {
+      const auto& c = frame.components[i];
+      index.nodes.at(c.name.str()).attr(attrs::place).set(c.place);
+      shifted = true;
+    }
+  }
   const auto packed = anchor_late_multirow_cells(tech, placed, options, component);
   release_multirow_anchors(frame, packed);
   // A full tile can displace a buffer. Keep its binding consistent with the pose used to recheck routing.
-  const bool update_tiles = packed.full_core_scans && options.plan_global_buffers && placed.buffer_plan && !placed.buffer_plan->empty();
+  const bool update_tiles = (shifted || packed.full_core_scans) && options.plan_global_buffers && placed.buffer_plan && !placed.buffer_plan->empty();
   if (update_tiles && placed.buffer_plan.use_count() > 1) {
     placed.buffer_plan = std::make_shared<gcell::Hints>(*placed.buffer_plan);
   }
@@ -3385,7 +3462,7 @@ static void install_realized_trees(Result& placed, const Options& options, const
       const auto& master = buffer.macro.str();
       const auto& pose = buffer.place;
       const auto& macro = tech.macros.at(master);
-      if (assignment && is_multirow_core(tech, macro, frame)) {
+      if (assignment && (shifted || is_multirow_core(tech, macro, frame))) {
         const auto tile = placed.buffer_plan->gcell_of(pose.x + pose.width / 2, pose.y + pose.height / 2);
         assignment->topology.branches.at(i).tile = tile;
         placed.buffer_plan->cells[name] = tile;
@@ -3397,21 +3474,6 @@ static void install_realized_trees(Result& placed, const Options& options, const
       for (const auto& pin : {cell.inputs.front(), cell.output}) {
         const auto [x, y] = placement_pin_offset(macro, pin, pose.orientation, frame.dbu);
         placed.pin_locations[physical::connection_label(name, pin)] = {pose.x + x, pose.y + y};
-      }
-      for (const auto& [pin, port] : macro.pins) {
-        if (port.use != "GROUND" && port.use != "POWER") {
-          continue;
-        }
-        // Wildcard supply connections already include this instance.
-        for (auto& supply : frame.special_nets) {
-          if (supply.use != port.use) {
-            continue;
-          }
-          if (std::ranges::none_of(supply.connections, [&](const auto& c) { return c.instance == "*" && c.pin == pin; })) {
-            supply.connections.push_back({name, pin});
-          }
-          break;
-        }
       }
     }
     const auto install = [&](const std::string& driver, const std::vector<Buffer_tree::Load>& loads, physical::Net& net) {
@@ -3439,6 +3501,7 @@ static void install_realized_trees(Result& placed, const Options& options, const
       frame.nets.push_back(std::move(net));
     }
   }
+  update_supply_pins(tech, std::span(frame.components).first(original_cells), frame);
   sync_signal_terminal_nets(frame);
   placed.preroute_design.reset();  // its CSR referred to unsplit nets
   placed.cells_legal = false;      // the detailed router assigns sites to the remaining single-row cells
@@ -3844,6 +3907,7 @@ static Tree_batch time_tree_batch(const Repair_result& result, const Options& op
   const double setup_floor = wns_loss ? *before.wns : 0.;
   const bool delay_loss = std::ranges::contains(refused, "max_delay"), hold_loss = std::ranges::contains(refused, "hold_wns");
   const double worst_hold = std::min(0., before.hold_wns.value_or(0));
+  const double estimated_room = before.trades_hold_for_gain(score) ? .05 * before.critical_path_ps() / before.time_unit_ps : 0.;
   bool hold_pin = false, electrical_pin = false;
   std::optional<Tree_blame> blame;
   std::vector<Pin_label> suspects;  // a loss of setup or a limit there says nothing about where it comes from
@@ -3856,7 +3920,8 @@ static Tree_batch time_tree_batch(const Repair_result& result, const Options& op
     if (!prior) {
       return;
     }
-    const double hold_floor = prior->hold_slack.value_or(0) < 0 ? *prior->hold_slack - kFailingHoldPart * period : -kPinPart * period;
+    const double hold_floor = prior->hold_slack.value_or(0) < 0 ? *prior->hold_slack - std::max(kFailingHoldPart * period, estimated_room)
+                                                                : -std::max(kPinPart * period, estimated_room);
     const bool hold = prior->hold_slack && (!pin.hold_slack || *pin.hold_slack < hold_floor || (hold_loss && *pin.hold_slack < worst_hold));
     const bool electrical = pin.violations > prior->violations || pin.electrical_excess > prior->electrical_excess + 1e-6;
     hold_pin |= hold;
@@ -3892,7 +3957,7 @@ static Tree_batch time_tree_batch(const Repair_result& result, const Options& op
 }
 
 // The frame with the batch, when its wires still find their tracks.
-static bool take_tree_batch(Repair_result& result, Tree_batch& batch, const Options& options, const std::vector<Realized_tree>& trees,
+static bool take_tree_batch(Repair_result& result, Tree_batch& batch, const Options& options, const Evaluate& evaluate, const std::vector<Realized_tree>& trees,
                             const std::map<std::string, const Buffer*>& sizes, const std::set<std::string>& bypass, Virtual_expansion& stats) {
   auto check = options;
   auto& route = check.legroute_options;
@@ -3900,11 +3965,57 @@ static bool take_tree_batch(Repair_result& result, Tree_batch& batch, const Opti
   route.follow(*result.placed.buffer_plan);
   route.retained_guides.reset();
   route.buffer_drive = {};
+  // The clock sites are fixed. A few crowded tiles should not veto an
+  // otherwise useful batch if moving nearby data cells restores capacity.
+  route.repair_moves = !batch.trial->cells_legal && options.legroute_repair_passes ? options.legroute_repair_moves : 0;
+  route.repair_reach = options.legroute_repair_reach;
+  route.extend_repair = options.channel_refine;
+  keep_moves_home(*batch.trial, options, route);
   Legroute_plan_report report;
   auto hints = global_route_hints(batch.trial->floorplan, check, &report, *batch.score);
+  route.open_margins = hints.open_margins;
+  const auto moves = spread_congested_tiles(*batch.trial, check, report, [&](const Result& next, Legroute_plan_report& trial) {
+    auto candidate = global_route_hints(next.floorplan, check, &trial, *batch.score);
+    return [&hints, moved = std::move(candidate)]() mutable { hints = std::move(moved); };
+  });
   if (legroute_failure(report, false, "real").failed) {
     stats.size_verdict += "route_capacity";
     return false;
+  }
+  if (moves) {
+    batch.score = evaluate(*batch.trial);
+    const auto refusals = [&] {
+      auto refused = size_refusals(*result.timing, *batch.score);
+      if (!bypass.empty()) {
+        std::erase(refused, "no_improvement");
+      }
+      return refused;
+    };
+    auto refused = refusals();
+    // Expansion can overfill the original frame too. If the moves alone
+    // lost setup, compare both alternatives with their required moves.
+    // Keep any repairs of the original even if it wins the comparison.
+    if (!refused.empty() && std::ranges::all_of(refused, [](auto reason) { return reason.starts_with("setup"); })) {
+      size_t original_moves = 0;
+      const auto original = realized_frame_plan(result.placed, options, original_moves, &*result.timing);
+      if (original_moves) {
+        result.timing = evaluate(result.placed);
+        if (!legroute_failure(original, false, "real").failed) {
+          refused = refusals();
+        }
+      }
+      const auto& base = *result.timing;
+      const auto& trial = *batch.score;
+      diag::stat("synth.gr", "gr-tree-repair", "time")
+          .msg("Original and sized trees after {} and {} site moves, WNS {:.2f} and {:.2f} ps, TNS {:.2f} and {:.2f} ps, area {:.2f} and {:.2f}",
+               original_moves, moves, base.wns.value_or(0) * base.time_unit_ps, trial.wns.value_or(0) * trial.time_unit_ps,
+               base.tns.value_or(0) * base.time_unit_ps, trial.tns.value_or(0) * trial.time_unit_ps, base.area, trial.area)
+          .emit();
+    }
+    if (!refused.empty()) {
+      stats.size_verdict += refused.front();
+      return false;
+    }
   }
   stats.size_verdict += "accepted";
   batch.trial->buffer_plan = std::make_shared<gcell::Hints>(std::move(hints));
@@ -4065,10 +4176,16 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     }
     const auto stage = [&](const std::string& name, const std::vector<Buffer_tree::Load>& loads, bool root) {
       const auto found = index.nodes.find(name);
-      if (found == index.nodes.end() || !can_size(found->second, options) || protected_names.contains(name)) {
+      if (found == index.nodes.end() || protected_names.contains(name)) {
         return;
       }
       const auto* from = combinational(found->second, cells);
+      // PCRS fixes register sites. Its data output can still absorb a leaf
+      // at exactly the same strength and pose, using fixed_drive below.
+      const bool fixed_root = root && !from && fixed(found->second) && !found->second.attr(attrs::user_cell).has();
+      if (!fixed_root && !can_size(found->second, options)) {
+        return;
+      }
       // A register or a multi-output cell can absorb a nearby leaf without
       // changing master. Price only this output, never a sibling's limits.
       Buffer fixed_drive;
@@ -4300,7 +4417,7 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     stats.size_verdict += " | retry ";
   }
   const auto plan = placed.buffer_plan;
-  if (!passing || !take_tree_batch(result, passing->batch, options, trees, passing->sizes, passing->bypass, stats) || margins.empty()) {
+  if (!passing || !take_tree_batch(result, passing->batch, options, evaluate, trees, passing->sizes, passing->bypass, stats) || margins.empty()) {
     return;
   }
   verdicts.plan = plan;
@@ -4335,9 +4452,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
   }
   const auto& tech = options.technology().lef;
   const auto cells = inventory(options, tech, &result.placed.floorplan);
-  const bool protect_reset = options.reset_after_gr || !pcrs_active(options);
-  const auto protected_names
-      = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
+  const auto protected_names = repeater_controls(options, *result.placed.graph, cells, &result.placed.floorplan);
   const auto limits = owner_limits(options, *result.placed.graph);
   const auto limit_of = [&](std::string_view owner) {
     if (limits) {
@@ -4452,7 +4567,7 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
   } else {
     // PCRS built the reset trees, under a limit of their own.
     std::unordered_set<std::string> resets;
-    if (options.virtual_buffer_route_fanout && !protect_reset) {
+    if (options.virtual_buffer_route_fanout && !protect_reset_tree(options)) {
       const auto networks = fanout_networks(result.placed.floorplan, result.placed, options);
       for (size_t i = 0; i < networks.reset.size(); ++i) {
         if (networks.reset[i]) {
@@ -4935,8 +5050,9 @@ static bool setup_pays_delay(const Timing_feedback& before, const Timing_feedbac
     return false;
   }
   const double gain = *after.wns - *before.wns;
-  return std::isfinite(gain) && std::isfinite(*after.tns - *before.tns) && *after.tns >= *before.tns
-         && (!before.hold_wns || (after.hold_wns && *after.hold_wns >= *before.hold_wns)) && after.delay - before.delay <= gain;
+  return std::isfinite(gain) && std::isfinite(*after.tns - *before.tns) && *after.tns >= *before.tns && !before.lost_clock(after)
+         && (!before.hold_wns || (after.hold_wns && *after.hold_wns >= *before.hold_wns) || before.trades_hold_for_gain(after))
+         && after.delay - before.delay <= gain;
 }
 static Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                          const std::function<void(Result&)>& refresh, const Floorplan_library& library,
@@ -5202,6 +5318,322 @@ Floorplan_resize resize_floorplan(Result& state, const Options& options, const T
                                   const std::function<void(Result&)>& refresh, const std::map<std::string, double>* width_limits) {
   return resize_floorplan(state, options, before, evaluate, refresh, read_floorplan_library(options, state.floorplan), width_limits);
 }
+std::shared_ptr<gcell::Hints> resize_guides(const Result& placed, const Result& trial, const Options& options, const Timing_feedback& timing) {
+  auto guide_options = options;
+  auto& routing = guide_options.legroute_options;
+  routing.buffer_drive = global_buffer_drive(options, *trial.graph, &trial.floorplan);
+  routing.retained_guides = placed.buffer_plan;
+  routing.keep_edge_capacity = true;
+  routing.rescue_pops = options.legroute_rescue_pops;
+  // A late clock funds the deferred trees on its clock-sited frame.
+  routing.fund_deferred_tree = !options.clock_after_gr;
+  Legroute_plan_report report;
+  auto guides = std::make_shared<gcell::Hints>(global_route_hints(trial.floorplan, guide_options, &report, timing));
+  if (report.unrouted || report.overflow_tracks || report.density_full_gcells || report.pin_full_gcells || report.hard_pin_full_gcells) {
+    return {};
+  }
+  return guides;
+}
+
+// Rebuild color membership from the accepted graph. Cone remapping and
+// resizing can both change the load of a color since the learning probe.
+// Fixed chunk boundaries allow exchanges only inside a home.
+static std::string allocate_route_space(const Result& placed, const Options& options, Spread_map& map) {
+  const auto& plan = *placed.buffer_plan;
+  const auto& fp = placed.floorplan;
+  const auto& chunks = repair_plan(placed, options);
+  std::vector<Density_color> colors;
+  std::map<std::string, int, std::less<>> index;
+  std::vector<bool> authored;
+  const auto add = [&](std::string id, std::string home, double density, bool protect) {
+    const int i = int(colors.size());
+    index.emplace(id, i);
+    colors.push_back({std::move(id), std::move(home), 0, 0., density});
+    authored.push_back(protect);
+    return i;
+  };
+  if (chunks) {
+    rapidjson::Document doc;
+    doc.Parse(chunks->c_str());
+    if (!doc.IsObject() || !doc.HasMember("chunks")) {
+      return "[]";
+    }
+    for (const auto& row : doc["chunks"].GetArray()) {
+      for (const auto& member : row["members"].GetArray()) {
+        if (member["macro"].GetBool() || !member.HasMember("density")) {
+          continue;
+        }
+        const std::string_view source = member.HasMember("density_source") ? member["density_source"].GetString() : "design";
+        add(member["id"].GetString(), row["id"].GetString(), member["density"].GetDouble(), source != "design" && source != "learned");
+      }
+    }
+  }
+  absl::flat_hash_map<std::string_view, int> owners;
+  absl::flat_hash_map<uint64_t, int> groups;
+  owners.reserve(fp.components.size());
+  for (const auto node : placed.graph->body().nodes()) {
+    const auto group = gu::Color_group::id_of(node);
+    const auto block = gu::Placement_block::id_of(node);
+    if ((!group && !block) || generated_tie(node.get_name())) {
+      continue;
+    }
+    auto [it, fresh] = groups.try_emplace(group ? 2ULL * group : 2ULL * block + 1, -1);
+    if (fresh) {
+      const std::string raw(group ? gu::Color_group::text(node) : gu::Placement_block::text(node));
+      auto found = index.find(raw);
+      if (found == index.end() && chunks) {
+        found = index.find(gu::logical_hier_name(raw, true));
+      }
+      if (found != index.end()) {
+        it->second = found->second;
+      } else if (!chunks && !raw.empty() && options.utilization > 0 && options.utilization <= 1) {
+        it->second = add(raw, "core", options.utilization, false);
+      }
+    }
+    if (it->second >= 0) {
+      owners.emplace(node.get_name(), it->second);
+    }
+  }
+  struct Cell {
+    int color, tile;
+    double sites;
+  };
+  struct Exposure {
+    size_t cells = 0, on_detours = 0, bypassed = 0;
+    double tracks = 0, pins = 0, sites = 0;
+  };
+  std::vector<Exposure> exposure(colors.size());
+  std::vector<Cell> cells;
+  cells.reserve(owners.size());
+  for (const auto& cell : fp.components) {
+    const auto it = owners.find(cell.name.view());
+    const auto& p = cell.place;
+    if (it == owners.end() || p.status != physical::Status::PLACED || p.width <= 0 || p.height <= 0) {
+      continue;
+    }
+    const int tile = plan.gcell_of(p.x + p.width / 2, p.y + p.height / 2);
+    const double capacity = plan.site_capacity[tile];
+    if (capacity <= 0) {
+      continue;
+    }
+    auto& color = colors[it->second];
+    const auto& use = map.tiles[tile];
+    const double sites = double(p.width) * p.height / (double(plan.site_pitch) * plan.row_height);
+    ++color.cells;
+    color.area += sites;
+    color.pressure += use.pressure();
+    auto& sample = exposure[it->second];
+    ++sample.cells;
+    sample.on_detours += use.detours > 0;
+    sample.bypassed += use.bypassed > 0;
+    sample.tracks += use.tracks;
+    sample.pins += use.pins;
+    sample.sites += use.sites;
+    cells.push_back({it->second, tile, sites});
+  }
+  if (cells.empty()) {
+    return "[]";
+  }
+  std::map<std::vector<int>, unsigned> shared;
+  std::vector<int> ends;
+  for (const auto& net : fp.nets) {
+    if (net.use == "POWER" || net.use == "GROUND" || net.use == "CLOCK") {
+      continue;
+    }
+    ends.clear();
+    for (const auto& pin : net.connections) {
+      if (const auto it = owners.find(pin.instance.view()); it != owners.end()) {
+        ends.push_back(it->second);
+      }
+    }
+    std::ranges::sort(ends);
+    ends.erase(std::unique(ends.begin(), ends.end()), ends.end());
+    if (ends.size() >= 2) {
+      ++shared[ends];
+    }
+  }
+  for (size_t i = 0; i < colors.size(); ++i) {
+    auto& c = colors[i];
+    if (c.cells) {
+      c.pressure /= c.cells;
+      if (authored[i]) {
+        c.cells = 0;  // explicit reservations do not participate in transfers
+      }
+    }
+  }
+  const auto changes = density_proposal(colors, density_groups(colors, shared), false, options.legroute_options.headroom);
+  std::vector<double> delta(colors.size());
+  rapidjson::StringBuffer data;
+  rapidjson::Writer<rapidjson::StringBuffer> out(data);
+  out.StartArray();
+  for (size_t i = 0; i < colors.size(); ++i) {
+    const auto& c = colors[i];
+    if (c.area <= 0 || c.density <= 0) {
+      continue;
+    }
+    if (const auto it = changes.find(c.id); it != changes.end()) {
+      delta[i] = c.density / it->second - 1;
+    }
+    out.StartObject();
+    out.Key("id");
+    out.String(c.id.c_str());
+    out.Key("chunk");
+    out.String(c.home.c_str());
+    out.Key("sites");
+    out.Double(c.area);
+    const auto& sample = exposure[i];
+    out.Key("cells");
+    out.Uint64(sample.cells);
+    out.Key("cells_on_detours");
+    out.Uint64(sample.on_detours);
+    out.Key("cells_on_bypassed_tracks");
+    out.Uint64(sample.bypassed);
+    out.Key("track_use");
+    out.Double(sample.tracks / sample.cells);
+    out.Key("pin_use");
+    out.Double(sample.pins / sample.cells);
+    out.Key("site_use");
+    out.Double(sample.sites / sample.cells);
+    out.Key("pressure");
+    out.Double(c.pressure);
+    out.Key("density");
+    out.Double(c.density);
+    out.Key("target");
+    out.Double(c.density / (1 + delta[i]));
+    out.EndObject();
+  }
+  out.EndArray();
+  for (const auto& cell : cells) {
+    const auto density = colors[cell.color].density;
+    if (density > 0) {
+      map.tiles[cell.tile].color_sites += cell.sites / density * delta[cell.color];
+    }
+  }
+  return {data.GetString(), data.GetSize()};
+}
+
+void Spread_result::record_trial_tracks(double original, double trial, double headroom) {
+  trial_peak_tracks = std::max(trial_peak_tracks, trial);
+  const double limit = 1 - headroom;
+  if (trial > limit) {
+    ++trial_busy_tiles;
+    // Utilization comes from single-precision track counts.
+    if (trial > original + 1e-6) {
+      if (original <= limit) {
+        ++new_busy_tiles;
+      } else {
+        ++worse_busy_tiles;
+      }
+    }
+  }
+}
+
+std::string Spread_result::json() const {
+  const auto describe = [](const Spread_routes& r) {
+    return std::format(R"({{"crossing":{},"detoured":{},"wire_dbu":{},"extra_dbu":{}}})", r.crossing, r.detoured, r.wire_dbu, r.extra_dbu);
+  };
+  return std::format(R"({{"tight_tiles":{},"proposed":{},"kept":{},"shortfall_before":{},"shortfall_after":{},"reason":"{}",)"
+                     R"("busy_tiles":{},"peak_tracks":{},"trial_busy_tiles":{},"trial_peak_tracks":{},)"
+                     R"("new_busy_tiles":{},"worse_busy_tiles":{},"routes":{},"trial_routes":{},"colors":{}}})",
+                     tight, proposed, kept, before, after ? std::format("{}", *after) : "null", reason, busy_tiles, peak_tracks, trial_busy_tiles,
+                     trial_routes ? std::format("{}", trial_peak_tracks) : "null", new_busy_tiles, worse_busy_tiles, describe(routes),
+                     trial_routes ? describe(*trial_routes) : "null", allocation);
+}
+
+Spread_result spread_before_clock(Result& placed, const Options& options, Timing_feedback& timing, const Evaluate& evaluate) {
+  if (!placed.stable_global_route || !placed.buffer_plan || placed.cells_legal || !options.legroute_repair_passes || !options.legroute_repair_moves
+      || options.legroute_options.headroom <= 0 || timing.ranking_only || !timing.has_pins()) {
+    return {.reason = "unavailable"};
+  }
+  const auto memories = technology_of_memories(placed, options);
+  const auto& tech = memories ? *memories : options.technology().lef;
+  auto route = options.legroute_options;
+  route.repair_moves = options.legroute_repair_moves;
+  route.repair_reach = options.legroute_repair_reach;
+  auto map = spread_map(*placed.buffer_plan, route.headroom);
+  if (map.tiles.empty() || !placed.graph || !placed.parasitics) {
+    return {.reason = "unavailable"};
+  }
+  Spread_result result;
+  result.routes = map.routes;
+  for (const auto& tile : map.tiles) {
+    result.peak_tracks = std::max(result.peak_tracks, tile.tracks);
+    result.busy_tiles += tile.tracks > 1 - route.headroom;
+  }
+  result.allocation = allocate_route_space(placed, options, map);
+  keep_moves_home(placed, options, route);
+  const auto proposal = legroute_spread(tech, placed.floorplan, timing, route, *placed.buffer_plan, map);
+  result.tight = proposal.tight_tiles;
+  result.proposed = proposal.moves.size();
+  result.before = proposal.shortfall;
+  if (proposal.moves.empty()) {
+    result.reason = result.tight ? "no_local_move" : "room";
+    return result;
+  }
+  // Retain the accepted graph, IO, macro and clock seeds. Reprice only
+  // changed nets, then rebuild the route from its surviving guides once.
+  result.reason = "no_local_move";
+  result.kept = try_spread(placed, options, Clock_chunk_homes(repair_plan(placed, options)), proposal.moves, [&](Result& next) {
+    auto score = evaluate(next);
+    const double tolerance = .005 * timing.critical_path_ps();
+    if (!score.has_pins() || timing.lost_clock(score) || !std::isfinite(score.delay)
+        || (timing.wns && (!score.wns || !std::isfinite(*score.wns) || (*timing.wns - *score.wns) * timing.time_unit_ps > tolerance))
+        || (timing.tns && (!score.tns || !std::isfinite(*score.tns) || *score.tns < *timing.tns - .01 * std::abs(*timing.tns)))
+        || (score.delay - timing.delay) * timing.time_unit_ps > tolerance) {
+      result.reason = "timing";
+      return false;
+    }
+    auto plan = resize_guides(placed, next, options, score);
+    if (!plan || plan->placement_load.empty()) {
+      result.reason = "route_capacity";
+      return false;
+    }
+    route.repair_moves = 0;
+    auto trial = spread_map(*plan, route.headroom);
+    if (trial.tiles.size() != map.tiles.size() || plan->cols != placed.buffer_plan->cols || plan->rows != placed.buffer_plan->rows) {
+      result.reason = "grid_changed";
+      return false;
+    }
+    result.trial_routes = trial.routes;
+    for (size_t i = 0; i < map.tiles.size(); ++i) {
+      result.record_trial_tracks(map.tiles[i].tracks, trial.tiles[i].tracks, route.headroom);
+      trial.tiles[i].color_sites = map.tiles[i].color_sites;
+    }
+    const auto measured = legroute_spread(tech, next.floorplan, score, route, *plan, trial);
+    result.after = measured.shortfall;
+    if (trial.routes.detoured > map.routes.detoured) {
+      result.reason = "more_detours";
+      return false;
+    }
+    if (trial.routes.extra_dbu > map.routes.extra_dbu) {
+      result.reason = "longer_detours";
+      return false;
+    }
+    // A reduction in total detours cannot pay for a newly congested
+    // neighborhood elsewhere. Compare the same windows on the same grid.
+    if (result.new_busy_tiles || result.worse_busy_tiles) {
+      result.reason = "track_pressure";
+      return false;
+    }
+    const bool fewer = trial.routes.detoured < map.routes.detoured || trial.routes.extra_dbu < map.routes.extra_dbu;
+    // Sites reserved for a color are a prediction. If no detour gets
+    // better, do not spend real wire to improve the predicted margin.
+    if (!fewer && trial.routes.wire_dbu > map.routes.wire_dbu) {
+      result.reason = "longer_wire";
+      return false;
+    }
+    if (!fewer && (measured.shortfall >= proposal.shortfall || measured.tight_tiles > proposal.tight_tiles)) {
+      result.reason = "no_improvement";
+      return false;
+    }
+    next.buffer_plan = std::move(plan);
+    timing = std::move(score);
+    result.reason = "accepted";
+    return true;
+  });
+  return result;
+}
+
 Floorplan_resize resize_at_global_route(Result& placed, const Options& options, const Timing_feedback& before, const Evaluate& evaluate) {
   if (!placed.buffer_plan || !placed.stable_global_route || before.ranking_only || !before.has_pins()) {
     return {.timing = before};
@@ -5229,18 +5661,8 @@ Floorplan_resize resize_at_global_route(Result& placed, const Options& options, 
   };
   std::shared_ptr<gcell::Hints> guides;
   const auto routable = [&](const Result& state, const Timing_feedback& timing) {
-    auto guide_options = options;
-    auto& routing = guide_options.legroute_options;
-    routing.buffer_drive = global_buffer_drive(options, *state.graph, &state.floorplan);
-    routing.retained_guides = placed.buffer_plan;
-    routing.keep_edge_capacity = true;
-    routing.rescue_pops = options.legroute_rescue_pops;
-    // This plan replaces the gate's. With the clock already built it is the one realized, so it funds the starved
-    // trees as the gate's verdict did; with a late clock the plan on the clock-sited frame does.
-    routing.fund_deferred_tree = !options.clock_after_gr;
-    Legroute_plan_report report;
-    guides = std::make_shared<gcell::Hints>(global_route_hints(state.floorplan, guide_options, &report, timing));
-    return !report.unrouted && !report.overflow_tracks && !report.density_full_gcells && !report.pin_full_gcells && !report.hard_pin_full_gcells;
+    guides = resize_guides(placed, state, options, timing);
+    return guides != nullptr;
   };
   const auto library = read_floorplan_library(options, placed.floorplan);
   Route_batch batch{.changes = 32, .room = room ? &*room : nullptr, .exchange = &exchange, .routable = routable};

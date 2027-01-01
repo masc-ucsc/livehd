@@ -32,12 +32,9 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
   };
   for (int t = 0; size_t(t) < g.size(); ++t) {
     const auto k = index(t);
-    if (g.col(t) + 1 < g.cols) {
-      out.limit_h[k] = int(std::floor(out.admission_share * std::min(cap_h[t], cap_h[t + 1])));
-    }
-    if (g.row(t) + 1 < g.rows) {
-      out.limit_v[k] = int(std::floor(out.admission_share * std::min(cap_v[t], cap_v[t + g.cols])));
-    }
+    const auto [h, v] = g.edge_limits(t, cap_h, cap_v, out.admission_share);
+    out.limit_h[k] = h;
+    out.limit_v[k] = v;
   }
   for (size_t n = 0; n < nets.size(); ++n) {
     const auto& request = nets[n];

@@ -259,6 +259,38 @@ TEST_F(ClockTrialTimer, ATwinStartsWithTheSameWiresAndGoesItsOwnWay) {
   EXPECT_EQ(time(), nets - 2);
 }
 
+TEST_F(ClockTrialTimer, JoinedSignalTreesKeepJunctionsAndWorkerPinOrder) {
+  estimate = [this](const physical::Floorplan& layout, const std::map<std::string, Wire_rc>& models) {
+    auto rc = estimate_floorplan_rc(layout, tech, wires, models);
+    for (size_t n = 0; n < rc.nets.size(); ++n) {
+      const auto name = layout.nets[n].name;
+      if (name != "d1" && name != "d2") {
+        continue;
+      }
+      // The first worker can be either the driver or a receiver. The
+      // shared contact is an internal RC node, never a timing pin.
+      auto& net = rc.nets[n];
+      auto a = net.nodes.at(0), b = net.nodes.at(1);
+      if (name == "d2") {
+        std::swap(a, b);
+      }
+      net.nodes = {
+          a, {{}, 1.0},
+           b
+      };
+      net.edges = {
+          {0, 1, 200},
+          {1, 2, 500}
+      };
+    }
+    ++estimates;
+    return Clock_rc_estimate{std::move(rc)};
+  };
+  EXPECT_EQ(time(), 0u);
+  EXPECT_EQ(time(), fp.nets.size());
+  EXPECT_EQ(estimates, 3u);
+}
+
 TEST_F(ClockTrialTimer, CoupledNetsKeepTheirWiresTogetherOrNotAtAll) {
   const auto nets = fp.nets.size();
   couple();

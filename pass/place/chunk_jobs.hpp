@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <array>
 #include <filesystem>
+#include <span>
 
 #include "dreamplace/native/placement.hpp"
 #include "fp_chunks.hpp"

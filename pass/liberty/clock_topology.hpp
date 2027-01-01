@@ -51,15 +51,17 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
       input = 0;
     }
   };
-  // Two nets that always switch together: one net, or the outputs of gates with the same function of such nets.
+  // A mapper may duplicate a gated clock in both polarities. Prove the
+  // requested phase at every level, including the enabling literals. A
+  // shared source alone cannot establish this for two different enables.
   constexpr unsigned most_levels = 8;  // of gates on gates
-  const auto together = [&](const auto& self, uint32_t a, uint32_t b, unsigned levels) -> bool {
+  const auto phase_match = [&](const auto& self, uint32_t a, uint32_t b, bool opposite, unsigned levels) -> bool {
     if (a == b) {
-      return true;
+      return !opposite;
     }
     const uint32_t first = driver(a), second = driver(b);
     const auto gated = [&](uint32_t cell) { return cell != no_clock_id && cell != conflicting_clock_driver && kind(cell) == Clock_cell_kind::gate; };
-    if (levels == 0 || !gated(first) || !gated(second) || inputs(first) != inputs(second) || polarity(first) != polarity(second)) {
+    if (levels == 0 || !gated(first) || !gated(second) || inputs(first) != inputs(second) || (polarity(first) != polarity(second)) != opposite) {
       return false;
     }
     std::vector<bool> matched(inputs(second));
@@ -74,8 +76,11 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
           continue;
         }
         const auto to = walk(second, j);
-        found = to.valid && (level(first, i) != from.steps.back().inverted) == (level(second, j) != to.steps.back().inverted)
-                && self(self, from.steps.back().net, to.steps.back().net, levels - 1);
+        if (!to.valid) {
+          continue;
+        }
+        const bool different = level(first, i) ^ from.steps.back().inverted ^ level(second, j) ^ to.steps.back().inverted;
+        found = self(self, from.steps.back().net, to.steps.back().net, different, levels - 1);
         matched[j] = found;
       }
       if (!found) {
@@ -122,11 +127,11 @@ void visit_discrete_clock_gates(const std::vector<bool>& clocks, Driver driver, 
           continue;
         }
         const auto cp = walk(gate, ck);
-        if (!cp.valid || !together(together, cp.steps.back().net, lp.steps.back().net, most_levels)) {
+        if (!cp.valid) {
           continue;
         }
-        const bool inactive_low = polarity(en.driver) ^ lp.steps.back().inverted ^ cp.steps.back().inverted;
-        if (level(gate, ck) != inactive_low) {
+        const bool opposite = polarity(en.driver) ^ lp.steps.back().inverted ^ cp.steps.back().inverted ^ level(gate, ck);
+        if (!phase_match(phase_match, cp.steps.back().net, lp.steps.back().net, opposite, most_levels)) {
           continue;
         }
         visit(n, gate, ck, ctl, en, cp, lp);

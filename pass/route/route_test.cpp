@@ -646,6 +646,28 @@ TEST(RouteTrace, EscapesDefNamesInJson) {
   EXPECT_EQ(R"("a\"b\tc")", Router::anim_name("a\"b\tc"));
 }
 
+TEST(RouteCost, FixedClockSpansLeaveTheAccessLayerWhenThereIsAnotherTrackDirectionMatch) {
+  Router r;
+  r.fp.dbu = r.row_h = 1000;
+  r.opt.pin_guard = 10;
+  r.opt.via_cost = 125;
+  r.L.resize(3);
+  r.CL.resize(3);
+  r.L[0].horiz = r.L[2].horiz = true;
+  r.L[1].horiz = false;
+  const auto cost = [&](bool clock, int length) { return r.branch_layer_costs(clock, {length, 0}, 1, 1)[0]; };
+  const double local = cost(true, 2000);
+  r.opt.clock_stage = true;
+  EXPECT_DOUBLE_EQ(cost(true, 2000), local + .5);
+  EXPECT_DOUBLE_EQ(cost(false, 2000), local);
+  EXPECT_DOUBLE_EQ(cost(true, 500), local);
+  r.signal_end = 2;
+  EXPECT_DOUBLE_EQ(cost(true, 2000), local);
+  r.signal_end = 3;
+  r.opt.layer_costs_given = true;
+  EXPECT_DOUBLE_EQ(cost(true, 2000), local);
+}
+
 TEST(RouteCost, ClockDiscountRanksCompetingUpperLayersByBranchDelay) {
   Router r;
   r.fp.dbu = r.row_h = 1000;
@@ -823,6 +845,92 @@ TEST(RouteRules, PairRetryChangesSearchDirectionWithoutReorderingPins) {
   }
 }
 
+TEST(RouteRules, WorkerMasksOnlyHardExclusionsOnEveryLayer) {
+  const auto def = write(
+      "worker_mask.def",
+      frame(
+          "COMPONENTS 0 ;\nEND COMPONENTS\n",
+          "BLOCKAGES 2 ;\n- PLACEMENT RECT ( 4600 2720 ) ( 9200 5440 ) ;\n- PLACEMENT + SOFT RECT ( 13800 2720 ) ( 18400 5440 ) ;\nEND BLOCKAGES\nNETS 0 ;\nEND NETS\n"));
+  for (bool local : {false, true}) {
+    Router r;
+    r.opt.exclusions_block_routing = local;
+    r.setup(lefs(), def);
+    ASSERT_FALSE(r.L.empty());
+    EXPECT_EQ(r.stat["worker_blockage_rects"], local ? r.L.size() : 0u);
+    for (size_t l = 0; l < r.L.size(); ++l) {
+      const auto& layer = r.L[l];
+      const int edge = layer.horiz ? 4600 : 2720;
+      const int middle = layer.horiz ? 4080 : 6900;
+      const int track = std::lower_bound(layer.tc.begin(), layer.tc.end(), middle) - layer.tc.begin();
+      if (track == int(layer.tc.size()) || layer.tc[track] >= (layer.horiz ? 5440 : 9200)) {
+        continue;
+      }
+      // A worker pin extends up to the exact seam. The exclusive area
+      // across it must never absorb the pin into a nameless obstacle.
+      r.block(int(l), track, edge - layer.w, edge, 0);
+      const auto& segments = layer.tr[track].s;
+      ASSERT_FALSE(segments.empty());
+      EXPECT_EQ(segments.front().net, 0);
+      EXPECT_EQ(segments.front().hi, edge);
+      EXPECT_EQ(segments.size(), local ? 2u : 1u);
+    }
+  }
+}
+
+TEST(RouteRules, WorkerEdgeLeavesOnlyThePlannedBarOnTheSeam) {
+  Router r;
+  r.L.resize(2);
+  r.CL.resize(2);
+  for (int l : {0, 1}) {
+    auto& layer = r.L[l];
+    layer.name = l ? "vertical" : "horizontal";
+    layer.horiz = !l;
+    layer.tc = l ? std::vector<int>{70, 80} : std::vector<int>{20, 60};
+    layer.tr.resize(layer.tc.size());
+    layer.w = 10;
+    layer.spacing = 10;
+    layer.e2e = 16;
+    layer.ext = 5;
+  }
+  r.CL[1].hx = 10;
+  r.CL[1].space = 24;
+  r.opt.worker_exterior.push_back({100, 0, 200, 100});
+  auto& port = r.fp.terminals.emplace_back();
+  port.x = 100;
+  port.y = 20;
+  port.shapes.push_back({
+      "horizontal", {-40, -5, 0, 5}
+  });
+  r.reserve_worker_edges();
+  // The paired half bar can reach x=100. An ordinary end on the
+  // adjacent track must leave half the end spacing for its neighbor.
+  int lo, hi;
+  ASSERT_TRUE(r.free_range(0, 0, 0, 65, lo, hi));
+  EXPECT_EQ(hi + r.L[0].ext, 100);
+  ASSERT_TRUE(r.free_range(0, 1, 0, 65, lo, hi));
+  EXPECT_EQ(hi + r.L[0].ext, 92);
+  r.L[0].pitch = 40;
+  r.L[0].cs = 12;
+  r.block(0, 0, 60, 100, 0);
+  Router::Undo undo;
+  ASSERT_TRUE(r.place(0, 0, 20, 65, 0, undo));
+  EXPECT_EQ(r.L[0].tr[0].s.front().hi, 100);
+  // A supply path inside the neighboring worker does not create a
+  // physical line end at its boundary. A protruding end still counts.
+  r.block(0, 1, 130, 160, Router::frame_wire);
+  EXPECT_EQ(r.L[0].tr[1].s.front().net, Router::worker_fence);
+  r.block(0, 1, 170, 210, Router::frame_wire);
+  EXPECT_EQ(r.L[0].tr[1].s.front().net, Router::worker_fence_lo);
+  ASSERT_TRUE(r.place(0, 0, 20, 65, 0, undo));
+  EXPECT_EQ(r.L[0].tr[0].s.front().hi, 100);
+  r.block(0, 1, 90, 120, Router::frame_wire);
+  EXPECT_FALSE(Router::virtual_lo(r.L[0].tr[1].s.front().net));
+  EXPECT_FALSE(Router::virtual_hi(r.L[0].tr[1].s.front().net));
+  // A via at x=80 would be too close to a mirrored via at x=120.
+  EXPECT_FALSE(r.free_range(1, 1, 0, 50, lo, hi));
+  EXPECT_TRUE(r.free_range(1, 0, 0, 50, lo, hi));
+}
+
 TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
   const std::string comps
       = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
@@ -858,6 +966,36 @@ TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
     r.L = open_tracks;
     EXPECT_TRUE(r.route_net(ni)) << net.fail_why;
   }
+}
+
+TEST(RouteRules, FixedClockViaAndWireGuardTheDataLandingOnce) {
+  auto r = mux_router();
+  r.opt.clock_stage = true;
+  const int clock = net_index(r, "a2"), data = net_index(r, "s0");
+  ASSERT_GE(clock, 0);
+  ASSERT_GE(data, 0);
+  r.nets[data].routed = false;
+  const int reach = 2 * r.L[0].ext + r.L[0].e2e - 1;
+  ASSERT_GT(reach, 0);
+  r.land[0].resize(1);
+  // A via may cut off the pin without a single wire stop crossing its centre.
+  r.land[0][0] = {
+      {0, data, 0.5f, true}
+  };
+  EXPECT_EQ(r.landing_weight(0, 0, reach, reach, clock), .5f);
+  EXPECT_EQ(r.landing_weight(0, 0, reach + 1, reach + 1, clock), 0.f);
+  for (int dir : {-1, 1}) {
+    EXPECT_EQ(r.landing_weight(0, 0, (reach + 1) * dir, reach * dir, clock), .5f);
+    EXPECT_EQ(r.landing_weight(0, 0, reach * dir, 0, clock), 0.f);
+    EXPECT_EQ(r.landing_weight(0, 0, 0, (reach + 1) * dir, clock), 0.f);
+  }
+  EXPECT_EQ(r.landing_weight(0, 0, 0, 0, data), 0.f);
+  r.nets[data].routed = true;
+  EXPECT_EQ(r.landing_weight(0, 0, 0, 0, clock), 0.f);
+  r.nets[data].routed = false;
+  r.land[0][0][0].fixed_pin = false;
+  EXPECT_EQ(r.landing_weight(0, 0, 0, 0, clock), 0.f);
+  EXPECT_EQ(r.landing_weight(0, 0, reach, 0, clock), .5f);
 }
 
 TEST(RouteRules, LandingProbeFindsOnlyARippableSignalAndLeavesItsMetal) {
@@ -1045,7 +1183,8 @@ END LIBRARY
   ASSERT_TRUE(ph::check_route_connectivity(r.tech, routed, routed.nets.at(0)).connected);
 }
 TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
-  const auto def = write("adopt.def", frame(kMux, kNets));
+  const std::string blockage = "BLOCKAGES 1 ;\n- PLACEMENT RECT ( 0 8160 ) ( 2300 10880 ) ;\nEND BLOCKAGES\n";
+  const auto def = write("adopt.def", frame(kMux + blockage, kNets));
   Router r;
   r.setup(lefs(), def);
   const int net = net_index(r, "a2");
@@ -1073,10 +1212,12 @@ TEST(RouteRepair, LegalizationStartsAdoptedWiresAtTheirExistingPins) {
   // The search tracks can merge adjacent intervals, and do not record
   // every contact. The next DEF must still carry exactly the input paths.
   const auto original = ph::read_def(output);
+  ASSERT_EQ(original.blockages.size(), 1u);
   const auto delivered = (tmp_dir() / "adopt-delivered.def").string();
   for (bool in_memory : {false, true}) {
     retry.write_def(output, delivered, in_memory ? &original : nullptr);
     const auto result = ph::read_def(delivered);
+    EXPECT_EQ(result.blockages, original.blockages);
     EXPECT_EQ(result.nets.at(net).wires, original.nets.at(net).wires);
     EXPECT_TRUE(ph::check_route_connectivity(retry.tech, result, result.nets.at(net)).connected);
     EXPECT_GT(retry.nets[net].wire_dbu, 0);
@@ -1342,6 +1483,22 @@ TEST(RouteRules, CoordinatedRouteReachesAPinBetweenCrossingTracks) {
         "- a + NET n + DIRECTION INPUT + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
         "- b + NET n + DIRECTION OUTPUT + LAYER met3 ( -60 -150 ) ( 0 150 ) + PLACED ( 30360 5780 ) N ;\nEND PINS\n";
   const auto def = write("terminal_between_tracks.def", frame(pins, "NETS 1 ;\n- n ( PIN a ) ( PIN b ) ;\nEND NETS\n"));
+  // With only one slot the crossing goes before the shorter local
+  // routes. A chip port on its own keeps the usual routing order.
+  for (bool crossing : {false, true}) {
+    Router r;
+    r.opt.reserve = true;
+    r.opt.limit = 1;
+    if (crossing) {
+      r.opt.crossing_pins.emplace("b");
+    }
+    auto nets = kNets;
+    nets.replace(0, nets.find(';') + 1, "NETS 3 ;\n- n ( PIN a ) ( PIN b ) ;");
+    r.setup(lefs(), write("worker_priority.def", frame(kMux + pins.substr(pins.find("PINS 2")), nets)));
+    r.run();
+    EXPECT_EQ(r.nets.at(net_index(r, "n")).selected, crossing);
+    EXPECT_EQ(r.stat["worker_crossing_first_nets"], int(crossing));
+  }
   for (bool repair : {false, true}) {
     Router r;
     r.opt.gcell_repair = repair;
@@ -2651,6 +2808,37 @@ std::vector<std::array<int, 4>> sorted_segs(const Router& r, int n) {
   return s;
 }
 
+TEST(RouteRepair, PartialRipupDiscardsDetachedWireLoops) {
+  auto r = via_heavy_router("detached.def");
+  const int a = net_index(r, "a");
+  auto saved = r.save_route(a);
+  const auto connected = saved.vias.size();
+  ASSERT_GT(connected, 0U);
+  r.rip(a);
+  r.clear_esc_keeps(a);
+  // A branch cut on both sides can leave a loop. Every wire has two
+  // surviving vias, but the loop touches no endpoint of the net.
+  const auto& vertical = r.L.at(1);
+  const auto& horizontal = r.L.at(2);
+  ASSERT_FALSE(vertical.horiz);
+  ASSERT_TRUE(horizontal.horiz);
+  const int x = int(vertical.tc.size()) - 9, y = int(horizontal.tc.size()) - 6;
+  ASSERT_GT(x, 0);
+  ASSERT_GT(y, 0);
+  for (int i : {x, x + 4}) {
+    saved.segs.push_back({1, i, horizontal.tc[y] - vertical.ext, horizontal.tc[y + 3] + vertical.ext});
+    for (int j : {y, y + 3}) {
+      saved.vias.push_back({2, vertical.tc[i], horizontal.tc[j]});
+    }
+  }
+  for (int j : {y, y + 3}) {
+    saved.segs.push_back({2, j, vertical.tc[x] - horizontal.ext, vertical.tc[x + 4] + horizontal.ext});
+  }
+  std::ranges::sort(saved.segs);
+  ASSERT_TRUE(r.put_back(saved));
+  EXPECT_EQ(r.nets[a].vias.size(), connected);
+}
+
 TEST(RouteViaReduce, KeepsAFewerViaRouteWithinTheWireBound) {
   auto r = via_heavy_router("via_reduce_keep.def");
   const int a = net_index(r, "a");
@@ -2813,10 +3001,18 @@ TEST(RouteRepair, UnwiredRetryNeedsGuidedSignalsAndRemainingWork) {
   r.opt.partial_ripup = true;
   r.opt.recovery_only = true;
   EXPECT_EQ(unwired_repair_budget(r), 0);
+  r.opt.adopt = true;
+  EXPECT_EQ(unwired_repair_budget(r), 0);
+  EXPECT_EQ(unwired_repair_budget(r, true), 3);
+  r.recovery_left = 0;
+  EXPECT_EQ(unwired_repair_budget(r, true), 0);
+  r.recovery_left = 3;
+  r.opt.adopt = false;
   r.opt.recovery_only = false;
   EXPECT_EQ(unwired_repair_budget(r), 3);
   r.verify_found.front().kind = "open";
   EXPECT_EQ(unwired_repair_budget(r), 0);
+  EXPECT_EQ(unwired_repair_budget(r, true), 0);
 }
 
 TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
@@ -2824,7 +3020,8 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   request.lefs = lefs();
   auto signals = kNets;
   signals.replace(signals.find("USE SIGNAL"), 10, "USE CLOCK");
-  request.input_def = write("unwired.def", frame(kMux, signals));
+  const std::string blockage = "BLOCKAGES 1 ;\n- PLACEMENT RECT ( 0 8160 ) ( 2300 10880 ) ;\nEND BLOCKAGES\n";
+  request.input_def = write("unwired.def", frame(kMux + blockage, signals));
   request.output_def = (tmp_dir() / "unwired-out.def").string();
   Router before;
   before.opt = livehd::routing::parse_settings({"--verify", "--final-passes", "3", "--short-search", "--hweight", "1.1"});
@@ -2860,6 +3057,8 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   EXPECT_EQ(repaired.stat["verify_nets_without_wires"], 0);
   EXPECT_EQ(repaired.expansions, before.expansions + repaired.stat["vrepair_unwired_expansions"]);
   const auto now = ph::read_def(request.output_def);
+  ASSERT_EQ(now.blockages.size(), 1u);
+  EXPECT_EQ(now.blockages, old.blockages);
   EXPECT_EQ(now.nets[kept].wires, old.nets[kept].wires);
   EXPECT_TRUE(ph::check_route_connectivity(repaired.tech, now, now.nets[missing]).connected);
   // The report must include vias on both the adopted clock and the repaired signal.
@@ -2879,6 +3078,26 @@ TEST(RouteRepair, RebuildsRecoveryFromTheDeliveredPlacement) {
   fixed.setup(request.lefs, request.output_def, &old, nullptr, &before);
   EXPECT_TRUE(fixed.nets[kept].skip);
   EXPECT_TRUE(fixed.adopted.empty());
+
+  // Another verified recovery adopts the previously delivered clock
+  // again and charges only the expansions of this round to the remainder.
+  repaired.rip(missing);
+  repaired.write_def(request.output_def, request.output_def);
+  repaired.verify(request.output_def);
+  ASSERT_EQ(repaired.verify_found.size(), 1u);
+  const int64_t remaining = 1000000;
+  repaired.stat["vrepair_unwired_no-wires"] = 1;
+  Router retry;
+  recover_unwired(retry, repaired, request, remaining, before.opt.hweight);
+  EXPECT_DOUBLE_EQ(retry.opt.hweight, 1.1);
+  EXPECT_TRUE(retry.verify_found.empty());
+  EXPECT_TRUE(preserves_connections(repaired, retry));
+  EXPECT_FALSE(retry.stat.contains("vrepair_unwired_no-wires"));
+  EXPECT_EQ(retry.stat["vrepair_unwired_expansions"], retry.expansions - before.expansions);
+  EXPECT_EQ(retry.recovery_left, remaining - (retry.expansions - repaired.expansions));
+  EXPECT_EQ(ph::read_def(request.output_def).nets[kept].wires, old.nets[kept].wires);
+  retry.nets[kept].routed_by = retry.nets[missing].routed_by;
+  EXPECT_FALSE(preserves_connections(repaired, retry));
 }
 
 TEST(RouteRepair, AccessSearchLeavesAdoptedClockOnItsTrack) {
@@ -3075,6 +3294,7 @@ TEST(RouteRepair, SettledSatWindowRollsBackAndCommitsLikeAFullSnapshot) {
     const auto before = metal_of(r);
     Router full = r;
     full.opt.prelegal = true;
+    full.opt.retry_branch_history = 1;  // forces a snapshot, has no effect on a two-pin net
     EXPECT_EQ(full.sat_window_repair(0, full.nets[0].pins[1]), !blocked);
     EXPECT_EQ(r.sat_window_repair(0, net.pins[1]), !blocked);
     EXPECT_EQ(r.stat["sat_local_snapshots"], 1);
@@ -3092,6 +3312,58 @@ TEST(RouteRepair, SettledSatWindowRollsBackAndCommitsLikeAFullSnapshot) {
       EXPECT_TRUE(net.guide_failed);
       EXPECT_EQ(r.nets[1].routed_by, rb_adopted);
       EXPECT_FALSE(r.nets[1].victim);
+    }
+  }
+}
+
+TEST(RouteRepair, SettledWindowRestoresGlobalCapacityAndFailureHistory) {
+  const auto def = write("window_capacity.def", toy_frame({"u0 toy_inv + PLACED ( 1200 3200 ) FS", "u1 toy_inv + PLACED ( 8800 3200 ) FS",
+                                                           "u2 toy_inv + PLACED ( 1200 6400 ) N", "u3 toy_inv + PLACED ( 8800 6400 ) N"},
+                                                          {"( u0 Y ) ( u1 A )", "( u2 Y ) ( u3 A )"}));
+  auto plan = std::make_shared<livehd::gcell::Hints>();
+  plan->cols = 2;
+  plan->rows = 1;
+  plan->tile_w = 8000;
+  plan->tile_h = 12800;
+  plan->site_capacity.assign(2, 100);
+  plan->edge_capacity.assign(4, 100);
+  for (int capacity : {0, 2}) {
+    SCOPED_TRACE(capacity);
+    Router r;
+    r.opt.gcell_bind = r.opt.gcell_repair = true;
+    r.setup({"inou/lefdef/tests/data/cut_rules_toy.lef"}, def);
+    r.hints = plan;
+    r.run();
+    ASSERT_TRUE(r.nets[0].routed);
+    ASSERT_TRUE(r.nets[1].routed);
+    r.rip(0);
+    r.nets[0].failed = true;
+    r.nets[0].fail_pin = 1;
+    r.leftovers = true;
+    r.opt.prelegal = true;
+    r.opt.sat_repair = 2;
+    using Ledger = livehd::gcell::Route_ledger;
+    r.route_ledger.emplace(2, 1, std::vector<int>(4, capacity), std::vector<Ledger::Path>{{}, {0}});
+    ASSERT_TRUE(r.route_ledger->request(1, {0}, nullptr, nullptr, true));
+    const auto before = metal_of(r);
+    const auto failures = r.gcell_fails.size();
+    const auto rejected = r.stat["gcell_requests_rejected"];
+    Router full = r;
+    full.opt.retry_branch_history = 1;
+    EXPECT_EQ(full.sat_window_repair(0, full.nets[0].pins[1]), capacity > 0);
+    EXPECT_EQ(r.sat_window_repair(0, r.nets[0].pins[1]), capacity > 0);
+    EXPECT_EQ(r.stat["sat_local_snapshots"], 1);
+    EXPECT_EQ(full.stat["sat_local_snapshots"], 0);
+    EXPECT_EQ(metal_of(r), metal_of(full));
+    EXPECT_EQ(r.denied_edges, full.denied_edges);
+    EXPECT_EQ(r.gcell_fails.size(), failures);
+    EXPECT_EQ(r.route_ledger->users(0), full.route_ledger->users(0));
+    EXPECT_EQ(r.route_ledger->usage(0), capacity > 0 ? 2 : 1);
+    EXPECT_FALSE(r.txn);
+    if (!capacity) {
+      EXPECT_GT(r.stat["gcell_requests_rejected"], rejected);
+      EXPECT_EQ(metal_of(r), before);
+      EXPECT_TRUE(r.denied_edges.empty());
     }
   }
 }
@@ -3425,8 +3697,10 @@ TEST(RouteRepair, ThePlanJoinsARoutedNetWhereItsWiresBegin) {
 
 // The driver sits in a room that no wire can leave, too large for the check of closed pockets. A search from the sink finds that out only at
 // the end of its budget, so the budgets decide what the net costs: a few times the first one, not all that a search may take.
-TEST(RouteRepair, ANetWithItsWayClosedCostsAFewTimesItsFirstShortSearch) {
+void check_short_search_budget(double weight) {
+  SCOPED_TRACE(weight);
   Router r;
+  r.opt.hweight = weight;
   r.opt.short_search = true;
   r.opt.budget_retry_mult = 2;
   r.opt.max_expand = 300000;
@@ -3455,6 +3729,11 @@ TEST(RouteRepair, ANetWithItsWayClosedCostsAFewTimesItsFirstShortSearch) {
   EXPECT_EQ(r.nets[0].fail_why, "budget");
   EXPECT_GT(r.expansions, 3 * 12000);
   EXPECT_LT(r.expansions, 12 * 2 * 13000);
+}
+
+TEST(RouteRepair, ANetWithItsWayClosedCostsAFewTimesItsFirstShortSearch) {
+  check_short_search_budget(livehd::routing::Settings{}.hweight);
+  check_short_search_budget(1.3);
 }
 
 TEST(RouteRepair, InPartsLeavesANetWithAFloatingCellAlone) {

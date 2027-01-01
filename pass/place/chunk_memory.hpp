@@ -13,6 +13,7 @@
 namespace livehd::placement {
 // Cell bodies, independent macro bodies, logic pin/net incidences, macro pin/net incidences.
 using Memory_counts = std::array<uint64_t, 4>;
+inline constexpr char route_memory_prefix[] = "route-flow-v1:";
 inline constexpr char memory_sample_class[] = "livehd.placement.chunk_memory_sample";
 struct Memory_sample {
   std::string id;
@@ -31,6 +32,8 @@ struct Chunk_predictor {
   bool covers(const Memory_counts&) const;
   uint64_t variable(const Memory_counts&) const;
   uint64_t peak(const Memory_counts&) const;
+  void account_for_route(const Memory_counts&, double sites, double macro_fraction);
+  uint64_t route_workspace(uint64_t cells, uint64_t incidences, double sites) const;
   static Chunk_predictor fit(const std::string& context, const std::vector<Memory_sample>&);
 };
 Chunk_predictor load_chunk_predictor(const std::string& context, const std::string& path, const metadata::Bundle* input);

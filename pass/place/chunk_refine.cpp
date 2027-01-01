@@ -7,11 +7,14 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <tuple>
 
+#include "chunk_slots.hpp"
+#include "core/diag.hpp"
 #include "core/job_manager.hpp"
 #include "core/worker_pool.hpp"
 #include "fnv1a.hpp"
@@ -610,7 +613,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     for (int i : obstacles) {
       // Owned nodes are already present exactly once in local, including
       // the movable macros. Only the outside bodies can add obstacles.
-      if (static_cast<size_t>(i) < home.size() && home[i] == int(j)) {
+      if (static_cast<size_t>(i) < home.size() && (home[i] == int(j) || (!plan.fine_tiles.empty() && home[i] >= 0))) {
+        // A neighboring tile is already fully blocked. Charging its
+        // macros again distorts the density and leaks sibling poses.
         continue;
       }
       const double xl = std::max(b[0], d.node_x[i]), yl = std::max(b[1], d.node_y[i]);
@@ -759,5 +764,238 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     store->save();
   }
   return stats;
+}
+
+Chunk_placement_error::Chunk_placement_error(std::string_view home, std::string_view reason)
+    : std::runtime_error(std::format("chunk {}: {}. Rerun fp_plan with a different chunk partition.", home, reason)) {}
+
+dp::Result Chunk_macro_plan::place(dp::Design& parent, const dp::Options& control, const std::function<void(const dp::Design&)>& observe_gp) {
+  dp::Result result;
+  result.initial_hpwl = dp::hpwl(parent);
+  result.converged = true;
+  result.legal = control.legalize && !control.macro_only_legalize;
+  // No worker sees a sibling's new pose. Publish only after the last successful solve.
+  auto x = parent.node_x, y = parent.node_y;
+  auto gp_x = observe_gp ? x : std::vector<double>{}, gp_y = observe_gp ? y : std::vector<double>{};
+  std::vector<int> local_index(parent.num_movable, -1);
+  auto& jobs = Job_manager::global();
+  uint64_t bytes = 0, units = 1;
+  for (const auto& c : plan.chunks) {
+    bytes = std::max(bytes, c.bytes);
+    uint64_t count = 0;
+    for (int i : c.objects) {
+      count += model.objects[i].cells;
+    }
+    units = std::max(units, count);
+  }
+  auto slots = jobs.try_batch(Job_class::place_explore, std::min<size_t>(jobs.ceiling(), plan.chunks.size()), units, bytes, plan.budget);
+  const auto width = std::max<size_t>(slots.size(), 1);
+  peak_batch = 0;
+  struct Task {
+    size_t home;
+    Chunk_job job;
+    dp::Result metrics;
+  };
+  std::vector<Task> batch;
+  batch.reserve(width);
+  const auto solve = [&](Task& task) {
+    auto& [j, job, r] = task;
+    auto& local = job.physical;
+    const auto& home = plan.chunks[j];
+    const auto box = home.worker_box();
+    const auto& nodes = job.source_nodes;
+    auto project = [&](auto& dst, const auto& src, auto empty) {
+      if (!src.empty()) {
+        dst.assign(local.node_x.size(), empty);
+        for (int i = 0; i < local.num_movable; ++i) {
+          dst[i] = src[nodes[i]];
+        }
+      }
+    };
+    project(local.node_align_class, parent.node_align_class, -1);
+    project(local.node_snap_class, parent.node_snap_class, -1);
+    project(local.node_legalize_fixed, parent.node_legalize_fixed, 0);
+    project(local.node_legalize_weights, parent.node_legalize_weights, 1.);
+    project(local.node_blocked_capacity_h, parent.node_blocked_capacity_h, 0.);
+    project(local.node_blocked_capacity_v, parent.node_blocked_capacity_v, 0.);
+    local.build_maps();
+    // A fresh control has no parent-indexed timing, GUI, routing or legalization callbacks.
+    dp::Options o;
+    o.num_threads = slots.empty() ? control.num_threads : 1;
+    o.seed = control.seed;
+    o.max_iterations = control.max_iterations;
+    o.min_iterations = std::min(control.min_iterations, o.max_iterations);
+    o.schedule_iterations = control.schedule_iterations;
+    o.target_density = home.density;
+    o.stop_overflow = control.stop_overflow;
+    o.add_fillers = control.add_fillers;
+    o.initial_density_weight = control.initial_density_weight;
+    o.scale_macro_density = control.scale_macro_density;
+    o.exact_macro_density = control.exact_macro_density;
+    o.exact_cell_density = control.exact_cell_density;
+    o.adaptive_density = control.adaptive_density;
+    o.macro_overlap_weight = control.macro_overlap_weight;
+    o.macro_jitter = control.macro_jitter;
+    o.bins_x = control.bins_x;
+    o.bins_y = control.bins_y;
+    o.dynamic_bins = control.dynamic_bins;
+    o.bin_max = control.bin_max;
+    o.filler_max_count = std::max(local.num_movable, 4 * std::min(1024, o.bins_x) * std::min(1024, o.bins_y));
+    // The parent classes can be master IDs. Preserve the strip-based
+    // pairing in that case. Treating all members of a master as a single
+    // alignment group can pull a whole bank onto one line.
+    o.macro_align_weight = control.macro_align_weight;
+    o.macro_align_global = control.macro_align_global;
+    o.macro_align_sigma = control.macro_align_sigma;
+    o.macro_align_start = control.macro_align_start;
+    o.macro_align_full = control.macro_align_full;
+    o.macro_align_overlap_boost = control.macro_align_overlap_boost;
+    o.macro_align_nearest = control.macro_align_nearest;
+    o.macro_snap = control.macro_snap;
+    o.macro_snap_regular = control.macro_snap_regular;
+    o.macro_snap_options = control.macro_snap_options;
+    o.macro_snap_tolerance = control.macro_snap_tolerance;
+    o.macro_snap_weight = control.macro_snap_weight;
+    o.fixed_macro_overlap_weight = control.fixed_macro_overlap_weight;
+    o.legalize = control.legalize;
+    o.macro_only_legalize = control.macro_only_legalize;
+    o.detailed_place = control.detailed_place && !o.macro_only_legalize;
+    o.hold_overflow = control.hold_overflow;
+    o.fillers_in_whitespace = control.fillers_in_whitespace;
+    o.wirelength_gamma_start = control.wirelength_gamma_start;
+    o.wirelength_gamma_end = control.wirelength_gamma_end;
+    o.max_step = control.max_step;
+    auto gather = [&](const dp::Design& pose, auto& xs, auto& ys) {
+      for (int i = 0; i < local.num_movable; ++i) {
+        xs[nodes[i]] = box[0] + pose.node_x[i];
+        ys[nodes[i]] = box[1] + pose.node_y[i];
+      }
+    };
+    if (observe_gp || !plan.fine_tiles.empty()) {
+      o.before_legalize = [&](dp::Design& pose) {
+        if (observe_gp) {
+          gather(pose, gp_x, gp_y);
+        }
+        if (plan.fine_tiles.empty()) {
+          return;
+        }
+        // Legalize the GP targets against the known feasible padded
+        // reservations. Internal fine-tile edges disappear on a merge,
+        // while the worker's exclusions remain hard obstacles.
+        std::vector<int> macros;
+        std::vector<Macro_slot> bank;
+        for (int i = 0; i < pose.num_movable; ++i) {
+          if (pose.node_macro[i]) {
+            if (pose.legalization_fixed(i)) {
+              return;  // A held placement must use the native fixed obstacles.
+            }
+            macros.push_back(i);
+            const int object = owners[nodes[i]];
+            bank.push_back({
+                plan.seeds[object], {box[0] + pose.node_x[i] + .5 * pose.node_size_x[i], box[1] + pose.node_y[i] + .5 * pose.node_size_y[i]}
+            });
+          }
+        }
+        fit_macro_slots(bank, box, plan.pitch, home.exclusions);
+        for (size_t k = 0; k < macros.size(); ++k) {
+          const auto i = macros[k];
+          const auto& s = bank[k].box;
+          pose.node_x[i] = s[0] - box[0] + (pose.node_halo_x.empty() ? 0. : pose.node_halo_x[i]);
+          pose.node_y[i] = s[1] - box[1] + (pose.node_halo_y.empty() ? 0. : pose.node_halo_y[i]);
+        }
+      };
+    }
+    try {
+      r = dp::place(local, o);
+    } catch (const std::runtime_error& error) {
+      throw Chunk_placement_error(home.id, error.what());
+    }
+    if (o.legalize && !o.macro_only_legalize && !r.legal) {
+      throw Chunk_placement_error(home.id, "no legal cell placement");
+    }
+    gather(local, x, y);
+  };
+  const auto reduce = [&](const dp::Result& r) {
+    result.iterations = std::max(result.iterations, r.iterations);
+    result.overflow = std::max(result.overflow, r.overflow);
+    result.overflow_floor = std::max(result.overflow_floor, r.overflow_floor);
+    result.global_placement_seconds += r.global_placement_seconds;
+    result.detailed_placement_seconds += r.detailed_placement_seconds;
+    result.alignment.macro_legalization_seconds += r.alignment.macro_legalization_seconds;
+    result.alignment.cell_legalization_seconds += r.alignment.cell_legalization_seconds;
+    result.converged &= r.converged;
+    result.legal &= r.legal;
+  };
+  const auto flush = [&] {
+    peak_batch = std::max(peak_batch, batch.size());
+    if (batch.size() == 1) {
+      solve(batch.front());
+    } else if (!batch.empty()) {
+      run_workers(batch.size(), [&](size_t k) {
+        slots[k].attach();
+        solve(batch[k]);
+        slots[k].detach();
+      });
+    }
+    for (const auto& task : batch) {
+      diag::info("pass.place", "chunk-macro", "progress")
+          .msg("macro_plan chunk {} movable {} iterations {} overflow {:.4f}", plan.chunks[task.home].id, task.job.physical.num_movable,
+               task.metrics.iterations, task.metrics.overflow)
+          .emit();
+      reduce(task.metrics);
+    }
+    batch.clear();
+  };
+  // Build one bounded batch at a time. The projection is serial, the
+  // solvers write disjoint node sets and only the coordinator reduces.
+  const auto submit = [&](size_t j, Chunk_job& job) {
+    if (!job.physical.num_movable) {
+      return;
+    }
+    if (!parent.pair_anchors.empty()) {
+      for (int i = 0; i < job.physical.num_movable; ++i) {
+        local_index.at(job.source_nodes[i]) = i;
+      }
+      for (const auto& pair : parent.pair_anchors) {
+        if (pair.first >= parent.num_movable || pair.second >= parent.num_movable) {
+          continue;
+        }
+        const int a = local_index[pair.first], b = local_index[pair.second];
+        if (a >= 0 && b >= 0) {
+          job.physical.pair_anchors.push_back({a, b, pair.weight});
+        }
+      }
+      for (int i : job.source_nodes) {
+        local_index[i] = -1;
+      }
+    }
+    batch.push_back({j, std::move(job), {}});
+    if (batch.size() == width) {
+      flush();
+    }
+  };
+  refine_chunk_seeds(parent, model, plan, owners, names, control.max_iterations, control.num_threads, submit);
+  flush();
+  slots.clear();
+  if (observe_gp) {
+    parent.node_x.swap(gp_x);
+    parent.node_y.swap(gp_y);
+    observe_gp(parent);
+    parent.node_x.swap(gp_x);
+    parent.node_y.swap(gp_y);
+  }
+  parent.node_x.swap(x);
+  parent.node_y.swap(y);
+  try {
+    if (control.legalize && control.after_macro_legalize) {
+      control.after_macro_legalize(parent);
+    }
+    result.hpwl = dp::hpwl(parent);
+  } catch (...) {
+    parent.node_x.swap(x);
+    parent.node_y.swap(y);
+    throw;
+  }
+  return result;
 }
 }  // namespace livehd::placement

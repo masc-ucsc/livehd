@@ -462,14 +462,20 @@ struct Input_row_frame {
 };
 struct View;
 struct Density_study {
+  // Previous wins use local fingerprints. Only the first solve translates
+  // them to current IDs. Its measured alternatives share that starting map.
+  std::map<std::string, double> prior, initial;
   std::vector<Density_color> colors;
   std::vector<Density_group> groups;
   std::vector<uint64_t> keys;
   absl::flat_hash_map<Name, int> members;
+  bool sample_route = false;  // members then holds only the stratified sample
   // In a plan of one chunk too, every trial starts its cells in the reservations of their colors, so that the trials differ in these alone.
   // Else only a trial with other densities does. The cells of the others start freely, which gives shorter wires.
   bool in_reservations = false;
+  void identify(const View&, const Options&, const Chunk_model&, std::span<const int> owner);
   void collect(const View&, const Options&, const Chunk_model&, const Chunk_plan&, std::span<const int> owner);
+  bool match_sample(std::span<const size_t> counts, bool control);
 };
 std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options);
 
@@ -482,6 +488,9 @@ struct View {
   std::map<std::string, std::string, std::less<>> external_macro_names;
   Prects_library prects;
   Prects_networks ignored;
+  std::set<Name> crossing_pins;
+  std::vector<size_t> crossing_nets;
+  double crossing_weight = 1;
   std::shared_ptr<const Technology> anchor_technology;
   std::set<size_t> discrete_gate_nets;
   // (gate node, latch node) of each discrete clock gate: the two pins a source keeps at their fork.

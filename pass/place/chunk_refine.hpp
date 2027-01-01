@@ -26,7 +26,7 @@ struct Chunk_refine_decision {
 struct Chunk_refine_stats {
   size_t solved = 0, reused = 0, refined = 0, deferred = 0;
   size_t peak_batch = 0;  // most independent homes submitted together
-  size_t persisted = 0;  // chunks whose seed came from the persistent store (reused or refined from it)
+  size_t persisted = 0;   // chunks whose seed came from the persistent store (reused or refined from it)
   std::vector<Chunk_refine_decision> decisions;
   std::vector<int> learned;  // Parent node indices. Anchor these only during the initial quadratic relaxation.
 };
@@ -37,6 +37,24 @@ struct Chunk_learning {
   bool snap = true;
   unsigned quadratic_rounds = 1;
   bool macro_only = false;  // Only homes with at least min_macros movable hard macros enter arrangement trials.
+};
+
+// A new partition is needed. Growing the outer die cannot repair a local solve.
+struct Chunk_placement_error : std::runtime_error {
+  Chunk_placement_error(std::string_view home, std::string_view reason);
+};
+
+// Only hold the object table and ownership projection across IO assignment.
+// The planner's netlist and its live GUI callbacks expire at the fp_plan gate.
+struct Chunk_macro_plan {
+  Chunk_model model;
+  Chunk_plan plan;
+  std::vector<int> owners;
+  std::vector<std::string> names;
+  size_t peak_batch = 0;
+
+  DreamPlace::native::Result place(DreamPlace::native::Design& parent, const DreamPlace::native::Options& control,
+                                   const std::function<void(const DreamPlace::native::Design&)>& observe_gp = {});
 };
 // A persistent store of finished local chunk placements, for `synth.place.chunk.seed_cache`. An entry is keyed by what the
 // chunk contains (partition, implementation, and a hash of its member names, sizes and net structure) and holds the

@@ -127,3 +127,75 @@ bank = route_wireframe(
     "synth.place.iterations=20", "synth.place.macro.arrangement_search=false",
 )  # fmt: skip
 assert bank["hard_macro_area_um2"] > 0
+
+
+def frame(label, top, *settings):
+    run(
+        label, "synth", root / f"{top}.v", "--top", top, "--until", "fp_plan.frame",
+        "--set", f"synth.liberty={tech}/cells.lib", "--set", f"synth.sdc={root}/wireframe.sdc",
+        "--set", f"synth.lef={tech}/wireframe.tech.lef,{tech}/wireframe.lef", "--set", "synth.rcx_rules=",
+        "--set", "synth.place=true", "--set", "synth.memory=sram",
+        "--set", "synth.place.fp=chunks", "--set", "synth.place.final=false", "--set", "synth.place.chunk.run=frames",
+        *settings,
+    )  # fmt: skip
+    return json.loads((root / label / "synth/place/qor.json").read_text())
+
+
+# A generated frame has no route feedback yet. Test the automatic starting
+# point and ensure that a fixed utilization or strip still controls spacing.
+(root / "banks.v").write_text("""module banks(input clk, input [7:0] a, input [1:0] we, input [7:0] d, output reg [7:0] q);
+  reg [7:0] left [0:255], right [0:255];
+  always @(posedge clk) begin
+    if (we[0]) left[a] <= d;
+    if (we[1]) right[a] <= d;
+    q <= left[a] ^ right[a];
+  end
+endmodule
+""")
+automatic = frame("array", "banks")
+fixed = frame("fixed", "banks", "--set", "synth.place.utilization=0.4")
+strip = frame("strip", "banks", "--set", "synth.place.macro.row_strip_tracks=0")
+assert abs(automatic["gp_target_density"] - 0.70) < 1e-6
+assert fixed["gp_target_density"] < automatic["gp_target_density"] == strip["gp_target_density"]
+assert all(automatic["macro_channel"]["x_um"] > q["macro_channel"]["x_um"] for q in (fixed, strip))
+
+# A DEF worker has no RTL array to infer. Its timing and pin geometry
+# must come from the parent's generated views, even on a one-worker run.
+frame("frames", "bank", "--set", "synth.place.utilization=0.40")
+parent = root / "frames"
+master = (parent / "synth/sram.txt").read_text().splitlines()[1].split("\t")[0]
+proc = subprocess.run(["lhd/lhd", "synth", "chunk", "route", "--workdir", parent], text=True, capture_output=True)
+assert proc.returncode == 0, (proc.stdout, proc.stderr)
+output = parent / "chunk_route"
+summary = json.loads((output / "summary.json").read_text())
+assert summary["complete"] and len(summary["chunks"]) == 1, summary
+assert f" {master} " in (output / "0/work/synth/route/routed.def").read_text()
+
+# Four equal-width ports give an exact number of data lanes per face.
+# Read/modify/write logic can stay near the pins for the same bit.
+(root / "lanes.v").write_text("""module lanes(input clk, input [5:0] ra0,ra1,wa0,wa1,
+    input [1:0] we, input [31:0] d0,d1, output [31:0] q0,q1);
+  reg [31:0] ram [0:63];
+  always @(posedge clk) if (we[0]) ram[wa0] <= d0;
+  always @(posedge clk) if (we[1]) ram[wa1] <= d1;
+  assign q0 = ram[ra0];
+  assign q1 = ram[ra1];
+endmodule
+""")
+run(
+    "lanes", "synth", root / "lanes.v", "--top", "lanes",
+    "--set", f"synth.liberty={tech}/cells.lib", "--set", f"synth.lef={tech}/wireframe.tech.lef,{tech}/wireframe.lef",
+    "--set", "synth.rcx_rules=", "--set", "synth.memory=sram", "--set", "synth.memory.require_sram=true",
+)  # fmt: skip
+lef = (root / "lanes/synth/sram.lef").read_text()
+faces = {}
+sites = set()
+for port, bit, direction, layer, coords in re.findall(
+    r"  PIN ((?:wr_din|rd_dout)_\d+)\[(\d+)\]\n    DIRECTION (\w+) ;\n[^;]+;\n[^;]+;\n\s*PORT\s+LAYER (\S+) ;\s+RECT ([0-9. ]+) ;", lef
+):
+    assert direction == ("INPUT" if port.startswith("wr_") else "OUTPUT")
+    rect = tuple(map(float, coords.split()))
+    sites.add((layer, rect))
+    faces.setdefault(int(bit), []).append((layer, rect[0] == 0, rect[1] == 0))
+assert len(sites) == 128 and set(faces) == set(range(32))
+assert all(len(ports) == 4 and len(set(ports)) == 1 for ports in faces.values())

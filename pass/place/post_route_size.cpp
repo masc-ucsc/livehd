@@ -1210,15 +1210,15 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       const double was = std::min(io.hold_target_ps / score.time_unit_ps, *score.hold_wns);
       // With trials, a hold that is short already may lose a quarter of what the setup gains, as in size_worst_paths: another master
       // moves its pins a little.
-      return *after.hold_wns + eps >= was
+      return *after.hold_wns + eps >= was || score.trades_hold_for_gain(after)
              || (timed && wns_up && 4 * (was - *after.hold_wns) <= *after.wns - *score.wns && (was < 0 || *after.hold_wns >= 0));
     };
     constexpr double kWorthGrowth = 1e-4;  // of the critical path delay
     const bool worth_growth = !io.grid || timed || delta_area <= eps || (wns_up && after.gained_setup(score, kWorthGrowth))
                               || (period_win && period_gain >= kWorthGrowth * score.period_limit->needed_ps);
     const bool preserves_total = !options.local_sizing || !score.tns || (after.tns && *after.tns + eps >= *score.tns);
-    const bool keep = preserves_total && period_ok && worth_growth && hold_ok() && extract_error.empty() && after.violations <= score.violations
-                      && (wns_up || (wns_same && tns_up) || period_win || area_win);
+    const bool keep = preserves_total && period_ok && worth_growth && hold_ok() && extract_error.empty() && !score.lost_clock(after)
+                      && after.violations <= score.violations && (wns_up || (wns_same && tns_up) || period_win || area_win);
     if (trial && extract_error.empty()) {
       if (check_period && after.period_limit) {
         report += std::format(",\"period_before_ps\":{},\"period_after_ps\":{}", score.period_limit->needed_ps, after.period_limit->needed_ps);

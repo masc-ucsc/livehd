@@ -54,6 +54,39 @@ TEST(RowOccupancy, SubtractGapsSplitsTrimsAndIgnoresDisjointRanges) {
   EXPECT_EQ(text(gaps), "14-20");
 }
 
+TEST(RowOccupancy, ChunkWishesKeepBodiesInsideTheRowsAndOutOfOtherWorkers) {
+  auto tech = technology();
+  tech.macros.at("CORE").height = 1;
+  ph::Floorplan fp;
+  fp.dbu = 100;
+  fp.die = {0, 0, 1200, 400};
+  fp.rows = {
+      {"a", "site", 100, 100, 10, 100, ph::Orientation::N},
+      {"b", "site", 100, 200, 10, 100, ph::Orientation::N}
+  };
+  fp.blockages.push_back({false, "", {{700, 200, 1100, 300}}});
+  for (const auto& [x, y] : {
+           std::pair{ 99, 100},
+           {951, 100},
+           {510, 200},
+           {112, 145},
+           {700, 320}
+  }) {
+    Ann_place p(x, y, 200, 100);
+    p.status = ph::Status::PLACED;
+    fp.components.push_back({std::to_string(fp.components.size()), "CORE", p});
+  }
+  EXPECT_EQ(project_chunk_wishes(tech, fp, 1), (std::vector<size_t>{1, 2, 4}));
+  EXPECT_EQ(fp.components[0].place.x, 99);
+  EXPECT_EQ(fp.components[1].place.x, 900);
+  EXPECT_EQ(fp.components[2].place.x, 500);
+  EXPECT_EQ(fp.components[3].place.y, 145);
+  EXPECT_EQ(fp.components[4].place.y, 100);
+  EXPECT_TRUE(project_chunk_wishes(tech, fp, 1).empty());
+  fp.blockages.push_back({false, "", {{100, 100, 1100, 300}}});
+  EXPECT_THROW(project_chunk_wishes(tech, fp, 1), std::invalid_argument);
+}
+
 TEST(RowOccupancy, RowsClipInwardToTheDieSortAndRejectMalformedFrames) {
   const auto tech = technology();
   ph::Floorplan fp;

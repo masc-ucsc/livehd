@@ -55,11 +55,13 @@ struct Round_steps {
   std::function<gcell::Hints(Plan_revision revision, const Timing_feedback& timing, Legroute_plan_report& checked)> plan;
   std::function<Repair_result(std::shared_ptr<gcell::Hints> plan, Virtual_expansion& stats)> realize;  // built and timed
   std::function<double(const gcell::Buffer_assignments&)> area;                                        // of all repeaters, in the unit of the timing
+  bool projected = false;  // the timer used the planned segments without editing the graph
   bool local = false;  // reopen a settled choice only on an input or site change
   double window_percent = timing::kDefaultWindowPercent;
 };
 Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_ptr<const gcell::Hints> best, const Round_steps& steps, unsigned rounds,
                                  bool log, Repair_result& expanded, Virtual_expansion& stats);
-Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
-                                 Repair_result& expanded, Virtual_expansion& stats);
+using Project_trees = std::function<Timing_feedback(const Result&, const gcell::Buffer_assignments&)>;
+Buffer_rounds revise_buffer_plan(Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
+                                 Repair_result& expanded, Virtual_expansion& stats, const Project_trees& project = {});
 }  // namespace livehd::placement

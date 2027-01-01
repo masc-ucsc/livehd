@@ -15,6 +15,7 @@ struct Clock_planning_model {
 };
 Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, const physical::Floorplan&, const Net_wire_rc&);
 struct Clock_chunk_homes {
+  std::map<std::string, std::string, std::less<>> workers;
   std::map<std::pair<bool, std::string>, std::string> members;
   std::set<std::string, std::less<>> obstacles;  // macros that were fixed before the plan: a wall may cross them
   std::map<std::string, std::vector<std::array<double, 4>>> regions;

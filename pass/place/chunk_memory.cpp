@@ -39,16 +39,20 @@ uint64_t bytes(long double value) {
   const auto rounded = std::ceil(value);
   return rounded >= 0x1p64L ? UINT64_MAX : static_cast<uint64_t>(rounded);
 }
+const char* sample_scope(const std::string& context) {
+  if (context.starts_with(route_memory_prefix)) {
+    return "whole_design_through_detail_route";
+  }
+  return context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream";
+}
 std::vector<Memory_sample> read_samples(const std::string& context, const metadata::Bundle& b) {
   std::vector<Memory_sample> out;
   for (auto* r : b.select(memory_sample_class, "")) {
     if (!r->HasMember("context") || !(*r)["context"].IsString() || context != (*r)["context"].GetString()) {
       continue;
     }
-    if (!r->HasMember("scope") || !(*r)["scope"].IsString()
-        || std::string_view((*r)["scope"].GetString())
-               != (context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream")
-        || !r->HasMember("metric") || !(*r)["metric"].IsString()
+    if (!r->HasMember("scope") || !(*r)["scope"].IsString() || std::string_view((*r)["scope"].GetString()) != sample_scope(context) || !r->HasMember("metric")
+        || !(*r)["metric"].IsString()
         || std::string_view((*r)["metric"].GetString()) != (context.starts_with("home-v1:") ? "worker_peak_rss" : "sampled_process_tree_rss")) {
       continue;
     }
@@ -97,8 +101,7 @@ rapidjson::Document record(const std::string& context, const Memory_sample& s) {
       .AddMember("counts", n, a)
       .AddMember("start_bytes", s.start, a)
       .AddMember("peak_bytes", s.peak, a)
-      .AddMember("scope", rapidjson::StringRef(context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream"),
-                 a)
+      .AddMember("scope", rapidjson::StringRef(sample_scope(context)), a)
       .AddMember("metric", rapidjson::StringRef(context.starts_with("home-v1:") ? "worker_peak_rss" : "sampled_process_tree_rss"), a);
   return r;
 }
@@ -128,6 +131,37 @@ uint64_t Chunk_predictor::variable(const Memory_counts& n) const {
 uint64_t Chunk_predictor::peak(const Memory_counts& n) const {
   auto v = variable(n);
   return UINT64_MAX - baseline < v ? UINT64_MAX : baseline + v;
+}
+namespace {
+constexpr double route_body = 64 * 1024., route_incidence = 1024., route_site = 144.;
+}
+// Once a worker has a shape, the grid covers its entire bounding box,
+// including the parts belonging to adjacent workers. A per-macro average
+// can underestimate a worker with larger memories or wider channels.
+uint64_t Chunk_predictor::route_workspace(uint64_t cells, uint64_t incidences, double sites) const {
+  if (!context.starts_with(route_memory_prefix)) {
+    return 0;
+  }
+  return bytes(route_body * cells + route_incidence * incidences + route_site * sites);
+}
+// The live graph, routing trees and extraction state coexist with the router's
+// spatial grid. The grid covers channels and macro sites even on a sparse die.
+// Fold its cold estimate into the two body rates so the per-home charges add
+// up and replay can use the four rates recorded with the original cut.
+void Chunk_predictor::account_for_route(const Memory_counts& counts, double sites, double macro_fraction) {
+  if (!context.starts_with(route_memory_prefix) || (!counts[0] && !counts[1])) {
+    return;
+  }
+  const double grid = route_site * sites;
+  const double macros = !counts[0] ? 1. : !counts[1] ? 0. : std::clamp(macro_fraction, 0., 1.);
+  Chunk_predictor cold;
+  cold.rate = {route_body + grid * (1 - macros) / std::max<uint64_t>(1, counts[0]), route_body + grid * macros / std::max<uint64_t>(1, counts[1]),
+               route_incidence, route_incidence};
+  // A measured high-water mark already includes the grid. Only use the
+  // untrained estimate where it predicts more growth than that evidence.
+  if (cold.variable(counts) > variable(counts)) {
+    rate = cold.rate;
+  }
 }
 Chunk_predictor Chunk_predictor::fit(const std::string& ctx, const std::vector<Memory_sample>& all) {
   Chunk_predictor out;

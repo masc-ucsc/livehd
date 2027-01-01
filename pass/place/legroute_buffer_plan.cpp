@@ -638,6 +638,23 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
   delays.push_back(source_ohm * first.load_ff * 1e-3);
   segments.push_back(std::move(first));
   out.arrival_ps = arrivals(tree, std::move(delays), segments, sink_ff.size());
+  // Keep the actual per-segment RC for virtual STA. The driver delay in
+  // arrival_ps is a planning estimate. STA will look it up at its own slew.
+  const size_t branches = tree.branches.size();
+  if (branches) {
+    out.segments.load_ff.reserve(segments.size());
+    out.segments.wire_ps.resize(branches + sink_ff.size());
+    out.segments.parent.resize(branches + sink_ff.size());
+    for (size_t i = 0; i < segments.size(); ++i) {
+      const auto& loads = i == branches ? tree.root : tree.branches[i].loads;
+      out.segments.load_ff.push_back(segments[i].load_ff);
+      for (size_t j = 0; j < loads.size(); ++j) {
+        const auto index = loads[j] < 0 ? size_t(-1 - loads[j]) : branches + loads[j];
+        out.segments.wire_ps[index] = segments[i].wire_ps[j];
+        out.segments.parent[index] = i;
+      }
+    }
+  }
   for (auto& s : segments) {
     for (int e : s.edges) {
       ++out.tracks[e];
@@ -672,7 +689,10 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
     out.crowding += (std::max(0., out.pins[t] - room.free_pins[t]) - std::max(0., -room.free_pins[t])) / std::max(1., unit);
     out.tight_resources += room.free_sites[t] - sites + 1e-6 < buffer_sites;
     out.tight_resources += room.free_pins[t] - out.pins[t] < 2;
-    out.pressure += sites / std::max(1., room.free_sites[t]) + out.pins[t] / std::max(1., room.free_pins[t]);
+    const double site_share = sites / std::max(1., room.free_sites[t]);
+    const double pin_share = out.pins[t] / std::max(1., room.free_pins[t]);
+    out.pressure += site_share + pin_share;
+    out.peak_share = std::max({out.peak_share, site_share, pin_share});
   }
   return out;
 }
@@ -942,10 +962,11 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
   }
   // Every compared sink must stay within 1% of the critical path delay and 5% of its reference net delay.
   // With no clock, require a non-increasing estimate at each sink.
-  // Preserve the existing placement and its clock loads when there is room for another
-  // track and buffer on this tree. A lower average utilization alone does not repay a new split.
+  // A tree that spends most of a tile's remaining room can move while
+  // still virtual. Use spare slack only outside the critical window.
   const bool constrained = !stands && (!best || !best->capacity_fit || best->electrical_excess > 0 || best->tight_resources);
-  if (drive.alternate_trees && constrained && remaining && area_budget >= base_area && (!best || !best->masters.empty())
+  const bool balance = !stands && best && best->capacity_fit && timed_sinks && best->peak_share > .75;
+  if (drive.alternate_trees && (constrained || balance) && remaining && area_budget >= base_area && (!best || !best->masters.empty())
       && (net.endpoints.size() >= 2 || sink_ff.size() > drive.fanout)) {
     // An incumbent over the area budget is still the timing reference. Another
     // topology can meet that bound with fewer repeaters.
@@ -971,6 +992,7 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
       return book(*split);
     }
     const auto before = sink_parents(best ? best->topology : reference->topology, net);
+    const auto latest = balance ? deadlines(*best) : std::vector<double>{};
     const auto baseline = best ? best->arrival_ps : std::move(reference->arrival_ps);
     const auto shortage = [](const Buffer_fit& f) { return std::tuple{f.electrical_excess, f.excess + f.crowding, f.tight_resources}; };
     const auto score = [&](const Buffer_fit& f) { return std::tuple{shortage(f), f.pressure, f.area}; };
@@ -988,10 +1010,17 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
         }
         tried.push_back(std::move(edges));
         auto candidate = fit(g, net, tried.back(), drive, sink_ff, source_ohm, base_area, remaining, area_budget, room);
-        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || (best && best->capacity_fit && score(*candidate) >= score(*best))) {
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty()) {
           continue;
         }
-        if (best && best->capacity_fit && !best->alternate && shortage(*candidate) >= shortage(*best)) {
+        if (best && best->capacity_fit && score(*candidate) >= score(*best)) {
+          continue;
+        }
+        if (best && best->capacity_fit && shortage(*candidate) == shortage(*best) && balance) {
+          if (candidate->peak_share >= best->peak_share || candidate->area > best->area || !in_time(candidate->arrival_ps, latest)) {
+            continue;
+          }
+        } else if (best && best->capacity_fit && !best->alternate && shortage(*candidate) >= shortage(*best)) {
           continue;
         }
         if (within_sink_budget(candidate->arrival_ps, baseline, .01 * drive.path_ps)) {

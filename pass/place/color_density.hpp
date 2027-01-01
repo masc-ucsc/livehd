@@ -2,6 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,5 +24,16 @@ std::vector<Density_group> density_groups(const std::vector<Density_color>& colo
 
 // Changed densities only. Conserve the sum of area / density within each
 // home, or across all homes if the next floorplan may move their boundaries.
-std::map<std::string, double> density_proposal(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, bool across_homes);
+// A positive headroom uses normalized GR pressure and caps both sides of
+// each exchange. Earlier learning probes have no measured local capacity.
+std::map<std::string, double> density_proposal(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, bool across_homes,
+                                               double headroom = 0);
+// Stratify each connected group by color. A trial reuses the same component
+// names for all candidate step sizes and for the winning step's validation.
+size_t density_sample_size(size_t cells);
+struct Density_prediction {
+  std::map<std::string, double> targets;
+  std::map<std::string, double> step;  // reservation limit selected per home, zero keeps its control
+};
+Density_prediction predict_density(const std::vector<Density_color>& colors, const std::vector<Density_group>& groups, std::span<const double> pressure);
 }  // namespace livehd::placement

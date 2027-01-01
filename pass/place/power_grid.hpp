@@ -1,5 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <span>
+
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 #include "rapidjson/fwd.h"
@@ -75,5 +77,8 @@ struct Pg_channel_stats {
 // when regenerating PG after final IO legalization. Initial PG precedes IO legalization.
 physical::Floorplan make_power_grid(const physical::Technology&, const physical::Floorplan&, const Pg_profile&, Pg_channel_stats* = nullptr,
                                     bool preserve_signal_terminals = false);
+// Update explicit supply pins for cells replaced on an existing grid.
+// An append-only edit can pass the unchanged prefix of after.components.
+void update_supply_pins(const physical::Technology&, std::span<const physical::Component> before, physical::Floorplan& after);
 void write_power_grid_report(const physical::Floorplan&, const Pg_profile&, const std::string& output_path, const Pg_channel_stats* = nullptr);
 }  // namespace livehd::placement

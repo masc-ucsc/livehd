@@ -20,7 +20,7 @@ uint64_t rounded(uint64_t size) {
 }
 }  // namespace
 
-size_t dissolve_cheap(std::span<Shared_definition> definitions, unsigned percent) {
+size_t dissolve_cheap(std::span<Shared_definition> definitions, unsigned percent, uint64_t per_ram) {
   const auto n = static_cast<uint32_t>(definitions.size());
   // Holders before what they hold. A recursive hierarchy is refused elsewhere: its back edges end the walk.
   std::vector<uint32_t> order;
@@ -40,12 +40,14 @@ size_t dissolve_cheap(std::span<Shared_definition> definitions, unsigned percent
   }
   std::ranges::reverse(order);
 
-  std::vector<uint64_t> logic(n), copies(n);  // of a definition with what dissolves in it, and how many of them are mapped
+  std::vector<uint64_t> logic(n), copies(n), rams(n);  // including the definitions dissolved into this one
   const auto measure = [&] {
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
       logic[*it] = rounded(definitions[*it].size);
+      rams[*it] = definitions[*it].ram_cells;
       for (const auto& [other, count] : definitions[*it].instances) {
         logic[*it] = sat_add(logic[*it], definitions[other].kept ? 0 : sat_mul(logic[other], count));
+        rams[*it] = sat_add(rams[*it], definitions[other].kept ? 0 : sat_mul(rams[other], count));
       }
     }
     // For a kept definition: its places in all that is mapped, each of which would hold a copy.
@@ -63,12 +65,18 @@ size_t dissolve_cheap(std::span<Shared_definition> definitions, unsigned percent
     total = sat_add(total, definitions[d].kept ? logic[d] : 0);
   }
   auto budget = sat_add(sat_mul(total / 100, percent), (total % 100) * percent / 100);
+  // Expose the interface of a repeated RAM bank to its caller. Charge only the logic beyond a
+  // small input cone per macro. Reusing a compute block with private RAMs still saves its datapath.
+  const auto extra = [&](uint32_t d) {
+    const auto allowance = sat_mul(rams[d], per_ram);
+    return sat_mul(logic[d] - std::min(logic[d], allowance), copies[d] - std::min<uint64_t>(copies[d], 1));
+  };
   for (size_t dissolved = 0;; ++dissolved) {
     uint32_t best = n;
     uint64_t least = std::numeric_limits<uint64_t>::max();
     for (uint32_t d = 0; d < n; ++d) {
       if (definitions[d].kept && definitions[d].optional) {
-        if (const auto cost = sat_mul(logic[d], copies[d] - std::min<uint64_t>(copies[d], 1)); cost < least) {
+        if (const auto cost = extra(d); cost < least) {
           best = d;
           least = cost;
         }

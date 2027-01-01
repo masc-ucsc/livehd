@@ -189,8 +189,8 @@ void shape(Chunk_plan& p, const Groups& groups, const Template_rules& rules, con
                 left[axis + 2] = right[axis] = cut;
                 auto a = inv ? left : right, b = inv ? right : left;
                 auto fits = [&](size_t id, const Chunk_box& box) {
-                  return area(box) >= std::max(lower[id], .90 * base[id]) && area(box) <= 1.10 * base[id] && dim(box, 0) >= std::max(pitch[0], min_size[id][0])
-                         && dim(box, 1) >= std::max(pitch[1], min_size[id][1]);
+                  return p.chunks[id].shape.fits(box) && area(box) >= std::max(lower[id], .90 * base[id]) && area(box) <= 1.10 * base[id]
+                         && dim(box, 0) >= std::max(pitch[0], min_size[id][0]) && dim(box, 1) >= std::max(pitch[1], min_size[id][1]);
                 };
                 if (!fits(i, a) || !fits(j, b)) {
                   continue;
@@ -447,9 +447,157 @@ std::vector<Interface_copy_rule> read_interface_copies(const metadata::Bundle* b
   return out;
 }
 
+namespace {
+// Break the perimeters at T junctions. Both workers then name a shared
+// interval by the same coordinates, regardless of their bounding boxes.
+struct Seam {
+  int axis;
+  double line, low, high;
+  std::array<int, 2> owners;
+  struct Request {
+    double target;
+    Interface_contact* local;
+    Interface_contact* peer;
+  };
+  std::vector<Request> requests;
+
+  void assign(double pitch) {
+    if (requests.empty()) {
+      return;
+    }
+    std::stable_sort(requests.begin(), requests.end(), [](auto a, auto b) { return a.target < b.target; });
+    // These are virtual contacts. Compress uniformly on an oversubscribed
+    // seam. Physical track and layer assignments belong to boundary routing.
+    const double gap = std::min(pitch, (high - low) / (requests.size() + 1));
+    // Subtract the required spacing, then pool adjacent out-of-order
+    // means. This minimizes squared movement without reversing buses.
+    struct Pool {
+      double mean;
+      size_t count;
+    };
+    std::vector<Pool> blocks;
+    size_t i = 0;
+    for (const auto& request : requests) {
+      Pool next{request.target - gap * i++, 1};
+      while (!blocks.empty() && blocks.back().mean > next.mean) {
+        const auto prev = blocks.back();
+        blocks.pop_back();
+        next.mean += (prev.mean - next.mean) * prev.count / (prev.count + next.count);
+        next.count += prev.count;
+      }
+      blocks.push_back(next);
+    }
+    i = 0;
+    for (auto [mean, count] : blocks) {
+      const auto first = std::clamp(mean, low + gap, std::max(low + gap, high - gap * requests.size()));
+      for (size_t j = 0; j < count; ++j, ++i) {
+        auto& r = requests[i];
+        r.local->xy[axis] = first + i * gap;
+        r.local->xy[1 - axis] = line;
+        if (r.peer) {
+          r.peer->xy = r.local->xy;
+        }
+      }
+    }
+  }
+};
+
+void tile_contacts(const Chunk_plan& p, std::vector<Interface_net>& wires, double pitch) {
+  std::map<std::pair<int, double>, std::map<double, std::vector<int>>> lines;
+  for (int i = 0; i < int(p.chunks.size()); ++i) {
+    const auto& c = p.chunks[i];
+    auto interval = [&](int k, double line, double lo, double hi) {
+      auto& ends = lines[{k, line}];
+      ends[lo].push_back(i);
+      ends[hi].push_back(i);
+    };
+    if (c.perimeter.empty()) {
+      for (int k : {0, 1}) {
+        for (double line : {c.box[1 - k], c.box[3 - k]}) {
+          interval(k, line, c.box[k], c.box[k + 2]);
+        }
+      }
+    }
+    for (const auto& e : c.perimeter) {
+      interval(int(e[0]), e[1], e[2], e[3]);
+    }
+  }
+  std::vector<Seam> seams;
+  std::vector<std::vector<size_t>> incident(p.chunks.size());
+  for (const auto& [key, ends] : lines) {
+    std::set<int> active;
+    double start = 0;
+    for (const auto& [end, ids] : ends) {
+      if (!active.empty()) {
+        for (int home : active) {
+          incident[home].push_back(seams.size());
+        }
+        seams.push_back({
+            key.first, key.second, start, end, {*active.begin(), *active.rbegin()},
+                {}
+        });
+      }
+      for (int id : ids) {
+        if (!active.erase(id)) {
+          active.insert(id);
+        }
+      }
+      start = end;
+    }
+  }
+  for (auto& w : wires) {
+    if (w.contacts.size() < 2 || !w.contacts.front().origin) {
+      continue;  // Preserve external terminal and authored constraints.
+    }
+    auto sum = w.terminal.value_or(Chunk_point{});
+    for (const auto& t : w.contacts) {
+      for (int k : {0, 1}) {
+        sum[k] += (*t.origin)[k];
+      }
+    }
+    for (auto& t : w.contacts) {
+      const auto a = *t.origin;
+      Chunk_point b;
+      for (int k : {0, 1}) {
+        b[k] = (sum[k] - a[k]) / (w.contacts.size() - 1 + bool(w.terminal));
+      }
+      auto* peer = w.contacts.size() == 2 && !w.terminal ? &w.contacts[1] : nullptr;
+      Seam* best = nullptr;
+      bool shared = false;
+      double target = 0, cost = INFINITY;
+      for (auto id : incident[t.home]) {
+        auto& s = seams[id];
+        const int k = s.axis, m = 1 - k;
+        if (s.owners[0] == s.owners[1] && !w.terminal) {
+          continue;  // An internal crossing cannot leave through the die.
+        }
+        const bool both = peer && peer != &t && (s.owners[0] == peer->home || s.owners[1] == peer->home);
+        const double q = std::clamp(.5 * (a[k] + b[k]), s.low, s.high);
+        const double distance = std::hypot(a[k] - q, a[m] - s.line) + std::hypot(b[k] - q, b[m] - s.line);
+        if (!best || both > shared || (both == shared && distance < cost)) {
+          best = &s;
+          target = q;
+          shared = both;
+          cost = distance;
+        }
+      }
+      if (best) {
+        best->requests.push_back({target, &t, shared ? peer : nullptr});
+      }
+      if (shared) {
+        break;
+      }
+    }
+  }
+  for (auto& s : seams) {
+    s.assign(pitch > 0 ? pitch : 1.);
+  }
+}
+}  // namespace
+
 void refine_templates(Chunk_plan& p, std::vector<Interface_net>& wires, const std::vector<Chunk_object>& objects, const Template_rules& rules, Chunk_box core,
                       Chunk_point pitch, bool move_boxes, const Chunk_edits& edits, const std::vector<Interface_copy_rule>& copies_requested,
-                      const Contact_keys& resolver) {
+                      const Contact_keys& resolver, double signal_pitch) {
   Families families;
   for (size_t i = 0; i < p.chunks.size(); ++i) {
     families[p.chunks[i].partition].push_back(i);
@@ -507,7 +655,7 @@ void refine_templates(Chunk_plan& p, std::vector<Interface_net>& wires, const st
       }
       auto pin = facing(b, dest);
       natural[n].push_back(pin);
-      t.xy = boundary(b, pin);
+      t.xy = p.chunks[t.home].project_port(boundary(b, pin));
       if (!t.role.empty() && !roles[t.home].emplace(t.role, Tap{n, j}).second) {
         ambiguous[t.home].insert(t.role);
       }
@@ -625,7 +773,7 @@ void refine_templates(Chunk_plan& p, std::vector<Interface_net>& wires, const st
   auto put = [&](Tap tap, Pin pin) {
     auto [n, j] = tap;
     auto& t = wires[n].contacts[j];
-    t.xy = boundary(p.chunks[t.home].box, pin);
+    t.xy = p.chunks[t.home].project_port(boundary(p.chunks[t.home].box, pin));
   };
   // Coordinates for a role move together. Count a touched hypernet once even when
   // both endpoints are in the group. Penalize unnecessary movement from its natural contact.
@@ -680,6 +828,9 @@ void refine_templates(Chunk_plan& p, std::vector<Interface_net>& wires, const st
     }
   }
   copy_interfaces(p, wires, copies_requested, resolver, rules);
+  if (!p.fine_tiles.empty() && p.chunks.size() > 1 && rules.empty() && copies_requested.empty()) {
+    tile_contacts(p, wires, signal_pitch);
+  }
   measure_chunk_ports(p, wires, core);
 }
 void measure_chunk_ports(Chunk_plan& p, const std::vector<Interface_net>& wires, Chunk_box core) {

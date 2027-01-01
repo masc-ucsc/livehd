@@ -127,7 +127,7 @@ void size_frozen(fast::Synth_timing& session, const fast::Report_inputs& inputs,
   std::vector<float> hold_floor(nl.pins(), -std::numeric_limits<float>::infinity());
   for (const auto pin : session.engine().endpoint_pins()) {
     if (const auto slack = session.engine().hold_slack(pin); std::isfinite(slack)) {
-      hold_floor[pin] = std::min(0.f, slack) - (inputs.placed ? 10 : 50) * loss;
+      hold_floor[pin] = std::min(0.f, slack) - (inputs.placed && !inputs.hold_liberty_text.empty() ? 10 : 50) * loss;
     }
   }
   const auto time_design = [&] {

@@ -504,11 +504,20 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   // area back would double count overlapping halos, missing rows, fixed cells and blockages.
   g.closed_margins = !halos.empty();
   if (g.closed_margins) {
+    // Clock cells may already occupy part of a macro margin. Measure the
+    // occupied sites against the physical rows before closing the margins.
+    // Those sites support the fixed pins but cannot take new cells.
+    if (!fixed_logic.empty()) {
+      g.logic_sites = count_sites(rows);
+    }
     auto open = rows;
     for (const auto& rect : fixed_logic) {
       reserve_gaps(open, rect);
     }
     auto sites = count_sites(open);
+    for (size_t t = 0; t < g.logic_sites.size(); ++t) {
+      g.logic_sites[t] -= sites[t];
+    }
     if (d.opt.margin_repeaters) {
       g.repeater_sites = sites;
     }
@@ -520,12 +529,19 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
   }
   if (!fixed_logic.empty()) {
-    g.logic_sites = count_sites(rows);
+    if (!g.closed_margins) {
+      g.logic_sites = count_sites(rows);
+    }
     for (const auto& rect : fixed_logic) {
       reserve_gaps(rows, rect);
     }
   }
   g.placeable_sites = count_sites(rows);
+  if (g.closed_margins) {
+    for (size_t t = 0; t < g.logic_sites.size(); ++t) {
+      g.logic_sites[t] += g.placeable_sites[t];
+    }
+  }
   if (d.opt.buffer_drive.fanout && !buffer_exclusions.empty()) {
     // Stage sizing follows tree selection. Reserve enough room at each candidate
     // center for whichever characterized master the tree can choose.
@@ -670,7 +686,21 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     const double lo = (L.horizontal ? r.yl : r.xl) - L.pitch / 2.0, hi = (L.horizontal ? r.yh : r.xh) + L.pitch / 2.0;
     const std::pair tile_columns{g.col_of(r.xl), g.col_of(r.xh - 1)}, tile_rows{g.row_of(r.yl), g.row_of(r.yh - 1)};
     const auto [band0, band1] = L.horizontal ? tile_rows : tile_columns;
-    const auto [along0, along1] = L.horizontal ? tile_columns : tile_rows;
+    auto [along0, along1] = L.horizontal ? tile_columns : tile_rows;
+    if (all_directions && along0 < along1) {
+      // A cut can end partway through a tile. An edge takes the minimum
+      // capacity of its two tiles. A fully covered tile already closes
+      // the inward edge, so keep the opposite edge for pins on the rim.
+      // Without a fully covered tile, keep the cut closed on both sides.
+      const auto low = L.horizontal ? g.left(along0) : g.bottom(along0);
+      const auto high = L.horizontal ? std::min(xh, g.left(along1 + 1)) : std::min(yh, g.bottom(along1 + 1));
+      const bool partial_low = (L.horizontal ? r.xl : r.yl) > low;
+      const bool partial_high = (L.horizontal ? r.xh : r.yh) < high;
+      if (along0 + partial_low <= along1 - partial_high) {
+        along0 += partial_low;
+        along1 -= partial_high;
+      }
+    }
     for (int band = band0; band <= band1; ++band) {
       const auto [a, b] = g.tracks(int(l), band);
       covered.clear();
@@ -707,12 +737,23 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       }
     }
   };
-  for (const auto& e : exclusions) {
-    if (!d.opt.exclusions_block_routing) {
-      break;
-    }
-    for (size_t layer = 0; layer < g.layers.size(); ++layer) {
-      take(layer, e.rect, true);
+  if (d.opt.exclusions_block_routing) {
+    // The row cutter removes sites for the endcaps and the clearance
+    // around each macro. Closing those gaps to wires on every layer
+    // would seal the pins inside the macro. Only the explicit cutouts
+    // belong to another worker.
+    const ph::Rect domain{double(g.x0), double(g.y0), double(xh), double(yh)};
+    for (const auto& b : fp.blockages) {
+      if (b.soft) {
+        continue;
+      }
+      for (const auto& r : b.rectangles) {
+        if (const auto clipped = r.intersection(domain); !clipped.empty()) {
+          for (size_t layer = 0; layer < g.layers.size(); ++layer) {
+            take(layer, clipped, true);
+          }
+        }
+      }
     }
   }
   // The cuts of a via array, most of the power metal's shapes, all name one layer.

@@ -15,28 +15,24 @@
 namespace livehd::placement {
 // The physical member index belongs to a single control. A local key has
 // no coordinates, graph-local IDs, or dependence on unrelated colors.
-void place_impl::Density_study::collect(const View& v, const Options& options, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owner) {
+void place_impl::Density_study::identify(const View& v, const Options& options, const Chunk_model& model, std::span<const int> owner) {
   const auto& d = v.design;
   const auto field = [](uint64_t h, std::string_view part) { return hash_text(part, hash_util::combine64(h, part.size())); };
   const auto tech = hash_text(std::format("color-density-v2:{}:{}:{}:{}:{}", options.technology().content_hash, options.legroute_options.route_layers,
                                           options.chunk_route_layers, options.route_layer_adjustment, options.density));
-  colors.resize(model.objects.size());
-  keys.resize(colors.size());
-  for (size_t i = 0; i < colors.size(); ++i) {
+  keys.assign(model.objects.size(), 0);
+  for (size_t i = 0; i < keys.size(); ++i) {
     const auto& obj = model.objects[i];
     if (!obj.macro && !obj.fixed && obj.id != "__ties" && obj.area > 0) {
-      colors[i] = {obj.id, plan.chunks.at(plan.home[i]).id, obj.cells, obj.area, plan.density[i]};
       keys[i] = field(tech, obj.id);
     }
   }
-  members.reserve(v.cells.size());
   for (size_t i = 0; i < owner.size(); ++i) {
     const int index = owner[i];
-    if (index < 0 || !colors[index].cells) {
+    if (index < 0 || !keys[index]) {
       continue;
     }
     const auto& c = v.cells[i];
-    members.emplace(c.name, index);
     auto& key = keys[index];
     key = hash_util::combine64(key, field(field(0, c.name.view()), c.macro.view()));
   }
@@ -64,13 +60,69 @@ void place_impl::Density_study::collect(const View& v, const Options& options, c
     }
     for (int j = start; j < end; ++j) {
       const size_t node = d.pin2node[d.flat_net2pin[j]];
-      if (node < owner.size() && owner[node] >= 0) {
+      if (node < owner.size() && owner[node] >= 0 && keys[owner[node]]) {
         auto& key = keys[owner[node]];
         key = hash_util::combine64(key, net);
       }
     }
   }
+}
+
+void place_impl::Density_study::collect(const View& v, const Options& options, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owner) {
+  if (keys.empty()) {
+    identify(v, options, model, owner);
+  }
+  colors.resize(model.objects.size());
+  for (size_t i = 0; i < colors.size(); ++i) {
+    const auto& obj = model.objects[i];
+    if (!obj.macro && !obj.fixed && obj.id != "__ties" && obj.area > 0) {
+      colors[i] = {obj.id, plan.chunks.at(plan.home[i]).id, obj.cells, obj.area, plan.density[i]};
+      if (plan.density_source[i] == "learned") {
+        initial[obj.id] = plan.density[i];
+      }
+    }
+  }
   groups = density_groups(colors, model.shared_nets());
+  std::vector<size_t> seen(colors.size()), wanted(colors.size());
+  if (sample_route) {
+    for (const auto& group : groups) {
+      for (int i : group.colors) {
+        wanted[i] = density_sample_size(colors[i].cells);
+      }
+    }
+  } else {
+    members.reserve(v.cells.size());
+  }
+  for (size_t i = 0; i < owner.size(); ++i) {
+    const int index = owner[i];
+    if (index < 0 || !colors[index].cells) {
+      continue;
+    }
+    const auto& c = v.cells[i];
+    // One midpoint per equal interval in the stable physical membership
+    // order. Never sample by iteration order of a hash table.
+    const size_t rank = seen[index]++;
+    const size_t total = colors[index].cells;
+    const size_t count = wanted[index];
+    if (!sample_route || (rank * count + total / 2) / total != ((rank + 1) * count + total / 2) / total) {
+      members.emplace(c.name, index);
+    }
+  }
+}
+
+bool place_impl::Density_study::match_sample(std::span<const size_t> counts, bool control) {
+  if (counts.size() != colors.size()) {
+    return false;
+  }
+  const auto incomplete
+      = [&](const Density_group& group) { return std::ranges::any_of(group.colors, [&](int i) { return counts[i] != density_sample_size(colors[i].cells); }); };
+  // The macro-to-cell handoff can replace a few mapped cells. Freeze the
+  // complete groups at the control. An alternative must measure that same set.
+  if (control) {
+    std::erase_if(groups, incomplete);
+    return !groups.empty();
+  }
+  return !groups.empty() && std::ranges::none_of(groups, incomplete);
 }
 
 // How hard a quick solve pushes the cells apart at its start, against the pull of the wires. A placement starts with a hundredth of
@@ -310,7 +362,8 @@ std::vector<double> color_pressure(const Density_study& study, const ph::Floorpl
   return samples;
 }
 
-// Each experiment is one full placement under the normal trial budget.
+// Predict local steps from a short route. Only the combined choice can
+// consume a placement trial, under the normal work budget.
 // A group borrows pressure information from its neighbors, but keeps a
 // separate key, target and measurement for each constituent color.
 Density_choices density_choices(const Density_study& study, std::span<const double> samples_by_color, const Densities& prior, std::string_view mode, V& run,
@@ -331,21 +384,34 @@ Density_choices density_choices(const Density_study& study, std::span<const doub
       entry.AddMember("id", str(c.id, a), a).AddMember("key", str(key, a), a).AddMember("home", str(c.home, a), a);
       entry.AddMember("group", uint64_t(j), a).AddMember("group_cells", uint64_t(group.cells), a).AddMember("cells", uint64_t(c.cells), a);
       entry.AddMember("base", c.density, a).AddMember("pressure", samples_by_color[i], a);
+      if (study.sample_route) {
+        entry.AddMember("sample_cells", uint64_t(density_sample_size(c.cells)), a);
+      }
       if (auto old = prior.find(key); old != prior.end()) {
-        // A matched earlier win biases the new comparison by at most
-        // half a step. Current demand still decides the area balance.
+        // The control has already used compatible targets. Do not count
+        // the same observation again as extra pressure.
         entry.AddMember("prior", old->second, a);
-        group.pressure += .5 * std::clamp(c.density / old->second - 1., -.05, .05) * c.cells / group.cells;
       }
       samples.PushBack(entry, a);
     }
   }
-  if (mode != "replan") {
+  if (study.sample_route) {
+    const auto begin = Clock::now();
+    auto prediction = predict_density(colors, groups, samples_by_color);
+    V steps(rapidjson::kObjectType);
+    for (const auto& [home, step] : prediction.step) {
+      steps.AddMember(str(home, a), V(step), a);
+    }
+    run.AddMember("density_step_by_chunk", steps, a).AddMember("density_prediction_seconds", elapsed(begin), a);
+    if (!prediction.targets.empty()) {
+      choices.emplace("color-density", std::move(prediction.targets));
+    }
+  } else if (mode != "replan") {
     if (auto local = density_proposal(colors, groups, false); !local.empty()) {
       choices.emplace("color-density", std::move(local));
     }
   }
-  if (mode != "local" && homes.size() > 1) {
+  if (mode != "sample" && mode != "local" && homes.size() > 1) {
     auto global = density_proposal(colors, groups, true);
     if (!global.empty() && (choices.empty() || global != choices.begin()->second)) {
       choices.emplace("chunk-density", std::move(global));
@@ -355,6 +421,41 @@ Density_choices density_choices(const Density_study& study, std::span<const doub
     run.AddMember("color_density", samples, a);
   }
   return choices;
+}
+
+// Keep the control's starting reservations separate from a winning
+// transfer. Replaying a transfer must start from the same control.
+Densities initial_densities(const V& run, bool by_key = false) {
+  Densities result;
+  if (run.HasMember("density_start") && run["density_start"].IsArray()) {
+    for (const auto& item : run["density_start"].GetArray()) {
+      if (!item.IsObject() || !item.HasMember("id") || !item["id"].IsString() || !item.HasMember("key") || !item["key"].IsString() || !item.HasMember("density")
+          || !item["density"].IsNumber()) {
+        return {};
+      }
+      const double d = item["density"].GetDouble();
+      if (!(d > 0 && d <= 1) || !result.emplace(item[by_key ? "key" : "id"].GetString(), d).second) {
+        return {};
+      }
+    }
+  }
+  return result;
+}
+
+void record_initial(const Density_study& study, V& run, Alloc& a) {
+  if (study.initial.empty()) {
+    return;
+  }
+  V entries(rapidjson::kArrayType);
+  for (size_t i = 0; i < study.colors.size(); ++i) {
+    const auto& id = study.colors[i].id;
+    if (auto it = study.initial.find(id); it != study.initial.end()) {
+      V entry(rapidjson::kObjectType);
+      entry.AddMember("id", str(id, a), a).AddMember("key", str(std::to_string(study.keys[i]), a), a).AddMember("density", it->second, a);
+      entries.PushBack(entry, a);
+    }
+  }
+  run.AddMember("density_start", entries, a);
 }
 
 // The densities of the selected trial, whatever its kind: a later trial builds on the best one before it. Only a measured, winning allocation
@@ -416,7 +517,7 @@ void recall_failure(const Failures& failures, Trial& t) {
 }
 
 // Only an exact match may supply coordinates or repeat a trial. Matching
-// local interfaces alone can only reorder new measurements.
+// local interfaces can supply densities for a fresh placement.
 Advice recall(const Learn_phase& phase, const V& runs) {
   Advice result;
   auto& [prior_density, prior, preferred, failures] = result;
@@ -470,6 +571,13 @@ Advice recall(const Learn_phase& phase, const V& runs) {
         failures[start] |= exact;
       } else if (const auto it = failures.find(start); it != failures.end() && (exact || !it->second)) {
         failures.erase(it);
+      }
+    }
+    for (const auto& [key, value] : initial_densities(run, true)) {
+      if (failed) {
+        prior_density.erase(key);
+      } else {
+        prior_density[key] = value;
       }
     }
     if (!targets->empty()) {
@@ -554,6 +662,9 @@ void install_seed(Options& o, const Learn_phase& phase) {
   o.learned_density = phase.density_targets;
   if (phase.chunk_plan && o.fp_chunks) {
     o.accepted_chunk_plan = phase.chunk_plan;
+    if (phase.selected == "hierarchy") {
+      o.chunk_repeated_scopes = true;
+    }
   }
 }
 
@@ -569,6 +680,7 @@ bool recall_seed(Options& o, Learn_phase& phase, const V& prior) {
     phase.seed = std::make_shared<const ph::Floorplan>(std::move(seed));
     phase.selected = prior["selected"].GetString();
     phase.density_targets = *density_targets(prior);
+    phase.density_targets.merge(initial_densities(prior));
     install_seed(o, phase);
     return true;
   } catch (const std::exception& e) {
@@ -725,7 +837,7 @@ bool record_allocation(const Trial& control, const Trial& trial, V& record, Allo
 }
 
 // One short global route by the real capacities, with the repeaters that the long wires will need.
-void measure_route(const Options& o, const Result& r, hhds::Graph& source, Trial& t, V& record, Alloc& a) try {
+std::vector<double> measure_route(const Options& o, const Result& r, hhds::Graph& source, Trial& t, V& record, Alloc& a, Density_study* study, bool probe) try {
   auto check = o;
   isolate_trial(check);
   check.legroute_options.global_rounds = std::min(check.legroute_options.global_rounds, 2u);
@@ -739,6 +851,16 @@ void measure_route(const Options& o, const Result& r, hhds::Graph& source, Trial
   }
   record.AddMember("net_pops_limit", check.legroute_plan.net_pops, a).AddMember("route_rounds_limit", check.legroute_options.global_rounds, a);
   const auto begin = Clock::now();
+  std::vector<int> sampled_colors;
+  if (probe && study && study->sample_route) {
+    auto& sample = check.legroute_options.density_sample;
+    for (size_t i = 0; i < r.floorplan.components.size(); ++i) {
+      if (const auto it = study->members.find(r.floorplan.components[i].name); it != study->members.end()) {
+        sample.push_back(i);
+        sampled_colors.push_back(it->second);
+      }
+    }
+  }
   const auto with_memories = detail::technology_of_memories(r, check);
   const auto plan = frame_verdict_plan(r.floorplan, check, with_memories ? *with_memories : check.technology().lef);
   t.lack = route_lack(plan);
@@ -748,8 +870,48 @@ void measure_route(const Options& o, const Result& r, hhds::Graph& source, Trial
   record.AddMember("capacity", V(capacity, a), a).AddMember("occupied_gcells", uint64_t(plan.occupied_gcells), a);
   record.AddMember("planned_buffers", uint64_t(plan.buffer_demand.planned), a);
   record.AddMember("room", t.lack->none(), a).AddMember("route_seconds", elapsed(begin), a);
+  if (!study || !study->sample_route) {
+    return {};
+  }
+  // Use all signals to compare the actual solves. The local sample only
+  // predicts which alternatives merit one of those solves.
+  t.pressure = double(plan.overflow_tracks + plan.unrouted) / std::max<size_t>(1, plan.signals);
+  record.AddMember("route_pressure", *t.pressure, a);
+  if (!probe) {
+    return {};
+  }
+  record.AddMember("sample_cells", uint64_t(sampled_colors.size()), a).AddMember("sample_tiles", uint64_t(plan.sample_tiles), a);
+  record.AddMember("sample_detours", uint64_t(plan.sample_detours), a).AddMember("sample_seconds", plan.sample_seconds, a);
+  if (sampled_colors.size() != plan.sample_pressure.size() || sampled_colors.empty()) {
+    return {};
+  }
+  std::vector<size_t> counts(study->colors.size());
+  std::vector<double> means(study->colors.size());
+  for (size_t j = 0; j < sampled_colors.size(); ++j) {
+    const double p = plan.sample_pressure[j];
+    if (std::isfinite(p) && p >= 0) {
+      means[sampled_colors[j]] += p;
+      ++counts[sampled_colors[j]];
+    }
+  }
+  const auto groups = study->groups.size();
+  const bool covered = study->match_sample(counts, t.name == "control");
+  if (groups > study->groups.size()) {
+    record.AddMember("excluded_sample_groups", uint64_t(groups - study->groups.size()), a);
+  }
+  if (!covered) {
+    record.AddMember("incomplete_sample", true, a);
+    return {};
+  }
+  for (const auto& group : study->groups) {
+    for (int i : group.colors) {
+      means[i] /= counts[i];
+    }
+  }
+  return means;
 } catch (const std::exception& e) {
   record.AddMember("route_error", str(e.what(), a), a);
+  return {};
 }
 
 // The options of a trial of the last stage: global placement alone, with every cell where the wires and the density put it.
@@ -853,6 +1015,35 @@ void record_chunk_trials(const std::string& report, V& run, Alloc& a) {
     }
   }
 }
+
+// Compare the floorplanner's actual cuts. A target count alone says nothing
+// about whether the same logic and memories were kept together.
+struct Cut_feedback {
+  unsigned homes = 0;
+  uint64_t crossings = 0, largest = 0, budget = 0;
+  bool family = false;
+  explicit Cut_feedback(const Result& result) {
+    if (!result.accepted_chunk_plan) {
+      return;
+    }
+    rapidjson::Document plan;
+    plan.Parse(result.accepted_chunk_plan->c_str());
+    if (!plan.IsObject() || !plan.HasMember("chunks")) {
+      return;
+    }
+    family = plan.HasMember("repeated_scope_candidate");
+    homes = plan["chunks"].Size();
+    budget = plan["budget_bytes"].GetUint64();
+    crossings = plan["communication"]["crossing_nets"].GetUint64();
+    for (const auto& home : plan["chunks"].GetArray()) {
+      largest = std::max(largest, home["estimated_bytes"].GetUint64());
+    }
+  }
+  bool fits() const { return homes && (!budget || largest <= budget); }
+  void record(V& trial, Alloc& a) const {
+    trial.AddMember("chunk_count", homes, a).AddMember("crossing_nets", crossings, a).AddMember("largest_chunk_bytes", largest, a);
+  }
+};
 
 // A placement that somebody has already begun, guided or restricted is not learning's to start.
 bool learnable(const hhds::Graph& source, const Options& o) {
@@ -1077,10 +1268,16 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
     return false;
   }
   // An explicit density experiment compares its trials whether or not the control has room.
-  const bool experiment = phase.color_density == "local" || phase.color_density == "replan";
+  const bool experiment = phase.color_density == "local" || phase.color_density == "replan" || phase.color_density == "sample";
   const auto study = o.fp_chunks && phase.color_density != "off" ? std::make_shared<Density_study>() : nullptr;
   if (study) {
+    if (reuse) {
+      study->initial = initial_densities(*prior);
+    } else {
+      study->prior = prior_density;
+    }
     study->in_reservations = experiment;
+    study->sample_route = phase.color_density == "sample" && o.legroute;
   }
   const auto work = estimate_learning(o, phase, false);
   auto& run = start_record(phase, runs, a, "cells", work);
@@ -1173,16 +1370,19 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
       if (experiment && o.arrangement_search_evaluate && placed.parasitics) {
         measure_timing(o, placed, t, trials.front(), record, a);
       }
+      std::vector<double> samples;
       if (!reuse && o.legroute) {
         exploring->watchdog.stage("global routing " + recipe.name);
-        measure_route(o, placed, source, t, record, a);
+        samples = measure_route(o, placed, source, t, record, a, study.get(), !next || density);
       }
-      t.ready = true;
       const bool sample = !reuse && study && !study->groups.empty() && (next ? density : experiment || t.lacks_room());
-      const auto samples = sample ? measure_demand(o, placed, study.get(), t, record, a) : std::vector<double>{};
+      if (sample && !study->sample_route) {
+        samples = measure_demand(o, placed, study.get(), t, record, a);
+      }
       if (sample && density) {
         record_pressure(*study, samples, record, a);
       }
+      t.ready = true;
       if (!next && !reuse) {
         // What else may make room: a density grid that sees narrower gaps, which helps most, other densities for the colors, and another seed
         // for the places of the fillers. An explicit density experiment goes first.
@@ -1245,9 +1445,15 @@ bool place_impl::learn_start(hhds::Graph& source, Options& o, Macro_stage* macro
     phase.seed = capture_seed(o, kept.placed.floorplan, {}, true);
     phase.chunk_plan = selected.chunk_plan;
     phase.density_targets = recipes[best].densities;
+    if (study) {
+      phase.density_targets.insert(study->initial.begin(), study->initial.end());
+    }
     install_seed(o, phase);
     after_quick_solve(o);
     run.AddMember("seed_components", uint64_t(phase.seed->components.size()), a).AddMember("fixed_ios", uint64_t(phase.seed->terminals.size()), a);
+  }
+  if (!reuse && study) {
+    record_initial(*study, run, a);
   }
   if (!reuse && !recipes[best].densities.empty()) {
     record_targets(recipes[best].densities, run, a);
@@ -1297,7 +1503,9 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
   const bool study_density = o.fp_chunks && phase.color_density != "off" && !phase.generators_only;
   auto study = study_density ? std::make_shared<Density_study>() : nullptr;
   if (study) {
+    study->prior = prior_density;
     study->in_reservations = true;
+    study->sample_route = phase.color_density == "sample" && o.legroute;
   }
   Density_choices density_trials;
   std::optional<Result> macro;
@@ -1325,16 +1533,22 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
   if (free_poses.empty()) {
     return false;
   }
-  if (!phase.macro_comparison && (!study || study->groups.empty())) {
+  const auto size = macro->floorplan.components.size();
+  const bool assess_cuts = o.fp_chunks && o.chunk_auto_scopes && !o.chunk_target && !phase.generators_only && size >= Learn_phase::large_frame;
+  const auto control_cut = assess_cuts ? std::optional(Cut_feedback(*macro)) : std::nullopt;
+  const bool hierarchy = control_cut && control_cut->family && control_cut->homes == 1 && control_cut->fits();
+  if (!hierarchy && !phase.macro_comparison && (!study || study->groups.empty())) {
     phase.started = true;
     phase.selected = "control";
     return false;
   }
-  const auto size = macro->floorplan.components.size();
   const int macro_limit = macro_cap(o, phase.iterations);
   std::vector<std::string> names{"control"};
   std::vector<Bank_plan> plans;
   std::vector<Macro_pose> movable;
+  if (hierarchy) {
+    names.emplace_back("hierarchy");
+  }
   if (phase.macro_comparison && !phase.generators_only) {
     names.emplace_back("fixed");
     if (free_poses.size() >= Learn_phase::min_bank) {
@@ -1366,7 +1580,7 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
   const unsigned limit = estimate.limit;
   // If the bank has no distinct movable start, measure cell seed noise.
   if (limit >= 4 && phase.repeat_seed && fixed_bank && movable.empty()) {
-    names.insert(names.begin() + 3, "repeat");
+    names.insert(names.begin() + 3 + hierarchy, "repeat");
   }
   // A movable start compares directly to the free control. The fixed
   // channel proposal also needs its matched fixed replay.
@@ -1385,7 +1599,11 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
     if (name == "fixed" || name == "bank") {
       trial.macro_replay_poses = std::make_shared<const std::vector<Macro_pose>>(name == "fixed" ? free_poses : bank->poses);
     } else {
-      trial.macro_seed = density_trials.contains(name) ? "free" : name;
+      if (name == "hierarchy") {
+        trial.chunk_repeated_scopes = true;
+      } else if (!density_trials.contains(name)) {
+        trial.macro_seed = name;
+      }
       if (name == "bank-movable") {
         trial.macro_replay_poses = std::make_shared<const std::vector<Macro_pose>>(movable);
       }
@@ -1402,7 +1620,8 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
   double margin = o.arrangement_search_margin_pct / 100, slack_margin = 0;
   // Density proposals depend on the control measurement. Only the prefix
   // before their insertion point is known while that control is in flight.
-  const size_t density_slot = (phase.color_density == "auto" && (fixed_bank || !movable.empty())) ? std::min(names.size(), size_t(fixed_bank ? 3 : 2)) : 1;
+  const size_t bank_slots = fixed_bank ? 2 : (movable.empty() ? 0 : 1);
+  const size_t density_slot = std::min(names.size(), 1 + size_t(hierarchy) + (phase.color_density == "auto" ? bank_slots : 0));
   struct Probe {
     std::unique_ptr<hhds::GraphLibrary> macro_library;
     std::optional<Result> arrangement;
@@ -1486,8 +1705,15 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
           }
           work.arrangement = place_frame(source, *work.macro_library, settings);
           handoff = &*work.arrangement;
-          if ((!density && !fs::is_regular_file(dir + "/macro_seed.json")) || handoff->floorplan.die != macro->floorplan.die) {
+          if ((!density && name != "hierarchy" && !fs::is_regular_file(dir + "/macro_seed.json")) || handoff->floorplan.die != macro->floorplan.die) {
             throw std::runtime_error("incompatible macro handoff");
+          }
+        }
+        if (control_cut) {
+          const auto cut = handoff == &*macro ? *control_cut : Cut_feedback(*handoff);
+          cut.record(record, a);
+          if (name == "hierarchy" && (!cut.fits() || cut.homes <= control_cut->homes)) {
+            throw std::runtime_error("no finer hierarchy plan fits the worker budget");
           }
         }
         record["stage"].SetString("macro");
@@ -1562,9 +1788,16 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
           throw std::runtime_error("density transfer left all color seed windows unchanged");
         }
         const bool sample = study && (name == "control" || density) && !study->groups.empty();
+        std::vector<double> samples;
+        if (o.legroute && name != "repeat") {
+          watchdog.stage(label + "global routing");
+          samples = measure_route(work.cells, r, *work.input, t, record, a, study.get(), sample);
+        }
         if (o.legroute || sample || trials.front().pressure) {
           watchdog.stage(label + "routing demand");
-          const auto samples = measure_demand(o, r, sample ? study.get() : nullptr, t, record, a);
+          if (!study || !study->sample_route) {
+            samples = measure_demand(o, r, sample ? study.get() : nullptr, t, record, a);
+          }
           if (density) {
             record_pressure(*study, samples, record, a);
           } else if (!samples.empty()) {
@@ -1577,10 +1810,6 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
               }
             }
           }
-        }
-        if (o.legroute && name != "repeat") {
-          watchdog.stage(label + "global routing");
-          measure_route(work.cells, r, *work.input, t, record, a);
         }
         t.ready = true;
         if (name == "repeat") {
@@ -1643,6 +1872,10 @@ bool place_impl::learn_macros(hhds::Graph& source, Options& o, const Final_input
     if (density_trials.contains(selected.name)) {
       phase.density_targets = density_trials.at(selected.name);
       record_targets(phase.density_targets, run, a);
+    }
+    if (study) {
+      phase.density_targets.insert(study->initial.begin(), study->initial.end());
+      record_initial(*study, run, a);
     }
     install_seed(o, phase);
     run.AddMember("seed_components", uint64_t(phase.seed->components.size()), a).AddMember("fixed_ios", uint64_t(phase.seed->terminals.size()), a);

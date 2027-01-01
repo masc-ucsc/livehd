@@ -599,6 +599,56 @@ void Physical_ranker::fill_virtual(Wire_model& wire) const {
   }
 }
 
+void Physical_ranker::install_plan(Wire_model& wire, std::span<const Route_tree> trees) const {
+  const auto& netlist = *bound_->netlist;
+  const auto& types = netlist.types();
+  if (trees.empty()) {
+    return;
+  }
+  wire.routed_sinks.resize(netlist.pins());
+  wire.routed_trees.reserve(trees.size());
+  std::vector<bool> used(netlist.pins());
+  for (const auto& tree : trees) {
+    const auto driver = resolve_label(Pin_label(tree.driver));
+    const auto net = driver == no_index ? no_index : netlist.net_of(driver);
+    const size_t count = tree.masters.size();
+    const auto invalid = [&] { throw std::invalid_argument(std::format("stale buffer plan at {}", tree.driver)); };
+    if (net == no_index || !netlist.is_driver(driver) || used[driver] || count == 0 || count + 1 != tree.load_ff.size()
+        || count + tree.sinks.size() != tree.parent.size() || tree.parent.size() != tree.wire_ps.size() || netlist.sinks_of(net).size() != tree.sinks.size()) {
+      invalid();
+    }
+    used[driver] = true;
+    const auto first = static_cast<uint32_t>(wire.routed_branches.size());
+    wire.routed_trees.push_back({net, first, static_cast<uint32_t>(count), tree.load_ff.back()});
+    for (size_t i = 0; i < tree.parent.size(); ++i) {
+      const auto parent = tree.parent[i];
+      if (parent > count || (i < count && parent <= i)) {
+        invalid();
+      }
+      const Wire_model::Branch_input link{parent == count ? no_index : first + parent, tree.wire_ps[i]};
+      if (i < count) {
+        const auto type = types.find(tree.masters[i]);
+        if (type == no_index) {
+          invalid();
+        }
+        const auto arcs = types.arcs(type);
+        const auto arc = std::ranges::find_if(arcs, [](const Arc& a) { return a.kind == Arc_kind::combinational && a.sense == Sense::positive; });
+        if (arc == arcs.end()) {
+          invalid();
+        }
+        wire.routed_branches.push_back({link, type, static_cast<uint32_t>(arc - arcs.begin()), tree.load_ff[i]});
+      } else {
+        const auto sink = resolve_label(Pin_label(tree.sinks[i - count]));
+        if (sink == no_index || used[sink] || netlist.net_of(sink) != net) {
+          invalid();
+        }
+        used[sink] = true;
+        wire.routed_sinks[sink] = link;
+      }
+    }
+  }
+}
+
 Wire_model Physical_ranker::ideal_wires() const {
   const auto& netlist = *bound_->netlist;
   const size_t C = netlist.types().corners();
@@ -610,7 +660,7 @@ Wire_model Physical_ranker::ideal_wires() const {
   return wire;
 }
 
-Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
+Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc, Route_plan plan) {
   const auto start = Steady::now();
   const auto& netlist = *bound_->netlist;
   auto wire = ideal_wires();
@@ -625,7 +675,11 @@ Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
     const auto first = m.net_start[n];
     install_net(wire, net, std::span<const uint32_t>(m.pin.data() + first, net.nodes.size()), m.net_root[n], driver, solved);
   }
-  fill_virtual(wire);
+  if (plan) {
+    install_plan(wire, *plan);
+  } else {
+    fill_virtual(wire);
+  }
   stats_.wire_seconds += since(start);
   return wire;
 }
@@ -716,7 +770,7 @@ livehd::timing::Feedback Physical_ranker::rank_trees(const std::shared_ptr<hhds:
 }
 
 void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
-                              const std::set<std::string>& cuts) {
+                              const std::set<std::string>& cuts, Route_plan plan) {
   if (!graph || !rc) {
     throw std::invalid_argument("fast timing requires a graph and in-memory RC");
   }
@@ -738,7 +792,7 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   if (!engine_ || combined != engine_cuts_) {
     build_engine(cuts, *rc);
   }
-  set_wires(wire_model(*rc));
+  set_wires(wire_model(*rc, plan));
 }
 
 void Physical_ranker::set_wires(Wire_model wire) {
@@ -798,10 +852,19 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
 namespace livehd::timing::fast {
 
 livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
-                                                   const std::set<std::string>& cuts) {
-  prepare(graph, rc, cuts);
+                                                   const std::set<std::string>& cuts, Route_plan plan) {
+  prepare(graph, rc, cuts, plan);
   evaluate_engine();
-  return detailed_feedback();
+  auto result = detailed_feedback();
+  if (plan) {
+    result.area += engine_->virtual_buffer_area();
+  }
+  return result;
+}
+
+std::shared_ptr<const Critical_targets> Physical_ranker::rank_targets(const Critical_target_policy& policy) {
+  engine_->rank_targets(policy);
+  return std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, policy));
 }
 
 void Physical_ranker::evaluate_wires(const std::shared_ptr<hhds::Graph>& graph, const std::function<void(Wire_model&)>& fill) {
@@ -948,6 +1011,13 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   const auto& report = engine_->report();
   livehd::timing::Feedback result;
   result.port_drives = port_drives_;
+  result.single_corner = C == 1;
+  auto bindings = std::make_shared<Feedback::Clock_bindings>();
+  const auto& clocks = engine_->constraints().clocks;
+  std::vector<Name> sources;
+  for (const auto& clock : clocks) {
+    sources.emplace_back(clock.name);
+  }
   if (options_.engine.critical_targets) {
     result.critical_targets = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
   }
@@ -962,7 +1032,12 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   float hold_wns = std::numeric_limits<float>::infinity();
   float delay = 0;
   for (const auto pin : engine_->endpoint_pins()) {
-    hold_wns = std::min(hold_wns, engine_->hold_slack(pin));
+    const auto hold = engine_->hold_slack(pin);
+    hold_wns = std::min(hold_wns, hold);
+    if (finite(hold) && hold < 0) {
+      ++result.hold_violations;
+      result.hold_tns += hold;
+    }
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
         if (finite(engine_->arrival(pin, k, t))) {
@@ -1048,7 +1123,15 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     }
     value.criticality = engine_->criticality(pin);
     value.clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
+    if (netlist.pin_type(pin).clock && engine_->clock_network(pin)) {
+      const auto& kind = types.type(type);
+      if ((kind.sequential || kind.memory) && !kind.clock_gate && !netlist.gating_storage(cell)) {
+        const auto source = &engine_->clock_at(pin) - clocks.data();
+        bindings->push_back({dense.layout->labels[i], sources[source], kind.falling_clock != engine_->clock_inverted(pin)});
+      }
+    }
   }
+  result.clocks = std::move(bindings);
   // Share the pin lookup between the absolute slack and period traces.
   if (result.wns) {
     absl::flat_hash_map<uint32_t, size_t> label_of;

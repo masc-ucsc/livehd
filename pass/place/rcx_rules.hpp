@@ -47,5 +47,5 @@ struct Metal {
   size_t net;
   placement::Route_geometry::Span span;
 };
-void extract_metal(Snapshot&, const Rules&, std::vector<Metal>&, int64_t dbu);
+void extract_metal(Snapshot&, const Rules&, std::vector<Metal>&, int64_t dbu, unsigned threads = 1);
 }  // namespace livehd::rcx

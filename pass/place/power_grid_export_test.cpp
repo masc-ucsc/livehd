@@ -51,6 +51,49 @@ ph::Floorplan frame() {
   f.components.push_back({"u0", "cell", loc});
   return f;
 }
+TEST(PowerGridExport, ConeAndClockEditsKeepSupplyPinsOnTheExistingGrid) {
+  const auto tech = technology();
+  auto before = frame();
+  before.special_nets.push_back({
+      "plus", {{"PIN", "plus"}, {"u0", "VDD"}},
+       {},
+       "POWER"
+  });
+  before.special_nets.push_back({"minus", {{"*", "VSS"}}, {}, "GROUND"});
+  auto after = before;
+  after.components.front().name = "new_logic";
+  after.components.push_back({"new_clock", "cell", after.components.front().place});
+  update_supply_pins(tech, before.components, after);
+  const std::vector<ph::Connection> expected{
+      {      "PIN", "plus"},
+      {"new_logic",  "VDD"},
+      {"new_clock",  "VDD"}
+  };
+  EXPECT_EQ(after.special_nets.front().connections, expected);
+  EXPECT_EQ(after.special_nets.back(), before.special_nets.back());
+}
+
+TEST(PowerGridExport, SupplyEditsPreserveDomainAndExistingContacts) {
+  auto tech = technology();
+  tech.macros["wider"] = tech.macros.at("cell");
+  auto before = frame();
+  before.special_nets.push_back({"private", {{"u0", "VDD"}}, {}, "POWER"});
+  before.special_nets.push_back({"VDD", {}, {}, "POWER"});
+  before.special_nets.push_back({"minus", {{"*", "VSS"}}, {}, "GROUND"});
+  auto after = before;
+  after.components.front().macro = "wider";
+  update_supply_pins(tech, before.components, after);
+  EXPECT_EQ(after.special_nets, before.special_nets);
+  after.components.push_back({"new_clock", "cell", after.components.front().place});
+  update_supply_pins(tech, std::span(after.components).first(1), after);
+  update_supply_pins(tech, before.components, after);
+  EXPECT_EQ(after.special_nets[0], before.special_nets[0]);
+  EXPECT_EQ(after.special_nets[1].connections, (std::vector<ph::Connection>{
+                                                   {"new_clock", "VDD"}
+  }));
+  EXPECT_EQ(after.special_nets[2], before.special_nets[2]);
+}
+
 Pg_profile profile(const ph::Technology& t) {
   auto p = power_grid_profile("pg_staggered", t);
   p.stripes.clear();
@@ -365,10 +408,17 @@ TEST(PowerGridExport, ConnectsFixedMacroPinsWithoutReemittingTheirMetal) {
   const ph::Shape sliver{
       "M2", {.239, .130, .245, .154}
   };
+  // A single DBU of overlap rounds the via centre onto a metal edge.
+  const ph::Shape edge{
+      "M2", {.018, .170, .522, .171}
+  };
+  grazing.macros["memory"].pins["VDD"].shapes.push_back(edge);
   grazing.macros["memory"].pins["VDD"].shapes.push_back(sliver);
   EXPECT_NO_THROW(make_power_grid(grazing, f, p));
   // Skipping crossings cannot silently leave the terminal disconnected.
   grazing.macros["memory"].pins["VDD"].shapes = {sliver};
+  EXPECT_THROW(make_power_grid(grazing, f, p), std::invalid_argument);
+  grazing.macros["memory"].pins["VDD"].shapes = {edge};
   EXPECT_THROW(make_power_grid(grazing, f, p), std::invalid_argument);
   // Each declared macro PG pin needs a usable contact, not just another pin
   // on the same net elsewhere in the design.

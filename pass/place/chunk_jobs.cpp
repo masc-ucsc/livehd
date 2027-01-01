@@ -7,6 +7,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -1151,6 +1152,9 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
     }
   } catch (const std::exception& e) {
     reason = e.what();
+    if (reason.find("macro legalization failed") != std::string::npos) {
+      reason = std::format("chunk {}: {}. Rerun fp_plan with a different chunk partition.", job.id, reason);
+    }
     status = "failed";
   }
   report.AddMember("status", str(status, report), a);

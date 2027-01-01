@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "memory_module.hpp"
+#include "memory_policy.hpp"
 
 #include <unistd.h>
 
@@ -1096,39 +1097,6 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   return child;
 }
 
-// Distinct runtime clocks among `mem`'s WRITE ports. A port block without its
-// own `clock_pin` shares the cell-global one (block 0's). A constant clock is a
-// clockless write port (yosys `memory_map` folds a constant-address one into a
-// static entry), so it does not count as a clock.
-size_t write_clock_count(const hhds::Node_class& mem) {
-  std::map<int, bool> read;
-  std::map<int, hhds::Pin_class> clocks;
-  for (const auto& in_pin : mem.inp_sorted_pins()) {
-    const int pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
-    if (off == 10) {
-      read[pid / Ntype::Memory_port_stride] = !gu::const_of(in_pin.get_driver_pin()).is_known_zero();
-    } else if (off == 2) {
-      clocks[pid / Ntype::Memory_port_stride] = in_pin.get_driver_pin();
-    }
-  }
-  std::vector<hhds::Pin_class> distinct;
-  for (const auto& [port, rd] : read) {
-    if (rd) {
-      continue;
-    }
-    auto it = clocks.find(port);
-    if (it == clocks.end()) {
-      it = clocks.find(0);
-    }
-    if (it == clocks.end() || it->second.is_invalid() || it->second.is_const()) {
-      continue;
-    }
-    if (std::ranges::find(distinct, it->second) == distinct.end()) {
-      distinct.push_back(it->second);
-    }
-  }
-  return distinct.size();
-}
 }  // namespace
 
 std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hhds::Node_class& mem) {
@@ -1185,69 +1153,12 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
       if (!gu::has_name(mem)) {
         mem.attr(hhds::attrs::name).set(gu::default_instance_name(mem));
       }
-      uint64_t bits = 0, size = 0;
-      bool inline_array = false;
-      // Every read/write port block carries exactly one address pin (offset 0
-      // of its Memory_port_stride block), so counting those edges counts ports.
-      uint64_t ports = 0;
-      for (const auto& in_pin : mem.inp_sorted_pins()) {
-        const auto in_drv = in_pin.get_driver_pin();
-        auto off = in_pin.get_port_id() % Ntype::Memory_port_stride;
-        if (off == 0) {
-          ++ports;
-        }
-        if (off == 1 && in_drv.is_const()) {
-          bits = gu::const_of(in_drv).to_just_i64();
-        }
-        if (off == 9 && in_drv.is_const()) {
-          size = gu::const_of(in_drv).to_just_i64();
-        }
-        if (off == 7 && in_drv.is_const() && gu::const_of(in_drv).to_just_i64() == 2) {
-          inline_array = true;
-        }
-        if (off == 12) {
-          inline_array = true;
-        }
-        if (off == 14) {
-          // A whole-array `reset` (every `reg m:[N]T = <const>` with a reset)
-          // has no cgen_memory_* wrapper either: cgen emits it as an inline
-          // reg array, so it takes the same instance-module boundary as a
-          // bulk-update cell whether or not it is bit-blasted.
-          inline_array = true;
-        }
-      }
-      for (const auto& out_pin : mem.out_sorted_pins()) {  // a port test: pins, not consumers
-        if (out_pin.get_port_id() == Ntype::Memory_readall_pid) {
-          inline_array = true;
-        }
-      }
-      // Bit-blasting maps every entry to ONE storage flop, and a flop has one
-      // clock: an entry two write clocks can update has no flop realization.
-      // yosys `memory_map` refuses such a memory ("write clock N is
-      // incompatible with other clocks") and leaves bare $memrd/$memwr cells,
-      // which the lowered module used to drop SILENTLY -- an empty `_blasted`
-      // body with every read output undriven, rc=0. Keep the native
-      // (cgen_memory_multiclock_*) instance instead, in every fold mode; a
-      // forced memory=true is warned that it was overridden.
-      // A source `synth.memory` pin (flops|macro|auto) overrides the pass-wide
-      // fold mode for this one memory.
-      Memory_fold mode = pass_mode;
-      std::string source = "pass memory=" + std::string(memory_fold_name(pass_mode));
-      if (const auto a = mem.attr(attrs::synth_policy); a.has()) {
-        const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "memory", "auto");
-        if (pin == "flops") {
-          mode = Memory_fold::Always;
-          source = "pin synth.memory=flops";
-        } else if (pin == "macro") {
-          mode = Memory_fold::Never;
-          source = "pin synth.memory=macro";
-        }
-      }
-      const size_t wr_clocks = write_clock_count(mem);
-      const auto record = [&](std::string_view realization, std::string reason) {
+      const auto decision = memory_decision(mem, pass_mode, max_bits, drop_init);
+      const auto& [bits, size, ports, wr_clocks, inline_array, mode, map, oversized, reason] = decision;
+      const auto record = [&](std::string_view realization) {
         if (report) {
           report->push_back({std::string(graph->get_name()), std::string(gu::default_instance_name(mem)), bits, size, ports, wr_clocks,
-                             std::string(realization), std::move(reason)});
+                             std::string(realization), reason});
         }
       };
       if (wr_clocks > 1) {
@@ -1260,54 +1171,14 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
                   gu::default_instance_name(mem), wr_clocks)
               .emit();
         }
-        record(inline_array ? "inline-array" : "native", "multiclock write ports (" + std::to_string(wr_clocks) + " clocks)");
+        record(inline_array ? "inline-array" : "native");
         if (!inline_array) {
           continue;
         }
         modules.push_back(enclose(*graph, mem, false, nullptr, rtl));
         continue;
       }
-      // The division form never overflows; an unknown `bits` is not oversized.
-      const bool oversized = max_bits && bits && size > max_bits / bits;
-      const bool many_ports = ports > kAutoFoldPortsAbove;
-      bool map = mode == Memory_fold::Always;
-      if (generates_sram(mode)) {
-        // The synth.memory=sram flow: a generated macro has any number of ports, so neither `oversized` nor
-        // `many_ports` applies. A memory folds when it is below the smallest macro (memory_max_bits)
-        // or when no macro can realize it.
-        const auto why_not = sram_macro_refusal(mem, drop_init);
-        const bool tiny = max_bits && bits && size < (max_bits + bits - 1) / bits;
-        // sram_fit (placed `auto`): only a shape an SRAM macro generator would produce becomes a macro; a shallow or
-        // many-ported array (a register file) is cheaper and placeable as flops.
-        const bool shallow = mode == Memory_fold::SramFit && size < kSramFitMinDepth;
-        const bool ported = mode == Memory_fold::SramFit && ports > kSramFitMaxPorts;
-        map = tiny || shallow || ported || !why_not.empty();
-        const std::string tag = std::string(memory_fold_name(mode)) + ": ";
-        record(map ? "flops" : (inline_array ? "inline-array" : "sram"),
-               tiny               ? tag + std::to_string(size * bits) + " bits < macro minimum " + std::to_string(max_bits)
-               : shallow          ? tag + std::to_string(size) + " entries < " + std::to_string(kSramFitMinDepth) + " (no SRAM macro shape)"
-               : ported           ? tag + std::to_string(ports) + " ports > " + std::to_string(kSramFitMaxPorts) + " (no SRAM macro shape)"
-               : !why_not.empty() ? tag + "no macro (" + why_not + ")"
-                                  : tag + "becomes a macro");
-      } else if (mode == Memory_fold::Auto) {
-        // `many_ports` deliberately OVERRIDES memory_max_bits. It is a
-        // MACRO-REALIZABILITY fact, not a budget: tech/rtl ships cgen_memory_*
-        // only up to 4rd_2wr, so there is no macro for an over-3-port array and
-        // keeping it native emits an instantiation of a module that does not
-        // exist. Measured 2026-09-16: dropping this override made dino's
-        // netlist reference `cgen_memory_4rd_32wr_nofwd`, which is not in
-        // tech/rtl -- an unsynthesizable netlist.
-        //
-        // The cost is real and is NOT fixed here: folding dino's 32x64 36-port
-        // regfile bit-blasts it into ~15409 nodes, and because
-        // //bench:dino_synth_lec_synth compares the pre-synthesis design (native
-        // Memory) against the mapped netlist (bit-blasted), LEC sees ~2048
-        // unmatched state cuts and goes UNKNOWN in 3042s where memory=false
-        // PROVES in 145s. That asymmetry belongs to pass/lec -- it should pair a
-        // native memory with the `_blasted` realization that stands for it --
-        // not to this predicate. Do not "fix" the LEC symptom by making the
-        // netlist unimplementable.
-        map = !oversized || many_ports;
+      if (mode == Memory_fold::Auto) {
         if (map && oversized) {
           // Folded on port count alone. Say so: the storage is above the
           // threshold the user set, and this is the reason it folded anyway.
@@ -1329,15 +1200,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
               .emit();
         }
       }
-      if (!generates_sram(mode)) {
-        std::string why = source;
-        if (mode == Memory_fold::Auto) {
-          why = map ? (oversized ? "auto: " + std::to_string(ports) + " ports > " + std::to_string(kAutoFoldPortsAbove) + " has no macro"
-                                 : "auto: " + std::to_string(size * bits) + " bits <= memory_max_bits")
-                    : "auto: " + std::to_string(size * bits) + " bits > memory_max_bits=" + std::to_string(max_bits);
-        }
-        record(map ? "flops" : (inline_array ? "inline-array" : "native"), std::move(why));
-      }
+      record(map ? "flops" : (inline_array ? "inline-array" : (generates_sram(mode) ? "sram" : "native")));
       if (drop_init && !map && generates_sram(pass_mode) && drop_contents_for_macro(mem)) {
         diag::warn("pass.synth", "memory-init-dropped", "unsupported")
             .msg("memory '{}': synth.drop_init=true discarded its power-on contents ({} x {} bits): it becomes an SRAM macro", gu::default_instance_name(mem),

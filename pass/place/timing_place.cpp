@@ -405,8 +405,8 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   if (options.cell_halo) {
     check_placed_legality(initial, options);
   }
-  if (!options.full || rounds == 0 || rounds > 8) {
-    throw std::invalid_argument("timing placement requires full mode and 1..8 rounds");
+  if (!options.full || rounds > 8) {
+    throw std::invalid_argument("timing placement requires full mode and 0..8 rounds");
   }
   Repair_result result;
   result.placed = std::move(initial);
@@ -450,6 +450,11 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   w.EndObject();
   w.Key("initial_timing_source");
   w.String(result.placed.net_weights.empty() ? "first_placement" : "post_synthesis_estimated_wire");
+  w.Key("weights_only");
+  w.Bool(rounds == 0);
+  if (rounds == 0) {
+    refresh_timing_weights(result.placed, options, best);
+  }
   w.Key("skipped_setup_met");
   w.Bool(best.wns && *best.wns >= 0);
   w.Key("before_delay");
@@ -628,7 +633,7 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   w.Key("accepted");
   w.Uint(accepted);
   w.Key("timing_budget_exhausted");
-  w.Bool(admit_trial && !admit_trial());
+  w.Bool(rounds && admit_trial && !admit_trial());
   w.Key("after_delay");
   w.Double(best.delay);
   w.EndObject();

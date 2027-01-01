@@ -445,6 +445,7 @@ cc_binary(
     data = [
         "//tools/routefirst:coordinators",
         "chunk_flow.py",
+        "chunk_route.py",
         "clock_fallback.py",
         "chunk_dispatch.py",
         "chunk_resources.py",

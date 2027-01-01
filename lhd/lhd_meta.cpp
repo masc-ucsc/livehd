@@ -2017,7 +2017,7 @@ int help_command(const Options& opts) {
         "  Compare BSYN implementations of a self-contained .prp, .v or .sv top with one rising-edge clock.\n"
         "  --set synth.dr.spef=FILE uses placement RCX and exports the selected routed SPEF.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
-        "  Use --set synth.clock.tree.after_gr=true for late clock construction.\n"
+        "  synth.clock.tree.after_gr=auto builds late clocks with late data buffers. Use false for early clocks.\n"
         "  Add --set synth.clock.tree.skew_hold_margin_percent=auto or a number to protect each endpoint across trials.\n"
         "  Use --set synth.dr.hold_keep_wns=false to allow hold repair to spend positive setup slack.\n"
         "  See lhd/README.md for supported settings and the selection report.\n");
@@ -2038,6 +2038,7 @@ int help_command(const Options& opts) {
         "  final     place outstanding or selected chunks with their accepted macros fixed\n"
         "  move-io   move a contact and invalidate its incident homes\n"
         "  gui       open the placement controls on an exported plan\n"
+        "  route     place and route the mapped frames of a place.chunk.run=frames workdir\n"
         "Use lhd synth chunk SUBCOMMAND --help for its arguments.\n");
     return 0;
   }

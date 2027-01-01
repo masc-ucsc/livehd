@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 
@@ -63,7 +64,19 @@ void exclusions(Fp_chunk& c) {
   std::sort(cuts.begin(), cuts.end());
   cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
   c.exclusions.clear();
+  // An internal tile edge need not split a placement blockage. Extend each
+  // unchanged band while the sweep is contiguous, even across other bands.
+  std::map<std::pair<double, double>, size_t> last;
   for (size_t i = 1; i < cuts.size(); ++i) {
+    auto block = [&](double bottom, double top) {
+      auto [it, inserted] = last.try_emplace({bottom, top}, c.exclusions.size());
+      if (!inserted && c.exclusions[it->second][2] == cuts[i - 1]) {
+        c.exclusions[it->second][2] = cuts[i];
+        return;
+      }
+      it->second = c.exclusions.size();
+      c.exclusions.push_back({cuts[i - 1], bottom, cuts[i], top});
+    };
     std::vector<std::pair<double, double>> bands;
     for (const auto& t : c.region) {
       if (t[0] <= cuts[i - 1] && cuts[i] <= t[2]) {
@@ -74,12 +87,12 @@ void exclusions(Fp_chunk& c) {
     double low = box[1];
     for (auto [bottom, top] : bands) {
       if (bottom > low) {
-        c.exclusions.push_back({cuts[i - 1], low, cuts[i], bottom});
+        block(low, bottom);
       }
       low = top;
     }
     if (low < box[3]) {
-      c.exclusions.push_back({cuts[i - 1], low, cuts[i], box[3]});
+      block(low, box[3]);
     }
   }
 }

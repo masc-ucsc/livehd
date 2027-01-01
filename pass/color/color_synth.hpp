@@ -9,11 +9,13 @@
 // they have in common. At most 16384: an edit maps its whole color again, so
 // a larger design gets more colors and not larger ones. What the border of a
 // color hides on a slow path, the synthesis joins later. Walls and indivisible
-// operators can exceed the budget.
+// operators and the input cones of connected SRAMs can exceed the budget.
 //
 //   1. WALLS. A memory, a stateful instance, an adder wider than 12 bits, a
 //      multiplier or divider from about 12 x 12 bits, and a barrel shifter are
-//      each one color. A wall takes the wiring that gives it meaning: the slices
+//      each a seed. An SRAM also takes its address, data and enable logic up to
+//      and including launch registers or other SRAMs. Arrays lowered to logic
+//      end the walk. A wall takes the wiring that gives it meaning: the slices
 //      of its output and the packing only it reads. Arithmetic that feeds only
 //      other arithmetic (a multiply into its accumulate) stays with it, also when
 //      it is too small to be a wall itself. A shift

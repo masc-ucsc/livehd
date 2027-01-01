@@ -228,7 +228,9 @@ feedback = ['--set', 'synth.place.core_margin_tracks=3', '--set', 'synth.place.l
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',
             '--set', 'synth.dr.gcell_repair=false', '--set', 'synth.dr.retry_frac=0',
             '--set', 'synth.place.area_restarts=2', '--set', 'synth.route.layers=met1:met2', '--set', 'synth.place.learn=off',
-            '--set', 'synth.dr.partial_ripup=false']
+            '--set', 'synth.dr.partial_ripup=false',
+            # The shorter search and the smaller retry budget close this open.
+            '--set', 'synth.dr.short_search=false', '--set', 'synth.dr.budget_retry_mult=10']
 trial = run('dr_feedback', feedback)
 trace = (root / 'dr_feedback.log').read_text()
 first, failure, retry = trace.partition('core search: utilization 0.7900 not routable')

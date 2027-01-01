@@ -40,10 +40,22 @@ struct Homes {
       c.box = {32. * j, 0, 32. * (j + 1), 32};
       c.density = .5;
     }
-    plan.chunks[0].ports.push_back({"ab", {32, 4}, 1});
-    plan.chunks[1].ports.push_back({"ab", {32, 4}, 1});
-    plan.chunks[1].ports.push_back({"bc", {64, 26}, 4});
-    plan.chunks[2].ports.push_back({"bc", {64, 26}, 4});
+    plan.chunks[0].ports.push_back({
+        "ab", {32, 4},
+         1
+    });
+    plan.chunks[1].ports.push_back({
+        "ab", {32, 4},
+         1
+    });
+    plan.chunks[1].ports.push_back({
+        "bc", {64, 26},
+         4
+    });
+    plan.chunks[2].ports.push_back({
+        "bc", {64, 26},
+         4
+    });
     for (size_t i = 0; i < names.size(); ++i) {
       owners.push_back(model.cell(names[i], "", "", d.node_macro[i], d.node_size_x[i], d.node_size_y[i]));
       plan.home.push_back(names[i].front() - 'a');
@@ -57,12 +69,88 @@ struct Homes {
   }
 };
 
+TEST(ChunkRefine, MacroPlacementUsesIndependentFramesAndPublishesOnlyAfterSuccess) {
+  Homes h;
+  Chunk_macro_plan local{h.model, h.plan, h.owners, h.names};
+  DreamPlace::native::Options ctl;
+  ctl.num_threads = 1;
+  ctl.bins_x = ctl.bins_y = 8;
+  ctl.max_iterations = 4;
+  ctl.macro_only_legalize = ctl.legalize = true;
+  ctl.detailed_place = false;
+  int merged = 0;
+  ctl.after_macro_legalize = [&](auto& d) {
+    EXPECT_EQ(d.num_movable, h.d.num_movable);
+    ++merged;
+  };
+  const auto initial = h.d;
+  auto changed = h.d;
+  changed.node_x[7] = 73;
+  changed.node_y[8] = 4;
+  local.place(h.d, ctl);
+  local.place(changed, ctl);
+  EXPECT_EQ(merged, 2);
+  for (int i = 0; i < h.d.num_movable; ++i) {
+    int home = h.plan.home[h.owners[i]];
+    const auto b = h.plan.chunks[home].box;
+    EXPECT_GE(h.d.node_x[i], b[0] + h.d.node_halo_x[i]);
+    EXPECT_LE(h.d.node_x[i] + h.d.node_size_x[i] + h.d.node_halo_x[i], b[2]);
+    if (home < 2) {
+      EXPECT_EQ(h.d.node_x[i], changed.node_x[i]);
+      EXPECT_EQ(h.d.node_y[i], changed.node_y[i]);
+    }
+  }
+  EXPECT_EQ(h.d.node_x.back(), initial.node_x.back());
+  EXPECT_EQ(h.d.node_y.back(), initial.node_y.back());
+  auto failed = initial;
+  ctl.after_macro_legalize = [](auto&) { throw Chunk_placement_error("last", "no track access"); };
+  EXPECT_THROW(local.place(failed, ctl), Chunk_placement_error);
+  EXPECT_EQ(failed.node_x, initial.node_x);
+  EXPECT_EQ(failed.node_y, initial.node_y);
+}
+
+TEST(ChunkRefine, ParallelMacroPlansKeepExclusionsAndMatchSerial) {
+  auto& jobs = Job_manager::global();
+  const auto saved = jobs.ceiling();
+  auto probe = jobs.exchange_probe([] { return Host_resources{.cpus = 8, .ram = 32ull << 30, .available = 24ull << 30, .rss = 1ull << 20}; });
+  Homes h;
+  for (auto& home : h.plan.chunks) {
+    home.bytes = 1ull << 20;
+  }
+  h.plan.chunks[2].exclusions.push_back({80, 16, 96, 32});
+  h.plan.fine_tiles.resize(3);
+  h.plan.pitch = {1, 1};
+  h.plan.seeds.resize(h.names.size());
+  h.plan.seeds[4] = {43, 10, 49, 16};
+  h.plan.seeds[7] = {67, 8, 73, 14};
+  h.plan.seeds[8] = {86, 9, 92, 15};
+  Chunk_macro_plan local{h.model, h.plan, h.owners, h.names};
+  DreamPlace::native::Options ctl;
+  ctl.num_threads = 1;
+  ctl.bins_x = ctl.bins_y = 8;
+  ctl.max_iterations = 4;
+  ctl.macro_only_legalize = ctl.legalize = true;
+  ctl.detailed_place = false;
+  auto a = h.d, b = h.d;
+  jobs.configure(1);
+  EXPECT_NO_THROW(local.place(a, ctl));
+  EXPECT_EQ(local.peak_batch, 1u);
+  jobs.configure(3);
+  EXPECT_NO_THROW(local.place(b, ctl));
+  EXPECT_EQ(local.peak_batch, 3u);
+  EXPECT_EQ(a.node_x, b.node_x);
+  EXPECT_EQ(a.node_y, b.node_y);
+  for (int i : {7, 8}) {
+    EXPECT_TRUE(b.node_x[i] + 5 <= 80 || b.node_y[i] + 5 <= 16);
+  }
+  jobs.configure(saved);
+  jobs.exchange_probe(std::move(probe));
+}
+
 TEST(ChunkRefine, ParallelHomesMatchSerialLearningAndRefinement) {
   auto& jobs = Job_manager::global();
   const auto saved = jobs.ceiling();
-  auto probe = jobs.exchange_probe([] {
-    return Host_resources{.cpus = 8, .ram = 32ull << 30, .available = 24ull << 30, .rss = 1ull << 20};
-  });
+  auto probe = jobs.exchange_probe([] { return Host_resources{.cpus = 8, .ram = 32ull << 30, .available = 24ull << 30, .rss = 1ull << 20}; });
   for (unsigned trials : {0u, 3u}) {
     Homes serial, parallel;
     for (auto& c : parallel.plan.chunks) {
@@ -204,8 +292,8 @@ TEST(ChunkRefine, UnplannedCutKeepsTheSameExteriorAsAnIsolatedSolve) {
   h.d.build_maps();
   Homes single = h;
   h.run(2);
-  auto isolated = refine_chunk_seeds(single.d, single.model, single.plan, single.owners, single.names, 4, 1, {}, 1, nullptr, {},
-                                     {.trials = 2, .flops = single.flops});
+  auto isolated
+      = refine_chunk_seeds(single.d, single.model, single.plan, single.owners, single.names, 4, 1, {}, 1, nullptr, {}, {.trials = 2, .flops = single.flops});
   ASSERT_EQ(isolated.learned, (std::vector<int>{2}));
   EXPECT_EQ(h.d.node_x[2], single.d.node_x[2]);
   EXPECT_EQ(h.d.node_y[2], single.d.node_y[2]);

@@ -60,9 +60,10 @@ private:
     struct Pin {
       Pin_label label;
       uint32_t version, local;  // of its site, and among the pins of its cell
+      uint32_t node;            // index in the solved RC tree, including junctions
     };
     std::vector<Pin> pins;
-    uint32_t driver;
+    uint32_t driver, nodes;
     bool coupled;
     const Wire_rc* model;
     timing::fast::Net_solver::Solved solved;

@@ -1354,6 +1354,28 @@ TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
       "opposite", {{"phase", "Y"}, {"r7", "CLK"}}
   });
 
+  // Check the pre-PCRS plan while the clock arms are still ordinary nets.
+  // The sampled enable can drive repeaters unless it also clocks a load.
+  auto plan = opts;
+  plan.plan_global_buffers = true;
+  for (bool shared_clock : {false, true}) {
+    auto frame = fp;
+    if (shared_clock) {
+      auto& source = *std::ranges::find(frame.nets, Name("q7"), &physical::Net::name);
+      auto& gated = *std::ranges::find(frame.nets, Name("g1"), &physical::Net::name);
+      std::erase(gated.connections, physical::Connection{"r5", "CLK"});
+      source.connections.push_back({"r5", "CLK"});
+    }
+    hhds::GraphLibrary library;
+    const auto graph = physical::mapped_graph(library, frame, plan.technology().lef);
+    const auto drive = global_buffer_drive(plan, *graph, &frame);
+    ASSERT_TRUE(drive.control_drivers);
+    EXPECT_TRUE(drive.control_drivers->contains("a"));
+    EXPECT_TRUE(drive.control_drivers->contains("phase"));
+    EXPECT_TRUE(drive.control_drivers->contains("feeder"));
+    EXPECT_EQ(drive.control_drivers->contains("r7"), shared_clock);
+  }
+
   auto run = build(std::move(fp), 10, 0);
   ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 1u);
   opts.clock_balance = true;

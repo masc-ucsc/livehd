@@ -130,6 +130,32 @@ TEST(LegroutePlan, AsymmetricPlacementReserveKeepsMetalAndPhysicalSites) {
   EXPECT_EQ(adaptive.site_capacity[adaptive.gcell_of(4600, 1200)], 10);
 }
 
+TEST(LegroutePlan, DensitySampleMatchesFullMapWithoutKeepingTheTrees) {
+  Fixture f;
+  f.net({
+      {f.cell("inv",  100,  500), "Y"},
+      {f.cell("inv", 8000, 2500), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.headroom = .05;
+  gcell::Hints hints;
+  const auto full = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &hints);
+  const auto pressure = spread_map(hints, opt.headroom);
+  ASSERT_FALSE(pressure.tiles.empty());
+  opt.keep_edge_capacity = false;
+  opt.headroom = 0;
+  opt.density_sample = {1, 0, 1};
+  const auto sample = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_EQ(sample.sample_pressure.size(), opt.density_sample.size());
+  EXPECT_EQ(sample.sample_tiles, 2u);
+  EXPECT_EQ(sample.residual(), full.residual());
+  for (size_t i = 0; i < opt.density_sample.size(); ++i) {
+    const auto& c = f.fp.components[opt.density_sample[i]];
+    EXPECT_DOUBLE_EQ(sample.sample_pressure[i], pressure.tiles[hints.cells.at(c.name.str())].pressure());
+  }
+}
+
 TEST(LegroutePlan, ExtractionRetainsAccessTilesWithoutDetailedRouteRepair) {
   Fixture f;
   f.net({
@@ -896,12 +922,49 @@ TEST(LegroutePlan, ALongNetWithoutRepeatersIsRoutedAgain) {
     legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &second);
     if (again) {
       ASSERT_EQ(second.buffers.size(), 1u);
+      const auto& tree = second.buffers.begin()->second;
+      const size_t n = tree.instances.size();
+      EXPECT_EQ(tree.segments.load_ff.size(), n + 1);
+      EXPECT_EQ(tree.segments.parent.size(), n + tree.sinks.size());
+      EXPECT_EQ(tree.segments.wire_ps.size(), tree.segments.parent.size());
+      for (size_t j = 0; j < n; ++j) {
+        EXPECT_GT(tree.segments.parent.at(j), j);
+        EXPECT_LE(tree.segments.parent.at(j), n);
+      }
       EXPECT_GE(second.buffers.begin()->second.instances.size(), 5u);  // over the macro: one at each end
     } else {
       EXPECT_TRUE(second.buffers.empty());
       EXPECT_EQ(second.nets.at("n0").edges, way.edges);
     }
   }
+}
+
+TEST(LegroutePlan, ALocalEditCanRenumberNetsWithoutLosingUnchangedGuides) {
+  Fixture f;
+  for (int i = 0; i < 4; ++i) {
+    f.net({
+        {f.cell("inv",    0,  500 + 500 * i), "Y"},
+        {f.cell("inv", 4000, 2500 - 500 * i), "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.clock_charge = false;
+  opt.keep_edge_capacity = true;
+  auto plan = std::make_shared<gcell::Hints>();
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, plan.get());
+  opt.retained_guides = plan;
+  opt.retained_frame = std::make_shared<ph::Floorplan>(f.fp);
+  for (size_t i = 0; i < f.fp.nets.size(); ++i) {
+    f.fp.nets[i].name = "new_" + std::to_string(i);
+  }
+  std::swap(f.fp.nets[0].connections.back(), f.fp.nets[1].connections.back());
+  testing::internal::CaptureStderr();
+  gcell::Hints edited;
+  const auto report = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &edited);
+  const auto log = testing::internal::GetCapturedStderr();
+  EXPECT_EQ(report.unrouted, 0u);
+  EXPECT_TRUE(log.contains("retained 2 net guides, searching 2")) << log;
+  EXPECT_EQ(edited.nets.at("new_2").edges, plan->nets.at("n2").edges);
 }
 
 TEST(LegroutePlan, PlansOfOnePlacementShareTheirWays) {
@@ -1295,6 +1358,20 @@ TEST(LegroutePlan, ATreeWithASharedForkStaysInARevision) {
   EXPECT_EQ(next.buffers.at("c0:Y").forks.size(), 1u);
 }
 
+TEST(LegroutePlan, SampledEnablesReserveLongBranchesBeforeClockSiting) {
+  Long_nets f;
+  f.opt.virtual_clock_master = "small";
+  f.opt.buffer_drive.sampled_enable_drivers = std::make_shared<const std::set<std::string>>(std::set<std::string>{"c0"});
+  const auto long_span = f.plan({10, 10, 10});
+  EXPECT_TRUE(long_span->buffers.contains("c0:Y"));
+  f.opt.buffer_drive.reach_dbu = 6000;
+  const auto short_span = f.plan({10, 10, 10});
+  EXPECT_FALSE(short_span->buffers.contains("c0:Y"));
+  EXPECT_TRUE(short_span->buffers.contains("c4:Y"));
+  f.opt.virtual_clock_master.clear();
+  EXPECT_TRUE(f.plan({10, 10, 10})->buffers.contains("c0:Y"));
+}
+
 // A revision leaves a net without repeaters alone, and on its way, as long as it is in time.
 TEST(LegroutePlan, ARevisionGivesRepeatersOnlyToABareNetThatIsLate) {
   Long_nets f;
@@ -1428,6 +1505,44 @@ TEST(LegroutePlan, GcellsOnlyThePlannedBufferStagesFillAreNotThePlacedCellsResid
   EXPECT_TRUE(found);
 }
 
+TEST(LegroutePlan, FixedClockSitesInMacroMarginsOnlyFundTheirOwnPins) {
+  Fixture f(20, 4);
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = .5;
+  ram.height = 1;
+  f.fp.components[f.cell("ram", 0, 0)].place.status = ph::Status::FIXED;
+  std::vector<size_t> cells;
+  for (int row = 0; row < 4; ++row) {
+    const auto c = f.cell("inv", 800, 250 * row);
+    f.fp.components[c].name = "__pcrs_clk_" + std::to_string(row);
+    f.fp.components[c].place.status = ph::Status::FIXED;
+    cells.push_back(c);
+  }
+  cells.push_back(f.cell("inv", 900, 0));
+  cells.push_back(f.cell("inv", 900, 250));
+  for (size_t i = 0; i < cells.size(); ++i) {
+    f.net({
+        {                     cells[i], "Y"},
+        {cells[(i + 1) % cells.size()], "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.clock_charge = false;
+  opt.hard_pin_limit = 0;
+  opt.retained_tile_width = 500;
+  opt.macro_halo_x_dbu = 450;  // four free sites outside the margin, eight occupied inside
+  opt.margin_repeaters = true;
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(plan.pin_full_gcells, 0u);
+  EXPECT_DOUBLE_EQ(plan.pin_peak, 1.);
+  const auto extra = f.cell("inv", 900, 500);
+  f.fp.nets.front().connections.push_back({f.fp.components[extra].name, "A"});
+  const auto over = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(over.pin_full_gcells, 1u);
+  EXPECT_DOUBLE_EQ(over.pin_peak, 1.25);
+}
+
 TEST(LegroutePlan, FixedLogicPinsUseTheirOccupiedSitesAndMovablePinsStillNeedFreeSites) {
   Fixture f(8, 1);
   std::vector<size_t> cells;
@@ -1557,6 +1672,37 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
   EXPECT_EQ(bounded.repairs.size(), 1u);
 }
 
+TEST(LegroutePlan, LateRepairPreservesTheCriticalPathWhenOtherCellsCanMove) {
+  Fixture f(64, 8);
+  for (int i = 0; i < 8; ++i) {
+    f.cell("inv", 800, 500);
+  }
+  for (size_t i = 0; i < 8; ++i) {
+    f.net(
+        {
+            {          i, "Y"},
+            {(i + 1) % 8, "A"}
+    },
+        i == 0 ? -1 : 1);
+  }
+  f.fp.nets[6].wires.push_back(ph::Wire{});
+  Legroute_options opt;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.repair_moves = 1;
+  const auto proposal = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_EQ(proposal.repairs.size(), 1u);
+  EXPECT_GT(proposal.repairs.front().component, 1u);
+  EXPECT_LT(proposal.repairs.front().component, 6u);
+  // The final capacity check has no route weights. It should still
+  // preserve the same critical branch when choosing a cell to move.
+  opt.repair_timing = &f.timing;
+  auto check = legroute_plan(f.tech, f.fp, {}, opt);
+  ASSERT_EQ(check.repairs.size(), 1u);
+  EXPECT_EQ(check.repairs.front().component, proposal.repairs.front().component);
+}
+
 TEST(LegroutePlan, AChainLeavesAFullGcellOnce) {
   // A chain of inverters on one place, and more pins in its gcell than there is room for.
   Fixture f(64, 8);
@@ -1631,6 +1777,199 @@ TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
   const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(after.pin_full_gcells, 0u);
   EXPECT_EQ(after.density_full_gcells, 0u);
+}
+
+TEST(LegroutePlan, CountsOnlyExcessLengthBetweenTerminalsAndForks) {
+  gcell::Hints plan;
+  plan.cols = 5;
+  plan.rows = 3;
+  plan.tile_w = 1000;
+  plan.tile_h = 500;
+  plan.site_pitch = 50;
+  plan.row_height = 250;
+  plan.site_capacity.assign(15, 40);
+  plan.placement_load.resize(15);
+  plan.util_h.assign(15, 0);
+  plan.util_v.assign(15, 0);
+  auto& fork = plan.nets["fork"];
+  fork.gcells = {0, 1, 6, 7, 8, 12};
+  fork.edges = {1, 0, 6, 1, 6, 7, 7, 8, 12, 7};
+  fork.access_tiles = {0, 8, 12};
+  fork.no_pattern = true;  // a maze route can still use minimum length
+  auto map = spread_map(plan);
+  EXPECT_EQ(map.routes.crossing, 1u);
+  EXPECT_EQ(map.routes.detoured, 0u);
+  EXPECT_EQ(map.routes.extra_dbu, 0);
+  auto& dogleg = plan.nets["dogleg"];
+  dogleg.gcells = {0, 1, 2, 3, 6, 7};
+  dogleg.edges = {1, 6, 0, 1, 2, 7, 6, 7, 2, 3};
+  dogleg.access_tiles = {0, 3};
+  map = spread_map(plan);
+  EXPECT_EQ(map.routes.crossing, 2u);
+  EXPECT_EQ(map.routes.detoured, 1u);
+  EXPECT_EQ(map.routes.extra_dbu, 1000);
+  EXPECT_EQ(map.routes.wire_dbu, 8000);
+  EXPECT_DOUBLE_EQ(map.tiles[6].detour_share(), .5);
+  EXPECT_DOUBLE_EQ(map.tiles[2].detour_share(), 1);
+  EXPECT_DOUBLE_EQ(map.tiles[0].detour_share(), 0);
+  EXPECT_DOUBLE_EQ(map.tiles[3].detour_share(), 0);
+  EXPECT_DOUBLE_EQ(map.tiles[12].detour_share(), 0);
+  dogleg.access_tiles.push_back(6);
+  EXPECT_EQ(spread_map(plan).routes.detoured, 0u);
+  // The new bend skips the horizontal crossing at 2. A vertical
+  // bottleneck at the same location does not explain this detour.
+  dogleg.gcells = {0, 1, 3, 4, 6, 7, 8};
+  dogleg.edges = {0, 1, 1, 6, 6, 7, 7, 8, 8, 3, 3, 4};
+  dogleg.access_tiles = {0, 4};
+  plan.util_v[2] = 1;
+  EXPECT_EQ(spread_map(plan, .05).tiles[2].bypassed, 0u);
+  plan.util_h[2] = 1;
+  map = spread_map(plan, .05);
+  EXPECT_EQ(map.tiles[2].bypassed, 1u);
+  EXPECT_DOUBLE_EQ(map.tiles[2].detour_share(), 0);
+  EXPECT_DOUBLE_EQ(map.tiles[2].affected_share(), 1);
+  EXPECT_EQ(map.tiles[0].bypassed, 0u);
+  EXPECT_NEAR(map.tiles[2].track_excess, .05 / 6., 1e-9);
+  EXPECT_EQ(map.routes.detoured, 1u);
+}
+
+TEST(LegroutePlan, NearbyColorsCanAbsorbAPinButAnUnchangedDetourEarnsNoCredit) {
+  Fixture f(100, 2);
+  const auto a = f.cell("inv", 2450, 0);
+  const auto b = f.cell("inv", 4600, 0);
+  // Keep the critical path outside the detour so a is free to move.
+  f.net(
+      {
+          {f.cell("inv",    0, 250), "Y"},
+          {f.cell("inv", 4600, 250), "A"}
+  },
+      -1);
+  f.net({
+      {a, "Y"},
+      {b, "A"}
+  });
+  gcell::Hints plan;
+  plan.cols = 5;
+  plan.rows = 1;
+  plan.tile_w = 1000;
+  plan.tile_h = 500;
+  plan.site_pitch = 50;
+  plan.row_height = 250;
+  plan.site_capacity.assign(5, 40);
+  plan.util_h.assign(5, 0);
+  plan.util_v.assign(5, 0);
+  plan.placement_load.assign(5, {.sites = 24, .pins_left = 20});
+  auto map = spread_map(plan);
+  ASSERT_DOUBLE_EQ(map.tiles[2].pressure(), .6);
+  map.tiles[2].branches = 20;
+  map.tiles[2].detours = 1;
+  EXPECT_GT(map.tiles[2].pressure(), 1);
+  Legroute_options opt;
+  opt.headroom = .05;
+  opt.repair_moves = 1;
+  opt.repair_reach = 1;
+  const auto measure = [&] { return legroute_spread(f.tech, f.fp, f.timing, opt, plan, map); };
+  const auto tied = measure();
+  ASSERT_EQ(tied.moves.size(), 1u);
+  EXPECT_EQ(tied.moves[0].x, 1900);
+  EXPECT_EQ(tied.shortfall, 0);
+  map.tiles[3].color_sites = -2;
+  const auto right = measure();
+  ASSERT_EQ(right.moves.size(), 1u);
+  EXPECT_EQ(right.moves[0].x, 3000);
+  plan.placement_load[3].sites = 40;
+  const auto full = measure();
+  ASSERT_EQ(full.moves.size(), 1u);
+  EXPECT_EQ(full.moves[0].x, 1900);
+  // Without detours or a site shortage, a single busy edge has
+  // insufficient weight to request a pin. A band of full edges does.
+  plan.placement_load[3].sites = 24;
+  plan.placement_load[2].pins_left = 10;
+  plan.util_h[2] = 1;
+  map = spread_map(plan, opt.headroom);
+  map.tiles[2].branches = 20;
+  EXPECT_TRUE(measure().moves.empty());
+  plan.util_h[1] = plan.util_h[3] = 1;
+  map = spread_map(plan, opt.headroom);
+  map.tiles[2].branches = 20;
+  EXPECT_EQ(measure().moves.size(), 1u);
+}
+
+TEST(LegroutePlan, SpreadsFromBusyWindowsUsingCurrentCriticalityAndSeeds) {
+  Fixture f(160, 2);
+  const auto a = f.cell("inv", 2000, 0);
+  const auto b = f.cell("inv", 2150, 0);
+  const auto fixed = f.cell("inv", 2300, 0);
+  f.fp.components[fixed].place.status = ph::Status::FIXED;
+  const auto sink = f.cell("inv", 6100, 250);
+  const auto other = f.cell("inv", 6300, 250);
+  f.net(
+      {
+          {   a, "Y"},
+          {sink, "A"}
+  },
+      -1);
+  f.net({
+      {    b, "Y"},
+      {other, "A"}
+  });
+  gcell::Hints plan;
+  plan.cols = 8;
+  plan.rows = 1;
+  plan.tile_w = 1000;
+  plan.tile_h = 500;
+  plan.site_pitch = 50;
+  plan.row_height = 250;
+  plan.site_capacity.assign(8, 40);
+  plan.util_h.assign(8, 0);
+  plan.util_v.assign(8, 0);
+  plan.placement_load.assign(8, {.sites = 2, .pins_left = 20});
+  for (size_t i = 0; i < 3; ++i) {
+    plan.placement_load[i].sites = 39;
+  }
+  Legroute_options opt;
+  opt.repair_moves = 10;
+  opt.repair_reach = 2;
+  opt.headroom = .05;
+  const auto measure = [&] { return legroute_spread(f.tech, f.fp, f.timing, opt, plan, spread_map(plan)); };
+  // Equal site demand can fit on easy crossings. Full tracks at the edge
+  // leave too little margin in the corner's three-tile window.
+  EXPECT_EQ(measure().tight_tiles, 0u);
+  std::fill_n(plan.util_h.begin(), 3, 1);
+  const auto corner = measure();
+  EXPECT_EQ(corner.tight_tiles, 1u);
+  EXPECT_NEAR(corner.shortfall, 1. / 3., 1e-9);
+  ASSERT_EQ(corner.moves.size(), 1u);
+  EXPECT_EQ(corner.moves.front().component, b);
+  EXPECT_EQ(corner.moves.front().x, 3000);
+  EXPECT_EQ(f.fp.components[b].place.x, 2150);
+  // A revised timing order protects the other endpoint, even on the same map.
+  for (const auto& net : f.fp.nets) {
+    for (const auto& pin : net.connections) {
+      f.timing.pin(ph::connection_label(pin.instance, pin.pin)).slack = net.name == "n0" ? 1 : -1;
+    }
+  }
+  const auto revised = measure();
+  ASSERT_EQ(revised.moves.size(), 1u);
+  EXPECT_EQ(revised.moves.front().component, a);
+  std::fill(plan.util_h.begin(), plan.util_h.end(), 0);
+  plan.placement_load[2].pins_left = .5;
+  EXPECT_EQ(measure().tight_tiles, 1u);
+  // The first three tiles now exactly fill the corner window. Moving
+  // a pin from tile two to tile one uses no new sites in that window.
+  plan.placement_load[0].sites = 39;
+  plan.placement_load[1].sites = 29;
+  plan.placement_load[2].sites = 52;
+  opt.repair_reach = 1;
+  opt.move_allowed = [](size_t, int64_t x, int64_t) { return x < 2000; };
+  const auto adjacent = measure();
+  ASSERT_EQ(adjacent.moves.size(), 1u);
+  EXPECT_EQ(adjacent.moves.front().x, 1900);
+  opt.repair_moves = 0;
+  EXPECT_TRUE(measure().moves.empty());
+  EXPECT_GT(measure().shortfall, 0);
+  opt.headroom = 0;
+  EXPECT_EQ(measure().tight_tiles, 0u);
 }
 
 TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
@@ -1889,6 +2228,42 @@ TEST(LegroutePlan, CongestionPressuresMovableCellsWithoutInflatingFixedCells) {
   EXPECT_EQ(limited.unrouted, 12u);
   EXPECT_GT(limited.hot_tiles, 0u);  // movement feedback, while bounded search still creates no inflation pressure
   EXPECT_TRUE(std::ranges::all_of(limited.component_pressure, [](double value) { return value == 1; }));
+}
+
+TEST(LegroutePlan, BoundaryProbeSkipsOnlyProvablyOverloadedCuts) {
+  for (bool horizontal : {true, false}) {
+    Fixture f(64, 8);
+    f.cell("dff", 0, 0);
+    const auto add_crossing = [&] {
+      const auto a = f.cell("inv", 100, 0), b = f.cell("inv", horizontal ? 2500 : 100, horizontal ? 0 : 1500);
+      f.net({
+          {a, "Y"},
+          {b, "A"}
+      });
+    };
+    Legroute_options opt;
+    opt.tile_rows = 2;
+    opt.clock_charge = false;
+    opt.pin_charge = 0;
+    Legroute_cut_check bound;
+    add_crossing();
+    const auto measured = legroute_clean_cut_probe(f.tech, f.fp, opt, {}, nullptr, 0, bound);
+    ASSERT_TRUE(measured);
+    EXPECT_EQ(bound.minimum_overflow, 0u);
+    EXPECT_EQ(measured->residual(), 0u);
+    opt.capacity_share = .1;
+    for (int i = 0; i < 64; ++i) {
+      add_crossing();
+    }
+    EXPECT_FALSE(legroute_clean_cut_probe(f.tech, f.fp, opt, {}, nullptr, 0, bound));
+    EXPECT_GT(bound.minimum_overflow, 0u);
+    EXPECT_EQ(bound.cut_vertical, horizontal);
+    Legroute_cut_check actual;
+    const auto plan = legroute_plan(f.tech, f.fp, {}, opt, {}, nullptr, 0, nullptr, nullptr, nullptr, &actual);
+    EXPECT_GT(plan.overflow_tracks + plan.unrouted, 0u);
+    EXPECT_EQ(actual.minimum_overflow, bound.minimum_overflow);
+    EXPECT_EQ(actual.cut_tracks, bound.cut_tracks);
+  }
 }
 
 TEST(LegroutePlan, ReportsOverflowPerDirectionAndCapacityPerLayer) {

@@ -63,15 +63,17 @@ std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const R
   const auto [least_wns, least_tns] = Setup_noise(period, lacking(best.tns));
   const bool faster = wns > least_wns || tns > least_tns;
   std::vector<std::string_view> refusals;
+  if (best.lost_clock(next)) {
+    return {"clock_coverage"};
+  }
   if (lacking(next.wns) < (reached.setup < 0 ? reached.setup - least_wns : 0)) {  // a clock that was met stays met
     refusals.emplace_back("setup_wns");
   }
   if (lacking(next.tns) < reached.setup_total - least_tns) {
     refusals.emplace_back("setup_tns");
   }
-  // Hold is repaired later, on the routed wires, for area. So only a faster plan may cost some of it, a share of the critical path delay. The
-  // trees of a joint plan can choose between speed and room at each net, so there a hold that was met stays met, and for more than a small
-  // part of the period the worst setup slack has to gain several times the loss.
+  // Retain the characterized hold limits when a separate early corner is
+  // available. A single-corner estimate can spend hold for setup or area.
   const double hold = lacking(best.hold_wns);
   double least_hold = hold - least_wns;
   if (goal == Plan_goal::joint) {
@@ -79,7 +81,7 @@ std::vector<std::string_view> plan_refusals(const Timing_feedback& best, const R
   } else if (faster) {
     least_hold = reached.hold - kHoldPart * best.critical_path_ps() / best.time_unit_ps;
   }
-  if (lacking(next.hold_wns) < least_hold) {
+  if (lacking(next.hold_wns) < least_hold && !best.trades_hold_for_gain(next)) {
     refusals.emplace_back("hold_wns");
   }
   const bool material = (wns > least_wns && wns >= -kMaterialPart * lacking(best.wns)) || (tns > least_tns && tns >= -kMaterialPart * lacking(best.tns));
@@ -315,7 +317,8 @@ Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_p
                              timing.wns.value_or(0) * timing.time_unit_ps, timing.tns.value_or(0) * timing.time_unit_ps,
                              timing.hold_wns.value_or(0) * timing.time_unit_ps, timing.violations, buffers, timing.area);
         };
-        tell(std::format("realized setup slack {} after {}: {}", told(*trial.timing, trial_stats.buffers), told(*expanded.timing, stats.buffers), verdict));
+        tell(std::format("{} setup slack {} after {}: {}", steps.projected ? "projected" : "realized", told(*trial.timing, trial_stats.buffers),
+                         told(*expanded.timing, stats.buffers), verdict));
       }
       if (better) {
         if (steps.local) {
@@ -337,13 +340,23 @@ Buffer_rounds revise_buffer_plan(const physical::Floorplan& frame, std::shared_p
   return report;
 }
 
-Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
-                                 Repair_result& expanded, Virtual_expansion& stats) {
+Buffer_rounds revise_buffer_plan(Result& frame, const Options& options, const Options& late, const Evaluate& evaluate, unsigned rounds, bool log,
+                                 Repair_result& expanded, Virtual_expansion& stats, const Project_trees& project) {
   if (!rounds || !frame.buffer_plan || frame.buffer_plan->buffers.empty() || !expanded.timing) {
     return {};
   }
   auto guides = options;
-  guides.legroute_repair_passes = 0;  // the cells stay where the accepted verdict has them
+  // Clock siting can fill a pin tile even with no new branch in it.
+  // Allow the first projected revision to repair that local shortage.
+  // A timing rejection can be specific to a tree. Keep the repaired
+  // locations as a trial seed across revisions so the next set of trees
+  // can use the same space. Every revision must pass capacity and timing
+  // on that seed before any pose is published.
+  const bool can_repair = project && options.clock_after_gr && options.local_sizing && !frame.cells_legal && options.legroute_repair_passes;
+  guides.legroute_repair_passes = can_repair ? 1 : 0;
+  Staged_poses pending;
+  std::optional<Result> shifted;
+  const auto seed = [&]() -> const Result& { return shifted ? *shifted : frame; };
   auto& route = guides.legroute_options;
   route.keep_edge_capacity = true;
   route.rescue_pops = options.legroute_rescue_pops;
@@ -353,10 +366,24 @@ Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, co
   steps.plan = [&](Plan_revision revision, const Timing_feedback& timing, Legroute_plan_report& checked) {
     route.retained_guides = revision.plan;
     route.buffer_drive.revision = std::make_shared<const Plan_revision>(std::move(revision));
-    auto trial = frame;
-    return clock_sited_buffer_plan(trial, guides, timing, evaluate, checked);
+    auto trial = seed();
+    auto plan = clock_sited_buffer_plan(trial, guides, timing, evaluate, checked, &pending);
+    if (guides.legroute_repair_passes && !pending.poses.empty()) {
+      shifted.emplace(std::move(trial));
+    }
+    guides.legroute_repair_passes = 0;
+    return plan;
   };
+  steps.projected = bool(project);
   steps.realize = [&](std::shared_ptr<gcell::Hints> plan, Virtual_expansion& trial_stats) {
+    if (project) {
+      Repair_result trial;
+      trial.timing = project(seed(), plan->buffers);
+      for (const auto& [driver, tree] : plan->buffers) {
+        trial_stats.buffers += tree.instances.size();
+      }
+      return trial;
+    }
     // The router and the last trial leave gigabytes of free memory behind, and a trial takes the most memory of the flow.
     debug::phase_mem::trim(/*default_on=*/true);
     auto trial = frame;
@@ -376,6 +403,12 @@ Buffer_rounds revise_buffer_plan(const Result& frame, const Options& options, co
   };
   steps.local = options.local_sizing;
   steps.window_percent = options.timing_max_cell_percent > 0 ? options.timing_window_percent : 0;
-  return revise_buffer_plan(frame.floorplan, frame.buffer_plan, steps, rounds, log, expanded, stats);
+  auto report = revise_buffer_plan(frame.floorplan, frame.buffer_plan, steps, rounds, log, expanded, stats);
+  if (report.kept && shifted) {
+    expanded.moved_cells = pending.poses.size();
+    pending.publish();
+    frame = std::move(*shifted);
+  }
+  return report;
 }
 }  // namespace livehd::placement

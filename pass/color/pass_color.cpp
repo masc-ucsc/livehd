@@ -47,7 +47,10 @@ void Pass_color::setup() {
   // The top module is the shared kernel `--top` flag (lhd plumbs it into the
   // `top` label), not a per-pass --set option.
   m.add_label_optional("verbose", "print per-graph coloring statistics", "false");
-  m.add_label_optional("liberty", "INTERNAL: the Liberty whose memory cells get their own color (synth.liberty)", "");
+  m.add_label_optional("liberty", "INTERNAL: Liberty files declaring memory cells and their clock inputs", "");
+  m.add_label_optional("memory", "INTERNAL: effective memory lowering mode", "auto");
+  m.add_label_optional("memory_max_bits", "INTERNAL: memory lowering size threshold", "1024");
+  m.add_label_optional("drop_init", "INTERNAL: allow dropping initial contents of writable memories", "false");
   m.add_label_optional("stats",
                        "print the partition report (count, max/min/avg/median size, singletons, uncolored) to stderr. "
                        "A partition is one (def, color) -- the unit pass.partition emits as `<def>__c<id>`. "
@@ -201,11 +204,26 @@ void Pass_color::color(Eprp_var& var) {
   }
 
   Color_opts opts;
+  if (alg == "synth") {
+    const auto memory = var.get("memory", "auto");
+    const auto mode = livehd::synth::parse_memory_fold(memory);
+    if (!mode) {
+      livehd::diag::err("pass.color", "bad-memory", "io").msg("unknown memory lowering mode '{}'", memory).fatal();
+    }
+    opts.memory_mode = *mode;
+    opts.memory_max_bits = parse_count(var, "memory_max_bits", "1024");
+    opts.drop_init = parse_bool(var.get("drop_init", "false"));
+  }
   opts.verbose = parse_bool(var.get("verbose", "false"));
   const bool stats = parse_bool(var.get("stats", "false"));
   if (const std::string library{var.get("liberty", "")}; !library.empty()) {
     for (const auto& cell : livehd::liberty::scan_memory_cells(library)) {
-      opts.memory_cells.insert(cell.name);
+      auto& clocks = opts.memory_cells[cell.name];
+      for (const auto& pin : cell.pins) {
+        if (pin.clock_input) {
+          clocks.insert(pin.name);
+        }
+      }
     }
   }
   // gid -> graph, so the hierarchy walk can resolve sub-def bodies.
@@ -394,12 +412,19 @@ void Pass_color::color(Eprp_var& var) {
             def.instances.emplace_back(index.at(node.get_subnode_gid()), loop ? loop->count : 1);
           } else if (is_partitionable(node) && !livehd::graph_util::is_source_inversion(node)) {
             const auto op = livehd::graph_util::type_op_of(node);
+            if (op == Ntype_op::Memory && opts.macro(node)) {
+              ++def.ram_cells;
+            } else if (op == Ntype_op::Sub) {
+              if (const auto io = node.get_subnode_io(); io && opts.memory_cells.contains(io->get_name())) {
+                ++def.ram_cells;
+              }
+            }
             const bool state = op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop;
             def.size = sat_add(def.size, sat_add(livehd::graph_util::predict_abc_size(node), state ? synthesis_ge_weight(node) : 0));
           }
         }
       }
-      dissolve_cheap(definitions, dissolve_percent);
+      dissolve_cheap(definitions, dissolve_percent, Synth_rules{}.small_size);
       std::erase_if(reused_bodies, [&](hhds::Gid gid) { return !definitions[index.at(gid)].kept; });
     }
     for (const auto& [gid, graph] : gid2graph) {

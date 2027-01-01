@@ -78,6 +78,12 @@ Edge make_edge(const Sram_tech& tech, bool vertical, size_t count) {
       throw std::invalid_argument("no legal SRAM terminal separation on " + layer);
     }
   }
+  // A legal row of abutting access tracks can consume every route into
+  // the block. Leave an escape track between neighboring terminals on
+  // a physical grid. The storage area still sets the size of sparse banks.
+  if (tech.metal) {
+    edge.step = std::max(edge.step, 2 * pitch);
+  }
   return edge;
 }
 
@@ -187,8 +193,8 @@ Sram_layout plan_sram(const Sram_tech& t, double area_um2, size_t inputs, size_t
   if (t.grid <= 0 || t.dbu <= 0 || t.lr_layer == t.tb_layer || (t.supply_layer == (t.supply_vertical ? t.lr_layer : t.tb_layer))) {
     throw std::invalid_argument("incompatible SRAM grid or layer directions");
   }
-  const auto lr = make_edge(t, false, inputs);
-  const auto tb = make_edge(t, true, outputs_and_clock);
+  auto lr = make_edge(t, false, inputs);
+  auto tb = make_edge(t, true, outputs_and_clock);
   const auto up = [&](double um) {
     const auto db = physical::rounded_dbu(physical::rule_dbu(um, t.dbu), 0);
     if (!db || *db <= 0) {
@@ -203,6 +209,13 @@ Sram_layout plan_sram(const Sram_tech& t, double area_um2, size_t inputs, size_t
   }
   const auto h = std::sqrt(area_um2 * t.aspect);
   const auto w = area_um2 / h;
+  // When both pairs of faces exhaust the array's tracks, escaping one
+  // bus competes with turns from the orthogonal bus. Keep one free lane
+  // on each side of the terminal instead of sharing the same gap.
+  if (t.metal && lr.minimum_length() > up(std::max(h, t.min_dim_um)) && tb.minimum_length() > up(std::max(w, t.min_dim_um))) {
+    lr.step = std::max(lr.step, 3 * lr.pitch);
+    tb.step = std::max(tb.step, 3 * tb.pitch);
+  }
   // Opposite banks cannot touch. Keep at least one supply rectangle per net.
   const auto min_span = 3 * half_pitch + rail_width + t.grid;
   const auto min_depth = 2 * inset + t.grid;

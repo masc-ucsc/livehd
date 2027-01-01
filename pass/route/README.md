@@ -4,6 +4,13 @@ The integrated flow runs with `lhd synth --set synth.place=true --set synth.rout
 Use `lhd route` to replay a particular DEF. Preserve the LEFs, layer range,
 timing inputs and global guides when comparing routing strategies.
 
+When routing a worker, a hard cutout reserves neighboring tracks on
+every layer. If a supply crosses that cutout, a merged track interval
+can have a physical wire end on one side and a virtual boundary on
+the other. Both sides limit the available track length. Only physical
+ends impose corner spacing on the neighboring track. Replaying a DEF
+with adopted wires preserves its rectangular placement blockages.
+
 ## Macro halo reserves
 
 With GCell repair enabled, `gcell.hints` carries the global placement budget
@@ -58,6 +65,15 @@ including the cost in search expansions, routed timing and wire length.
 The router also tracks the ends of fixed macro pins separately from
 merged obstacles. A wire on the next track may need to extend past an
 exposed corner even if the pin has no connected net.
+
+The separate clock stage leaves its wires fixed while signal cells can
+still move. With `synth.dr.pin_guard` enabled, the clock search charges
+for via clearance around fixed data pins and for each new landing that
+an extension covers. To keep longer wires from blocking a row of future
+pin sites, the lowest access layer also pays the cost of a round trip to
+the next parallel layer per row height of wire. Short branches, stacks
+without a parallel alternative and explicit layer prices keep their
+normal wire cost.
 
 On wide pads a legal via can still have no path to the next layer. The
 router retries covered pin edges and can reroute a single blocking signal
@@ -177,21 +193,37 @@ net at 79% full, and the option closes it.
 Signal routing, final sizing and hold repair share the search weight
 `synth.dr.hweight` (1.05). Increasing it favors shorter estimated distance
 to the target and can change which tracks are available to later nets.
-`synth.dr.short_search=true` estimates the remaining horizontal and
-vertical distances at their respective layer prices. Local reroutes then
-use the same retry multiplier as the main search.
+The default `synth.dr.short_search=true` estimates the remaining horizontal
+and vertical distances at their respective layer prices. Its first search
+uses a distance-based expansion limit even at high heuristic weights.
+The default `synth.dr.budget_retry_mult=4` gives retries four times that
+limit. Local reroutes use the same multiplier as the main search.
+To reproduce the earlier synthesis search, set `synth.dr.short_search=false`
+and `synth.dr.budget_retry_mult=10`.
+
+The search queue stores a stable index into the current search alongside
+the state key. Rehashing preserves the index, so both wire and via moves
+can use the stored track and layer directly. A move back to the exact
+predecessor cannot improve its cost. A different run length at that
+location can still admit a via and stays eligible.
 
 The synthesis flow runs up to three verification repair rounds by default.
 Set `synth.dr.verify_repair=0` to disable them. They can reroute disconnected
 signal wires and signals named in geometry findings. If the only findings
 are a small number of unwired signals, the first round can retry them
-outside the global guides on the settled placement. This needs partial
+outside the global guides on the settled placement. A round that
+reconnects signals can retry the remaining ones within the same work
+and recovery budgets. A round without improvement stops the search.
+This needs partial
 rip-up, uses the remaining search budget and skips partial routes
 and pin-window handoffs. Clocks stay routed on their original tracks.
-With short search enabled, this final search uses an unweighted distance
-bound. When sites are settled and no spacing or capacity changes are
-needed, window repair records the changed nets and reservations for
-rollback. Other windows still save the complete router state.
+With short search enabled, the first retry uses an unweighted distance
+bound. Further retries use the requested search weight. During the main
+route and recovery, a repair window with settled sites can save just
+the affected metal, pin escapes and global reservations. A failed
+window also restores earlier capacity rejections and removes new ones
+from the failure report. Windows involving site changes, extra spacing,
+clocks or search history still save the complete router state.
 A round must reduce the total finding count, preserve existing connections and avoid increasing
 the geometry count. A rejected round restores the DEF and findings report.
 When recovering an existing DEF with `route.adopt=true`, the writer keeps

@@ -113,8 +113,10 @@ size_t Clock_trial_timer::fill_wires(const physical::Floorplan& floorplan, const
     if (net.connections.size() != wire.pins.size()) {
       return false;
     }
+    const auto first = pins.size();
+    pins.resize(first + wire.nodes, no_index);
     for (size_t i = 0; i < wire.pins.size(); ++i) {
-      const auto& [label, version, local] = wire.pins[i];
+      const auto& [label, version, local, node] = wire.pins[i];
       if (label != Pin_label(net.connections[i].instance, net.connections[i].pin)) {
         return false;
       }
@@ -122,7 +124,7 @@ size_t Clock_trial_timer::fill_wires(const physical::Floorplan& floorplan, const
       if (!site || site->version != version) {
         return false;
       }
-      pins.push_back(pin_of(*site, local));
+      pins[first + node] = pin_of(*site, local);
     }
     return wire.model == model_of(net, wire.pins[wire.driver].label);
   };
@@ -163,8 +165,8 @@ size_t Clock_trial_timer::fill_wires(const physical::Floorplan& floorplan, const
   };
   size_t first = 0;
   for (const auto* wire : kept) {
-    const auto nodes = std::span(pins).subspan(first, wire->pins.size());
-    install(nodes, nodes[wire->driver], wire->solved);
+    const auto nodes = std::span(pins).subspan(first, wire->nodes);
+    install(nodes, nodes[wire->pins[wire->driver].node], wire->solved);
     first += nodes.size();
   }
   const auto [rc, fallbacks]
@@ -175,6 +177,7 @@ size_t Clock_trial_timer::fill_wires(const physical::Floorplan& floorplan, const
   for (size_t n = 0; n < rc.nets.size(); ++n) {
     const auto& net = rc.nets[n];
     Net_wire wire{};
+    uint32_t root = no_index;
     pins.clear();
     for (uint32_t i = 0; i < net.nodes.size(); ++i) {
       const auto& label = net.nodes[i].pin;
@@ -183,18 +186,45 @@ size_t Clock_trial_timer::fill_wires(const physical::Floorplan& floorplan, const
       pins.push_back(site ? pin_of(*site, local) : no_index);
       if (!label.empty()) {
         if (label == net.driver) {
-          wire.driver = i;
+          root = i;
         }
-        wire.pins.push_back({label, site ? site->version : 0, local});
+        wire.pins.push_back({label, site ? site->version : 0, local, i});
+        wire.nodes = i + 1;
       }
     }
-    const auto driver = net.driver.empty() ? no_index : pins[wire.driver];
-    if (driver != no_index && cells.net_of(driver) != no_index && !solver_.solve(cells, net, pins, wire.driver, driver, wire.solved)) {
+    const auto driver = root == no_index ? no_index : pins[root];
+    if (driver != no_index && cells.net_of(driver) != no_index && !solver_.solve(cells, net, pins, root, driver, wire.solved)) {
       wire.solved = {};
     }
     install(pins, driver, wire.solved);
     if (keep_wires_ && n < changed.size()) {
       const auto& placed = floorplan.nets[changed[n]];
+      // A joined worker tree can start at a receiver and contain
+      // unlabeled junctions between pins. Validate future layouts in
+      // DEF order while reinstalling delays in RC node order.
+      const auto label_of = [](const auto& c) { return Pin_label(c.instance, c.pin); };
+      if (root == no_index || placed.connections.size() != wire.pins.size()) {
+        wires_.erase(placed.name);
+        continue;
+      }
+      if (!std::ranges::equal(wire.pins, placed.connections, {}, &Net_wire::Pin::label, label_of)) {
+        std::unordered_map<Pin_label, Net_wire::Pin> by_label;
+        for (const auto& pin : wire.pins) {
+          by_label.emplace(pin.label, pin);
+        }
+        wire.pins.clear();
+        for (const auto& connection : placed.connections) {
+          if (auto it = by_label.find(label_of(connection)); it != by_label.end()) {
+            wire.pins.push_back(it->second);
+            by_label.erase(it);
+          }
+        }
+        if (wire.pins.size() != placed.connections.size()) {
+          wires_.erase(placed.name);
+          continue;
+        }
+      }
+      wire.driver = std::ranges::find(wire.pins, root, &Net_wire::Pin::node) - wire.pins.begin();
       wire.model = model_of(placed, net.driver);
       wire.coupled = estimate_ && placed.use != "CLOCK";
       wires_.insert_or_assign(placed.name, std::move(wire));

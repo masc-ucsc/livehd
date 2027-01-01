@@ -10,6 +10,30 @@
 
 namespace livehd::placement {
 namespace {
+TEST(Learn, SampleFreezesCoveredGroupsAtControl) {
+  place_impl::Density_study study;
+  study.colors = {
+      {"a", "h", 1000},
+      {"b", "h", 1000},
+      {"c", "h", 2000}
+  };
+  study.groups = {
+      {{0, 1}, 2000},
+      {   {2}, 2000}
+  };
+  std::array<size_t, 3> counts{density_sample_size(1000), density_sample_size(1000) - 1, density_sample_size(2000)};
+  EXPECT_TRUE(study.match_sample(counts, true));
+  ASSERT_EQ(study.groups.size(), 1);
+  EXPECT_EQ(study.groups.front().colors, std::vector<int>{2});
+  ++counts[1];
+  EXPECT_TRUE(study.match_sample(counts, false));
+  --counts[2];
+  EXPECT_FALSE(study.match_sample(counts, false));
+  EXPECT_EQ(study.groups.size(), 1);
+  EXPECT_FALSE(study.match_sample(counts, true));
+  EXPECT_TRUE(study.groups.empty());
+}
+
 TEST(Learn, EstimatesPreRouteWorkIndependentlyOfThreadCountAndRouting) {
   Options o;
   o.iterations = 1500;

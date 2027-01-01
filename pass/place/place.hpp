@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -73,6 +74,7 @@ struct Clock_wire_context;
 struct Net_wire_rc;
 struct Wire_rc;
 struct Chunk_predictor;
+struct Chunk_frame;
 struct Growth_budget;
 struct Result;
 struct Hint_scope;
@@ -334,6 +336,7 @@ struct Options {
   std::shared_ptr<const Chunk_predictor> chunk_predictor;
   bool chunk_require_fit = false;
   bool chunk_repeated_scopes = false;
+  bool chunk_auto_scopes = false;
   bool chunk_pack_scopes = false;
   std::string chunk_route_layers;
   bool io_spread = false;
@@ -343,6 +346,14 @@ struct Options {
   bool io_macro_detour = true;
   unsigned chunk_shape_rank = 0;
   double chunk_area_weight = 0;
+  bool chunk_adaptive_aspect = false;
+  bool chunk_frames = false;  // Export the mapped workers with their accepted macro poses.
+  bool chunk_auto_grid = false;  // Local clocked workers will enable the native grid.
+  std::shared_ptr<const Chunk_frame> chunk_frame;
+  std::set<Name> crossing_pins;  // Fixed shared contacts, excluding ordinary chip IO.
+  std::vector<std::array<double, 4>> worker_exterior;  // Other workers outside the local bounding box, in DBU.
+  double chunk_learn_work = 0;
+  bool chunk_learn_density = false;
   int chunk_target = 0;
   bool chunk_connectivity = true;
   std::string chunk_manifest, chunk_only;  // nonempty manifest: export the accepted home jobs before whole-chip placement
@@ -639,6 +650,8 @@ struct Options {
   std::optional<double> clock_skew_hold_margin_percent;
   std::map<std::string, unsigned> clock_leaf_schedule;
   std::map<std::string, double> clock_leaf_delays_ps;
+  std::string worker_clock;  // Selected sink schedule for a local branch build.
+  bool unified_clock = false;  // Emit the handoff from the connected signal frame.
   std::map<std::string, double> clock_activity;  // Fraction of source cycles active on each physical clock net.
   // Physical driver pins survive net renaming during final legalization, including unbuffered clock outputs.
   std::shared_ptr<const Clock_driver_pins> clock_net_drivers;

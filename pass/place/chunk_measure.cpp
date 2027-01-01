@@ -11,15 +11,34 @@ double overlap(const Chunk_box& a, const Chunk_box& b) {
   return area({std::max(a[0], b[0]), std::max(a[1], b[1]), std::min(a[2], b[2]), std::min(a[3], b[3])});
 }
 Chunk_box bounds(const rapidjson::Value& r) {
-  const auto& b = r["box_dbu"];
+  const auto& b = r.IsArray() ? r : r["box_dbu"];
   return {b[0].GetDouble(), b[1].GetDouble(), b[2].GetDouble(), b[3].GetDouble()};
 }
 }  // namespace
+double Chunk_measure::Row::inside(const Chunk_box& b) const {
+  if (tiles.empty()) {
+    return overlap(box, b);
+  }
+  return std::accumulate(tiles.begin(), tiles.end(), 0., [&](double sum, const auto& t) { return sum + overlap(t, b); });
+}
 Chunk_measure::Chunk_measure(const rapidjson::Value& plan) {
   std::map<std::string, int> ids_by_name;
   for (const auto& c : plan["chunks"].GetArray()) {
     int j = rows.size();
-    rows.push_back({c["id"].GetString(), bounds(c), 0, 0, {}, area(bounds(c))});
+    rows.push_back({c["id"].GetString(), bounds(c), 0, 0, {}, area(bounds(c)), {}});
+    if (c.HasMember("region_dbu")) {
+      auto& row = rows.back();
+      row.capacity = 0;
+      for (const auto& t : c["region_dbu"].GetArray()) {
+        const auto tile = bounds(t);
+        row.tiles.push_back(tile);
+        row.capacity += area(tile);
+        for (int k : {0, 1}) {
+          row.box[k] = std::min(row.box[k], tile[k]);
+          row.box[k + 2] = std::max(row.box[k + 2], tile[k + 2]);
+        }
+      }
+    }
     ids_by_name.emplace(rows.back().id, j);
     for (const auto& m : c["members"].GetArray()) {
       if (!m["macro"].GetBool()) {
@@ -73,7 +92,7 @@ void Chunk_measure::cell(const Chunk_box& b, bool macro, std::string_view color)
     }
     if (node.chunk >= 0) {
       auto& r = rows[node.chunk];
-      double occupied = cut;
+      double occupied = r.tiles.empty() ? cut : r.inside(b);
       for (const auto& strip : r.shared) {
         occupied -= .5 * overlap(b, strip);
       }
@@ -91,7 +110,7 @@ void Chunk_measure::cell(const Chunk_box& b, bool macro, std::string_view color)
       auto& c = it->second;
       c.area += area(b);
       c.in_slot += overlap(c.slot, b);
-      c.in_home += overlap(rows[c.home].box, b);
+      c.in_home += rows[c.home].inside(b);
     }
   }
 }

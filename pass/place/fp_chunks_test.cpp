@@ -15,6 +15,7 @@
 #include "chunk_geometry.hpp"
 #include "chunk_measure.hpp"
 #include "chunk_refine.hpp"
+#include "chunk_slots.hpp"
 #include "chunk_templates.hpp"
 #include "gtest/gtest.h"
 
@@ -226,10 +227,13 @@ TEST(FpChunks, DenseMacroHomeKeepsRelativeLogicReservations) {
   }
   const int left = model.cell("ram_a", "", "", true, 60, 60);
   const int right = model.cell("ram_b", "", "", true, 40, 80);
-  const auto solve = [&] { return model.plan({0, 0, 100, 100}, 1, 1, 0, .6, nullptr, "top"); };
+  // 3200 sites remain. A density of .6 would reserve 5000 of them.
+  EXPECT_THROW(model.plan({0, 0, 100, 100}, 1, 1, 0, .6, nullptr, "top"), Chunk_plan_infeasible);
+  constexpr double density = 3000. / 3200.;
+  const auto solve = [&] { return model.plan({0, 0, 100, 100}, 1, 1, 0, density, nullptr, "top"); };
   const auto base = solve();
-  model.learned_density["a"] = .6 / 1.04;
-  model.learned_density["b"] = .6 / .96;
+  model.learned_density["a"] = density / 1.04;
+  model.learned_density["b"] = density / .96;
   const auto trial = solve();
   const auto area = [](const Chunk_box& box) { return (box[2] - box[0]) * (box[3] - box[1]); };
   EXPECT_EQ(base.seeds[left], trial.seeds[left]);
@@ -532,6 +536,11 @@ TEST(FpChunks, KeepRepeatedParentOccurrencesTogetherBeforeMapping) {
     EXPECT_TRUE(homes.insert(plan.home[i]).second);
   }
   EXPECT_TRUE(homes.insert(plan.home.back()).second);
+  model.target_homes = 5;
+  const auto requested = run();
+  EXPECT_EQ(requested.home, plan.home);
+  EXPECT_EQ(requested.seeds, plan.seeds);
+  EXPECT_EQ(requested.input_key, plan.input_key);
   model.target_homes = 1;
   EXPECT_EQ(run().chunks.size(), 1);
   model.target_homes = 0;
@@ -544,6 +553,223 @@ TEST(FpChunks, KeepRepeatedParentOccurrencesTogetherBeforeMapping) {
   EXPECT_EQ(candidate["siblings"].Size(), 4);
   EXPECT_EQ(candidate["shared_color_uses_per_copy"].GetUint64(), 2);
   EXPECT_EQ(candidate["glue_cells"].GetUint64(), 1);
+}
+
+TEST(FpChunks, LearningKeepsFittingSiblingsAndSplitsOnlyOversizedOnes) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  for (std::string core : {"a", "b", "c", "d"}) {
+    for (std::string part : {"a", "b", "c"}) {
+      auto scope = core + "." + part;
+      model.cell(scope + ".logic", scope, part, false, 1, 1);
+    }
+    model.cell(core + ".ram", core, "cpu", true, 4, 2);
+  }
+  const int glue = model.cell("glue", "", "", false, 1, 1);
+  // The first sibling has more interface activity. Crossings to glue
+  // should not outrank its direct internal connection when it splits.
+  std::vector<int> internal{3, 2}, external{1, glue};
+  model.net(internal, true);
+  model.net(external, true);
+  model.net(external, true);
+  Chunk_predictor predictor;
+  predictor.baseline = 10;
+  predictor.rate = {10, 10, 1, 1};
+  auto run = [&](uint64_t budget) { return model.plan({0, 0, 300, 300}, 1, 1, budget, .6, nullptr, "top", predictor); };
+  const auto control = run(200);
+  ASSERT_EQ(control.chunks.size(), 1);
+  ASSERT_EQ(control.repeated_family.members.size(), 4);
+  const auto natural = run(60);
+  ASSERT_EQ(natural.chunks.size(), 5);
+  model.repeated_scopes = true;
+  EXPECT_EQ(run(200).home, natural.home);
+  model.repeated_scopes = false;
+  const auto smaller = run(50);
+  ASSERT_EQ(smaller.chunks.size(), 6);
+  for (const auto& c : smaller.chunks) {
+    EXPECT_LE(c.bytes, 50);
+  }
+  EXPECT_EQ(smaller.home[3], smaller.home[2]);
+  EXPECT_NE(smaller.home[3], smaller.home[1]);
+  for (int i = 4; i < 16; i += 4) {
+    for (int k = 1; k < 4; ++k) {
+      EXPECT_EQ(smaller.home[i], smaller.home[i + k]);
+    }
+    EXPECT_NE(smaller.home[i], smaller.home[glue]);
+  }
+  // Asking for the count a smaller worker already needs keeps that cut,
+  // even when it subdivides a sibling. A count cannot raise the memory limit.
+  model.target_homes = 5;
+  EXPECT_EQ(run(200).home, natural.home);
+  EXPECT_EQ(run(60).home, natural.home);
+  // The connected fragment of the oversized copy fits beside the glue.
+  const auto merged = run(50);
+  ASSERT_EQ(merged.chunks.size(), 5);
+  EXPECT_EQ(merged.home[1], merged.home[glue]);
+  EXPECT_EQ(merged.home[2], merged.home[3]);
+  for (const auto& c : merged.chunks) {
+    EXPECT_LE(c.bytes, 50);
+  }
+  model.target_homes = 6;
+  EXPECT_EQ(run(50).home, smaller.home);
+  model.target_homes = 1;
+  EXPECT_EQ(run(60).home, natural.home);
+  EXPECT_EQ(run(200).home, control.home);
+}
+
+TEST(FpChunks, RequestedCountPreservesGroupsAndStopsAtLogicColors) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  for (std::string copy : {"a", "b", "c", "d"}) {
+    for (std::string part : {"alu", "pipe"}) {
+      const auto scope = copy + "." + part;
+      const int logic = model.cell(scope + ".logic", scope, part, false, 4, 2);
+      const int ram = model.cell(scope + ".memory", scope, part, true, 4, 2);
+      std::vector<int> pins{logic, ram};
+      model.net(pins, true);
+    }
+  }
+  const int glue = model.cell("glue", "", "", false, 1, 1);
+  model.cell("__ties", "", "", false, 1, 1);
+  for (auto pins : {
+           std::vector<int>{0, glue},
+           std::vector<int>{4,    8}
+  }) {
+    model.net(pins, true);
+  }
+  auto run = [&](int count) {
+    model.target_homes = count;
+    return model.plan({0, 0, 500, 500}, 1, 1, 0, .6, nullptr, "top");
+  };
+  const auto joined = run(4);
+  ASSERT_EQ(joined.chunks.size(), 4);
+  EXPECT_EQ(joined.home[0], joined.home[glue]);
+  for (int i = 0; i < glue; i += 4) {
+    EXPECT_EQ(joined.home[i], joined.home[i + 3]);
+  }
+  const auto divided = run(6);
+  ASSERT_EQ(divided.chunks.size(), 6);
+  for (const auto& home : divided.chunks) {
+    EXPECT_TRUE(std::ranges::all_of(home.objects, [&](int i) { return i / 4 == home.objects.front() / 4; }));
+  }
+  const auto max = run(1024);
+  ASSERT_EQ(max.chunks.size(), 9);
+  for (const auto& home : max.chunks) {
+    EXPECT_EQ(std::ranges::count_if(home.objects, [&](int i) { return !model.objects[i].macro && model.objects[i].id != "__ties"; }), 1);
+  }
+  EXPECT_EQ(max.home, run(9).home);
+}
+
+TEST(FpChunks, MemoryColorsAreIndivisibleAndCountOnce) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  // A macro sharing a logic color can precede its logic in the input.
+  const int a = model.cell("x.a", "x", "tile", true, 2, 4);
+  const int b = model.cell("y.b", "y", "tile", true, 2, 4);
+  const int c = model.cell("x.c", "x", "tile", true, 2, 4);
+  const int d = model.cell("y.d", "y", "tile", true, 2, 4);
+  const int x = model.cell("x.logic", "x", "tile", false, 1, 1);
+  const int y = model.cell("y.logic", "y", "tile", false, 1, 1);
+  model.objects[a].color_id = model.objects[c].color_id = "x.logic";
+  model.objects[b].color_id = model.objects[d].color_id = "y.memory";
+  model.cell("__ties", "", "", false, 1, 1);
+  std::vector<int> pins{a, b, c, d, y};
+  model.net(pins, true);
+  Chunk_predictor predictor;
+  predictor.rate = {10, 5, 0, 0};
+  for (bool connected : {false, true}) {
+    model.connectivity = connected;
+    for (int count : {2, 1024}) {
+      model.target_homes = count;
+      auto plan = model.plan({0, 0, 100, 100}, 1, 1, 0, .7, nullptr, "top", predictor);
+      ASSERT_EQ(plan.chunks.size(), count == 2 ? 2 : 3);
+      EXPECT_EQ(plan.home[a], plan.home[x]);
+      EXPECT_EQ(plan.home[c], plan.home[x]);
+      EXPECT_EQ(plan.home[b], plan.home[d]);
+      if (count > 2) {
+        EXPECT_NE(plan.home[b], plan.home[y]);
+      }
+      auto record = model.record(plan, "top");
+      size_t macros = 0;
+      for (const auto& chunk : record["chunks"].GetArray()) {
+        for (const auto& member : chunk["members"].GetArray()) {
+          if (member["macro"].GetBool()) {
+            ++macros;
+            EXPECT_TRUE(member.HasMember("color_id"));
+          }
+        }
+      }
+      EXPECT_EQ(macros, 4);
+    }
+    model.target_homes = 0;
+    auto plan = model.plan({0, 0, 100, 100}, 1, 1, 20, .7, nullptr, "top", predictor);
+    EXPECT_EQ(plan.home[a], plan.home[x]);
+    EXPECT_EQ(plan.home[c], plan.home[x]);
+    EXPECT_EQ(plan.home[b], plan.home[d]);
+  }
+}
+
+TEST(FpChunks, LocalMemorySlicesStayTogetherUntilTheCutNeedsTheirColors) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  const int left = model.cell("left", "", "", false, 4, 4);
+  const int right = model.cell("right", "", "", false, 4, 4);
+  for (int j = 0; j < 2; ++j) {
+    std::vector<int> bank;
+    for (int k = 0; k < 3; ++k) {
+      const auto id = "bank" + std::to_string(j) + ".slice" + std::to_string(k) + ".memory";
+      const int ram = model.cell(id, "", "", true, 4, 4);
+      model.objects[ram].color_id = id + ".color";
+      bank.push_back(ram);
+      std::vector<int> pins{ram, k == 0 ? left : right};
+      for (int bit = 0; bit < 5; ++bit) {
+        model.net(pins, true);
+      }
+    }
+    bank.push_back(j == 0 ? left : right);
+    model.net(bank, true);
+    model.net(bank, true);
+  }
+  model.target_homes = 2;
+  auto plan = model.plan({0, 0, 100, 100}, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(plan.chunks.size(), 2);
+  EXPECT_NE(plan.home[2], plan.home[5]);
+  for (int k : {2, 5}) {
+    EXPECT_EQ(plan.home[k], plan.home[k + 1]);
+    EXPECT_EQ(plan.home[k], plan.home[k + 2]);
+  }
+  model.target_homes = 1024;
+  EXPECT_EQ(model.plan({0, 0, 100, 100}, 1, 1, 0, .7, nullptr, "top").chunks.size(), 8);
+}
+
+TEST(FpChunks, ConnectedMacrosUseTheSameCutForAWorkerLimitOrACount) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  for (int i = 0; i < 4; ++i) {
+    int logic = model.cell("logic" + std::to_string(i), "", "", false, 1, 1);
+    int ram = model.cell("ram" + std::to_string(i), "", "", true, 6, 6);
+    std::vector<int> pins{logic, ram};
+    model.net(pins, true);
+    pins = {logic};
+    model.net(pins, true, std::array{i < 2 ? 0. : 100., i % 2 ? 0. : 100.});
+  }
+  Chunk_predictor predictor;
+  predictor.rate = {10, 1, 0, 0};
+  auto run = [&](int count, uint64_t bytes) {
+    model.target_homes = count;
+    return model.plan({0, 0, 100, 100}, 1, 1, bytes, .6, nullptr, "top", predictor);
+  };
+  const auto bounded = run(0, 12);
+  ASSERT_EQ(bounded.chunks.size(), 4);
+  for (const auto& home : bounded.chunks) {
+    EXPECT_LE(home.bytes, 12);
+  }
+  EXPECT_EQ(run(4, 0).home, bounded.home);
+  EXPECT_EQ(run(1024, 0).home, bounded.home);
+  EXPECT_EQ(run(2, 12).home, bounded.home);
+  for (int i = 0; i < 8; i += 2) {
+    EXPECT_EQ(bounded.home[i], bounded.home[i + 1]);
+  }
 }
 
 TEST(FpChunks, RepeatedCoresAndScopedGuidanceReplay) {
@@ -573,6 +799,17 @@ TEST(FpChunks, RepeatedCoresAndScopedGuidanceReplay) {
   EXPECT_DOUBLE_EQ(guided.chunks[1].density, .55);
   EXPECT_GT(guided.chunks[0].reserved, guided.chunks[1].reserved);
   auto r = m.record(guided, "top");
+  for (const auto& chunk : r["chunks"].GetArray()) {
+    double area = 0, reserved = 0;
+    for (const auto& color : chunk["members"].GetArray()) {
+      if (!color["macro"].GetBool()) {
+        area += color["area_dbu2"].GetDouble();
+        reserved += color["reserved_dbu2"].GetDouble();
+      }
+    }
+    ASSERT_GT(reserved, 0);
+    EXPECT_DOUBLE_EQ(chunk["logic_density"].GetDouble(), area / reserved);
+  }
   bundle.replace(r);
   metadata::Bundle saved(bundle.json());
   EXPECT_EQ(metadata::canonical(r), metadata::canonical(m.record(run(&saved), "top")));
@@ -836,6 +1073,40 @@ TEST(FpChunks, ConnectedPackingKeepsPairedColorsWithinTheWorkerBudget) {
   EXPECT_EQ(plan().crossing_nets, 3);
 }
 
+TEST(FpChunks, PaddedBankSlotsFitInDenseHomes) {
+  Chunk_model model;
+  model.auto_scopes = true;
+  model.target_homes = 4;
+  for (int bank = 0; bank < 4; ++bank) {
+    auto scope = "bank" + std::to_string(bank);
+    for (int i = 0; i < 6; ++i) {
+      const auto id = scope + ".slice" + std::to_string(i);
+      int ram = model.cell(id, "", "", true, 8, 18);
+      model.objects[ram].color_id = scope;
+      model.objects[ram].worker_halo = {1, 1};
+    }
+    model.cell(scope, "", "", false, 3, 2);
+  }
+  const auto plan = model.plan({0, 0, 82, 64}, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(plan.chunks.size(), 4);
+  for (const auto& c : plan.chunks) {
+    std::vector<Chunk_box> taken;
+    for (int i : c.objects) {
+      if (!model.objects[i].macro) {
+        continue;
+      }
+      const auto& b = plan.seeds[i];
+      EXPECT_GE(b[2] - b[0], 10);
+      EXPECT_GE(b[3] - b[1], 20);
+      for (const auto& other : taken) {
+        EXPECT_TRUE(b[2] <= other[0] || b[0] >= other[2] || b[3] <= other[1] || b[1] >= other[3]);
+      }
+      taken.push_back(b);
+    }
+    EXPECT_EQ(taken.size(), 6);
+  }
+}
+
 TEST(FpChunks, WorkerHomeIncludesMovableMacroClearance) {
   Chunk_model model;
   model.pack_scopes = true;
@@ -1094,6 +1365,28 @@ TEST(FpChunks, MemoryTargetDecidesTheHomesAroundFixedMacros) {
   }
 }
 
+TEST(FpChunks, RoutePeakIncludesChannelsAndKeepsWorkerCalibrationSeparate) {
+  const Memory_counts counts{12000, 10, 42000, 500};
+  auto placement = Chunk_predictor::fit("home-v1:unit", {});
+  const auto worker = placement.peak(counts);
+  placement.account_for_route(counts, 1000000, .5);
+  EXPECT_EQ(placement.peak(counts), worker);
+  EXPECT_EQ(placement.route_workspace(100, 300, 1000000), 0u);
+  auto route = Chunk_predictor::fit("route-flow-v1:unit", {});
+  route.account_for_route(counts, 1000000, .5);
+  EXPECT_GT(route.peak(counts), worker);
+  const auto tight = route.peak(counts);
+  EXPECT_NEAR(double(route.route_workspace(12010, 42500, 1000000)), double(tight), 1.);
+  route.account_for_route(counts, 2000000, .5);
+  EXPECT_GT(route.peak(counts), tight);
+  auto measured = Chunk_predictor::fit("route-flow-v1:unit", {
+                                                                 {"flow", counts, 10000000, 2000000000}
+  });
+  const auto known = measured.peak(counts);
+  measured.account_for_route(counts, 1000000, .5);
+  EXPECT_EQ(measured.peak(counts), known);
+}
+
 TEST(FpChunks, MemoryPredictionRoundsUpAndSaturates) {
   Chunk_predictor predictor;
   predictor.rate = {1.25, 0, 0, 0};
@@ -1187,6 +1480,647 @@ TEST(FpChunks, BoundaryTileHasOnlyItsPhysicalTracks) {
   EXPECT_DOUBLE_EQ(last[4].GetDouble(), 1.5);
   EXPECT_DOUBLE_EQ(last[5].GetDouble(), 0.);
 }
+TEST(FpChunks, UnevenColorsKeepAllExploredHomesWithinFourToOne) {
+  for (Chunk_box core : {
+           Chunk_box{10, 15, 130, 115},
+           Chunk_box{10, 15, 110, 135}
+  }) {
+    Chunk_model model;
+    model.target_homes = 2;
+    const auto large = model.cell("large", "", "", false, 60, 60);
+    const auto small = model.cell("small", "", "", false, 1, 1);
+    const auto plan = model.plan(core, 2, 5, 0, .7, nullptr, "top");
+    ASSERT_EQ(plan.chunks.size(), 2u);
+    EXPECT_NE(plan.home[large], plan.home[small]);
+    const auto check = [&](const Chunk_box& box) {
+      const double w = box[2] - box[0], h = box[3] - box[1];
+      EXPECT_LE(std::max(w, h), 4 * std::min(w, h));
+      EXPECT_EQ(std::fmod(w, 2), 0);
+      EXPECT_EQ(std::fmod(h, 5), 0);
+    };
+    for (const auto& c : plan.chunks) {
+      check(c.box);
+    }
+    ASSERT_FALSE(plan.shape_candidates.empty());
+    for (const auto& [cost, boxes] : plan.shape_candidates) {
+      for (const auto& box : boxes) {
+        check(box);
+      }
+    }
+  }
+}
+
+TEST(FpChunks, AdaptiveBoundsUseFlopEquivalentsAndPaddedSlots) {
+  Chunk_model model;
+  model.target_homes = 2;
+  model.cell("small", "", "", false, 1, 1);
+  model.cell("large", "", "", false, 60, 60);
+  model.flop_span_dbu = 1.5;
+  const auto shorter = model.plan({0, 0, 128, 64}, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(shorter.chunks.size(), 2u);
+  const auto& narrow = shorter.chunks[shorter.home[0]];
+  EXPECT_EQ(narrow.box[2] - narrow.box[0], 12);
+  model.flop_span_dbu = 1;
+  const auto plan = model.plan({0, 0, 256, 128}, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(plan.chunks.size(), 2u);
+  const auto& small = plan.chunks[plan.home[0]];
+  EXPECT_EQ(small.box[2] - small.box[0], 16);
+  EXPECT_EQ(small.box[3] - small.box[1], 128);
+  const auto longer = model.plan({0, 0, 512, 256}, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(longer.chunks.size(), 2u);
+  const auto& other = longer.chunks[longer.home[0]];
+  EXPECT_EQ(other.box[2] - other.box[0], 32);
+
+  auto ram = model.cell("ram", "", "", true, 11, 3);
+  model.objects[ram].worker_halo = {2, 1};
+  model.objects[ram].color_id = "small";
+  const auto padded = model.plan({0, 0, 256, 128}, 2, 2, 0, .7, nullptr, "top");
+  ASSERT_EQ(padded.chunks.size(), 2u);
+  const auto& bank = padded.chunks[padded.home[ram]];
+  EXPECT_EQ(bank.shape.minimum[0], 32);  // two 16-wide slots, including both halos and site rounding
+  EXPECT_EQ(bank.shape.minimum[1], 14);  // one 6-high slot and eight flop equivalents
+  EXPECT_GE(bank.box[2] - bank.box[0], 32);
+  EXPECT_DOUBLE_EQ(bank.reserved, 16 * 6 + 1 / .7);
+  const auto record = model.record(padded, "top");
+  const auto& saved = record["chunks"][padded.home[ram]];
+  EXPECT_DOUBLE_EQ(saved["planned_fill"].GetDouble(), 1 / ((bank.box[2] - bank.box[0]) * (bank.box[3] - bank.box[1]) - 16 * 6));
+}
+
+TEST(FpChunks, SpreadSeparatesCoincidentColorsAndTheirMemories) {
+  const Chunk_box core{0, 0, 80, 80};
+  std::vector<Chunk_box> b(16, {30, 30, 50, 50});
+  std::vector<Floorplan_color> groups;
+  for (int j = 0; j < 4; ++j) {
+    groups.push_back({
+        {4 * j, 4 * j + 1, 4 * j + 2, 4 * j + 3},
+        0, {}
+    });
+  }
+  auto replay = b;
+  spread_footprints(b, groups, core);
+  spread_footprints(replay, groups, core);
+  EXPECT_EQ(replay, b);
+  for (size_t j = 0; j < b.size(); ++j) {
+    const auto& a = b[j];
+    EXPECT_EQ(a[2] - a[0], 20);
+    EXPECT_EQ(a[3] - a[1], 20);
+    EXPECT_GE(std::min(a[0], a[1]), 0);
+    EXPECT_LE(std::max(a[2], a[3]), 80);
+    for (size_t k = 0; k < j; ++k) {
+      const auto& t = b[k];
+      EXPECT_TRUE(a[0] >= t[2] || t[0] >= a[2] || a[1] >= t[3] || t[1] >= a[3]);
+    }
+  }
+}
+
+TEST(FpChunks, SlotAssignmentFollowsGlobalPlacementWithoutEnteringCutout) {
+  const Chunk_box core{0, 0, 100, 80};
+  const std::vector<Chunk_box> excluded{
+      {40, 40, 100, 80}
+  };
+  std::vector<Macro_slot> bank{
+      {  {0, 0, 20, 20}, {90, 70}},
+      {{80, 0, 100, 20}, {10, 10}},
+      {{20, 60, 40, 80}, {50, 70}}
+  };
+  fit_macro_slots(bank, core, {1, 1}, excluded);
+  EXPECT_EQ(bank[1].box, (Chunk_box{0, 0, 20, 20}));
+  EXPECT_EQ(bank[0].box[0], 80);
+  EXPECT_GT(bank[0].box[1], 0);
+  EXPECT_LE(bank[0].box[3], 40);
+  EXPECT_LE(bank[2].box[2], 40);
+}
+
+TEST(FpChunks, AutomaticCutsLeaveRoomForTrackAlignment) {
+  Chunk_model m;
+  m.flop_span_dbu = 1;
+  m.target_homes = 2;
+  std::vector<int> ends;
+  for (int i = 0; i < 8; ++i) {
+    auto id = m.cell("mem" + std::to_string(i), "", "", true, 6, 6);
+    m.objects[id].color_id = i < 4 ? "left" : "right";
+    m.objects[id].worker_halo = {1, 1};
+    ends.push_back(id);
+  }
+  m.net(ends, true);
+  const auto solve = [&](double step) { return m.plan({0, 0, 32 + 2 * step, 16 + step}, 1, 1, 0, .8, nullptr, "top"); };
+  EXPECT_EQ(solve(0).fine_tiles.size(), 2u);
+  m.signal_pitch_dbu = 1;
+  EXPECT_EQ(solve(0).fine_tiles.size(), 1u);
+  auto fit = solve(1);
+  ASSERT_EQ(fit.fine_tiles.size(), 2u);
+  for (const auto& home : fit.chunks) {
+    EXPECT_EQ(home.reserved, 4 * 8 * 8);
+  }
+}
+
+TEST(FpChunks, MixedBankRowsFollowTargetsAndKeepPaddedClearance) {
+  // The two short macros prefer the lower row and the tall ones the upper.
+  // At this pitch a slide alone cannot reverse the two rows.
+  std::vector<Macro_slot> bank{
+      {  {1, 1, 11, 13},   {6, 15}},
+      { {12, 1, 22, 13},  {17, 15}},
+      { {1, 14, 11, 21},  {6, 4.5}},
+      {{12, 14, 22, 21}, {17, 4.5}}
+  };
+  fit_macro_slots(bank, {0, 0, 23, 22}, {1, 1}, {});
+  for (const auto& s : bank) {
+    EXPECT_EQ(s.box[0] + s.box[2], 2 * s.goal[0]);
+    EXPECT_EQ(s.box[1] + s.box[3], 2 * s.goal[1]);
+  }
+}
+
+TEST(FpChunks, LocalEndpointAveragesChooseOneSharedSeamAndSpreadTies) {
+  // The left worker wraps around the bottom and top of its neighbor.
+  auto p = tiled({
+      { 0,  0, 100, 100},
+      {40, 20, 100,  80}
+  });
+  p.fine_tiles.resize(2);
+  std::vector<Chunk_object> objects(2);
+  apply_chunk_regions(p,
+                      {
+                          {"0", {{0, 0, 40, 100}, {40, 0, 100, 20}, {40, 80, 100, 100}}}
+  },
+                      objects, {0, 0, 100, 100}, {1, 1});
+  std::vector<Interface_net> wires;
+  for (int i = 0; i < 4; ++i) {
+    auto& w = wires.emplace_back();
+    w.index = i;
+    w.name = std::to_string(i);
+    w.contacts = {
+        {0, "", {}},
+        {1, "", {}}
+    };
+    w.contacts[0].origin = i == 3 ? Chunk_point{70, 90} : Chunk_point{30, 40};
+    w.contacts[1].origin = i == 3 ? Chunk_point{80, 70} : Chunk_point{50, 60};
+  }
+  refine_templates(p, wires, objects, {}, {0, 0, 100, 100}, {1, 1}, false, {}, {}, {}, 4);
+  for (int i = 0; i < 4; ++i) {
+    const auto& t = wires[i].contacts;
+    EXPECT_EQ(t[0].xy, t[1].xy);
+    EXPECT_EQ(t[0].xy, (i == 3 ? Chunk_point{75, 80} : Chunk_point{40, 46. + 4 * i}));
+  }
+}
+
+TEST(FpChunks, AdjacentTilesFollowSharedNetsAndMemory) {
+  // Four equal corners. Change only the nets between the already spread tiles.
+  std::vector<Chunk_object> objects(4);
+  std::vector<Floorplan_color> groups;
+  for (int i = 0; i < 4; ++i) {
+    groups.push_back({{i}, 10, {}});
+  }
+  const auto plan = [&](int peer, uint64_t capacity, size_t target, bool route = false, double tracks = 0) {
+    Chunk_plan p;
+    if (route) {
+      p.predictor.context = std::string(route_memory_prefix) + "unit";
+    }
+    p.pitch = {1, 1};
+    p.global_footprints = {
+        {10, 10, 20, 20},
+        {60, 10, 70, 20},
+        {10, 60, 20, 70},
+        {60, 60, 70, 70}
+    };
+    const Chunk_box core{0, 0, 80, 80};
+    tile_colors(p, core, groups, objects, 1,
+                {
+                    {{0, peer},   50},
+                    {   {0, 3}, 1000}
+    },
+                capacity, target, [](auto&, auto&, auto*) { return true; }, 0, tracks);
+    return p;
+  };
+  // Diagonal contact cannot win regardless of traffic.
+  for (int peer : {1, 2}) {
+    const auto merged = plan(peer, 40, 3);
+    ASSERT_EQ(merged.fine_tiles.size(), 4u);
+    for (const auto& tile : merged.fine_tiles) {
+      EXPECT_EQ(tile.pieces.size(), 3u);
+    }
+    ASSERT_EQ(merged.chunks.size(), 3u);
+    EXPECT_TRUE(std::ranges::any_of(merged.chunks, [&](const auto& c) { return c.objects == std::vector<int>{0, peer}; }));
+    const auto limited = plan(peer, 10, 1);
+    EXPECT_EQ(limited.chunks.size(), 4u);
+    ASSERT_EQ(limited.tile_trials.size(), 1u);
+    EXPECT_EQ(limited.tile_trials[0].terminals, 2 * 1050);
+    EXPECT_EQ(limited.tile_trials[0].feedthroughs, 1000);
+    EXPECT_EQ(plan(peer, 20, 1).chunks.size(), 2u);
+    EXPECT_EQ(plan(peer, 40, 1).chunks.size(), 1u);
+    EXPECT_THROW(plan(peer, 9, 1), Chunk_plan_infeasible);
+  }
+  // A diagonal bundle needs a third tile for transit. Join across each
+  // overloaded edge of that path and recompute demand after the first join.
+  const auto through = plan(1, 40, 4, false, 1);
+  EXPECT_GE(through.congested_merges, 2u);
+  EXPECT_EQ(through.congested_boundaries, 0u);
+  EXPECT_TRUE(std::ranges::any_of(through.chunks, [](const auto& c) { return c.objects.size() >= 3 && c.objects.front() == 0 && c.objects.back() == 3; }));
+  // The color counts are small enough to fit anywhere, but the
+  // routing grid spans the full box, including excluded corners.
+  Chunk_predictor route;
+  route.context = std::string(route_memory_prefix) + "unit";
+  const auto full = route.route_workspace(0, 0, 80 * 80);
+  EXPECT_EQ(plan(1, full, 1, true).chunks.size(), 1u);
+  EXPECT_GT(plan(1, full - 1, 1, true).chunks.size(), 1u);
+  EXPECT_THROW(plan(1, 40, 1, true), Chunk_plan_infeasible);
+}
+
+TEST(FpChunks, OversizedColorReportsTheMemoryLowerBound) {
+  Chunk_plan p;
+  p.pitch = {1, 1};
+  p.global_footprints = {
+      { 0, 0, 10, 10},
+      {10, 0, 20, 10},
+      {20, 0, 30, 10}
+  };
+  std::vector<Chunk_object> objects(3);
+  objects[0].id = "small";
+  objects[1].id = "logic";
+  objects[2].macro = true;
+  objects[2].color_id = objects[1].id;
+  const std::vector<Floorplan_color> groups{
+      {   {0}, 12, {}},
+      {{2, 1}, 25, {}}
+  };
+  try {
+    tile_colors(p, {0, 0, 40, 40}, groups, objects, 1, {}, 10, 2, [](auto&, auto&, auto*) { return true; });
+    FAIL() << "a worker cannot hold the memory and its logic";
+  } catch (const Chunk_plan_infeasible& error) {
+    const std::string_view message(error.what());
+    EXPECT_TRUE(message.contains("'logic'"));
+    EXPECT_TRUE(message.contains("25 bytes"));
+    EXPECT_TRUE(message.contains("10 available"));
+  }
+}
+
+TEST(FpChunks, MaskedClockCountsForTheCutWithoutDrivingPlacement) {
+  Chunk_model m;
+  std::vector<int> pins;
+  for (int i = 0; i < 3; ++i) {
+    pins.push_back(m.cell(std::to_string(i), "", "", false, 1, 1));
+  }
+  pins.push_back(2);
+  m.net(pins, false, {}, "clock", {}, true);
+  EXPECT_TRUE(m.shared_nets().empty());
+  EXPECT_EQ(m.shared_nets(true).at({0, 1, 2}), 1u);
+  m.net(pins, true, {}, "data", {}, true);
+  EXPECT_EQ(m.shared_nets().at({0, 1, 2}), 1u);
+  EXPECT_EQ(m.shared_nets(true).at({0, 1, 2}), 2u);
+}
+
+TEST(FpChunks, BusyAdjacentInterfaceOutweighsASmallQuietPair) {
+  Chunk_plan p;
+  p.pitch = {1, 1};
+  p.global_footprints = {
+      {10, 10, 20, 20},
+      {60, 10, 70, 20},
+      {10, 60, 20, 70},
+      {60, 60, 70, 70}
+  };
+  std::vector<Floorplan_color> colors{
+      {{0}, 100,  "left"},
+      {{1}, 100, "right"},
+      {{2},  10,   "aux"},
+      {{3},  10,   "aux"}
+  };
+  std::vector<Chunk_object> objects(4);
+  tile_colors(
+      p,
+      {
+          0, 0, 80, 80
+  },
+      colors, objects, 1, {{{0, 1}, 150}, {{2, 3}, 3}}, 250, 3, [](auto&, auto&, auto*) { return true; }, 0, 2);
+  ASSERT_EQ(p.chunks.size(), 3u);
+  EXPECT_TRUE(std::ranges::any_of(p.chunks, [](const auto& c) { return c.objects == std::vector<int>{0, 1}; }));
+}
+
+TEST(FpChunks, TeeClearanceIncludesBothHalosAndEightFlopsBeforeMerging) {
+  Chunk_model m;
+  m.flop_span_dbu = 1;
+  m.target_homes = 1;
+  std::vector<int> pins;
+  for (int i = 0; i < 4; ++i) {
+    const auto name = "ram" + std::to_string(i);
+    const int id = m.cell(name, "", "", true, 2, 2);
+    m.objects[id].worker_halo = {1, 1};
+    m.objects[id].color_id = name;
+    pins.push_back(id);
+  }
+  m.net(pins, true);
+  // Four interlocking T shapes need four pitches of 2 + 2*1 + 8 = 12.
+  // Take away just one site, then just one row. Both cuts must be rejected.
+  for (auto size : {
+           Chunk_point{48, 48},
+           Chunk_point{47, 48},
+           Chunk_point{48, 47}
+  }) {
+    const auto p = m.plan({0, 0, size[0], size[1]}, 1, 1, 0, 1, nullptr, "top");
+    ASSERT_EQ(p.chunks.size(), 1u);
+    ASSERT_EQ(p.fine_tiles.size(), 4u);
+    for (const auto& t : p.fine_tiles) {
+      EXPECT_EQ(t.pieces.size(), size[0] == 48 && size[1] == 48 ? 3u : 1u);
+      for (const auto& b : t.pieces) {
+        EXPECT_GE(b[2] - b[0], 12);
+        EXPECT_GE(b[3] - b[1], 12);
+      }
+    }
+  }
+}
+
+TEST(FpChunks, LearningReplaysTheSameMergesAndRespectsTheWorkerBudget) {
+  const auto solve = [](uint64_t capacity, unsigned pins, bool route = false) {
+    Chunk_plan p;
+    if (route) {
+      p.predictor.context = std::string(route_memory_prefix) + "unit";
+    }
+    p.pitch = {1, 1};
+    p.global_footprints = {
+        { 0,  0, 40, 40},
+        {40,  0, 80, 40},
+        { 0, 40, 40, 80},
+        {40, 40, 80, 80}
+    };
+    std::vector<Floorplan_color> colors;
+    std::vector<Chunk_object> objects(4);
+    for (int i = 0; i < 4; ++i) {
+      objects[i].cells = 30000;
+      colors.push_back({{i}, 1, {}});
+    }
+    tile_colors(
+        p,
+        {
+            0, 0, 80, 80
+    },
+        colors, objects, .5, {{{0, 1, 2, 3}, pins}}, capacity, 1, [](auto&, auto&, auto*) { return true; }, 1, 1);
+    return p;
+  };
+  const auto light = solve(4, 1), repeat = solve(4, 1), heavy = solve(4, 100000), limited = solve(1, 100000);
+  EXPECT_GT(light.chunks.size(), 1u);
+  ASSERT_EQ(light.tile_trials.size(), repeat.tile_trials.size());
+  ASSERT_GT(light.tile_trials.size(), 1u);
+  for (size_t i = 0; i < light.tile_trials.size(); ++i) {
+    EXPECT_EQ(light.tile_trials[i].homes, repeat.tile_trials[i].homes);
+    // A broadcast needs one link for each additional live home.
+    EXPECT_EQ(light.tile_trials[i].terminals, 2 * (light.tile_trials[i].homes - 1));
+    EXPECT_DOUBLE_EQ(light.tile_trials[i].score, repeat.tile_trials[i].score);
+  }
+  EXPECT_EQ(heavy.chunks.size(), 1u);
+  EXPECT_EQ(limited.chunks.size(), 4u);
+  const auto routed = solve(UINT64_MAX, 1, true);
+  ASSERT_EQ(routed.tile_trials.size(), light.tile_trials.size());
+  // The four interlocking tiles have overlapping grid boxes. At one
+  // worker the exclusion cost vanishes.
+  EXPECT_GT(routed.tile_trials.front().score, light.tile_trials.front().score);
+  EXPECT_DOUBLE_EQ(routed.tile_trials.back().score, light.tile_trials.back().score);
+}
+
+TEST(FpChunks, LearnedCutBudgetsEscapeTracksWithoutForbiddingForcedCuts) {
+  const auto solve = [](double tracks, uint64_t capacity, unsigned signals = 20) {
+    Chunk_plan p;
+    p.pitch = {1, 1};
+    p.global_footprints = {
+        { 0, 0,  50, 50},
+        {50, 0, 100, 50}
+    };
+    std::vector<Chunk_object> objects(2);
+    for (auto& object : objects) {
+      object.cells = 30000;
+    }
+    tile_colors(
+        p,
+        {
+            0, 0, 100, 50
+    },
+        {{{0}, 1, {}}, {{1}, 1, {}}}, objects, .5, {{{0, 1}, signals}}, capacity, 1, [](auto&, auto&, auto*) { return true; }, 1, tracks);
+    return p;
+  };
+  const auto tight = solve(1, 2);
+  const auto wide = solve(2, 2);
+  ASSERT_EQ(tight.tile_trials.size(), 2u);
+  const auto& cut = tight.tile_trials.front();
+  ASSERT_EQ(cut.homes, 2u);
+  EXPECT_DOUBLE_EQ(cut.peak_pressure, .4);
+  EXPECT_DOUBLE_EQ(cut.preferred_pressure(), .8);
+  EXPECT_EQ(tight.chunks.size(), 1u);
+  // At this pitch splitting saves less than the connected clock handoff costs.
+  EXPECT_EQ(solve(1.2, 2).chunks.size(), 1u);
+  EXPECT_EQ(wide.chunks.size(), 2u);
+  // Same fraction of escape tracks as wide. Connecting and checking this
+  // many bridges costs more than the split saves, unless memory requires it.
+  EXPECT_EQ(solve(260, 2, 2600).chunks.size(), 1u);
+  EXPECT_EQ(solve(260, 1, 2600).chunks.size(), 2u);
+  EXPECT_EQ(solve(1, 1).chunks.size(), 2u);
+}
+
+TEST(FpChunks, BusyCutOverridesCountButRespectsMemoryAndTrackPhase) {
+  const auto solve = [](unsigned signals, uint64_t capacity, double share = 1) {
+    Chunk_plan p;
+    p.pitch = {1, 1};
+    p.global_footprints = {
+        { 0, 0,  50, 50},
+        {50, 0, 100, 50}
+    };
+    Chunk_contact_grid grid;
+    grid.share = share;
+    grid.lines[0].push_back({0, 4, 25});
+    grid.lines[1].push_back({.5, 1, 50});
+    // The vertical boundary can use 48 tracks after clearing the corners.
+    tile_colors(
+        p,
+        {
+            0, 0, 100, 50
+    },
+        {{{0}, 1, {}}, {{1}, 1, {}}}, std::vector<Chunk_object>(2), .5, {{{0, 1}, signals}}, capacity, 1024, [](auto&, auto&, auto*) { return true; }, 0, 1,
+        grid);
+    return p;
+  };
+  const auto at_limit = solve(36, 2);
+  EXPECT_EQ(at_limit.chunks.size(), 2u);
+  EXPECT_DOUBLE_EQ(at_limit.final_contact_pressure, .75);
+  const auto joined = solve(37, 2);
+  EXPECT_EQ(joined.fine_tiles.size(), 2u);
+  ASSERT_EQ(joined.chunks.size(), 1u);
+  EXPECT_EQ(joined.chunks.front().objects, (std::vector<int>{0, 1}));
+  EXPECT_EQ(joined.congested_merges, 1u);
+  EXPECT_EQ(joined.congested_boundaries, 0u);
+  EXPECT_DOUBLE_EQ(joined.final_contact_pressure, 0);
+  EXPECT_EQ(solve(19, 2, .5).chunks.size(), 1u);
+  const auto limited = solve(37, 1);
+  EXPECT_EQ(limited.chunks.size(), 2u);
+  EXPECT_EQ(limited.congested_boundaries, 1u);
+  EXPECT_EQ(limited.congested_merges, 0u);
+}
+
+TEST(FpChunks, TeeAspectAlsoBoundsTheWholeOutline) {
+  // A 30-by-10 stem with two 30-by-5 arms would span a 9:1 box.
+  Chunk_plan p;
+  p.pitch = {1, 1};
+  p.global_footprints = {
+      { 0, 0, 15, 10},
+      {15, 0, 75, 10},
+      {75, 0, 90, 10}
+  };
+  std::vector<Floorplan_color> colors{
+      {{0}, 1, {}},
+      {{1}, 1, {}},
+      {{2}, 1, {}}
+  };
+  tile_colors(p, {0, 0, 90, 10}, colors, std::vector<Chunk_object>(3), .5, {}, 3, 3, [](auto&, auto&, auto*) { return true; });
+  ASSERT_EQ(p.fine_tiles.size(), 3u);
+  for (const auto& t : p.fine_tiles) {
+    EXPECT_EQ(t.pieces.size(), 1u);
+  }
+}
+
+TEST(FpChunks, TeeSplitsABankThatBlocksEveryThroughCut) {
+  Chunk_model m;
+  m.flop_span_dbu = 1;
+  m.target_homes = 3;
+  std::vector<int> pins;
+  for (int i = 0; i < 104; ++i) {
+    const int id = m.cell("s" + std::to_string(i), "", "", true, 8, 8);
+    m.objects[id].worker_halo = {1, 1};
+    m.objects[id].color_id = "bank";
+    pins.push_back(id);
+  }
+  for (const auto* color : {"left", "right"}) {
+    for (int i = 0; i < 8; ++i) {
+      pins.push_back(m.cell(color, "", "", false, 10, 10));
+    }
+  }
+  m.net(pins, true);
+  const auto p = m.plan({0, 0, 120, 100}, 1, 1, 0, 1, nullptr, "top");
+  ASSERT_EQ(p.fine_tiles.size(), 3u);
+  ASSERT_EQ(p.chunks.size(), 3u);
+  const auto& bank = p.chunks[p.home.front()];
+  EXPECT_EQ(bank.objects.size(), 104u);
+  EXPECT_EQ(bank.region.size(), 3u);
+  EXPECT_EQ(bank.reserved, 10400);
+  EXPECT_EQ(bank.exclusions.size(), 2u);
+}
+
+TEST(FpChunks, TeeAndMergedRegionsKeepSeedsContactsAndCapacityOnReplay) {
+  Chunk_model m;
+  m.flop_span_dbu = 1;
+  std::vector<int> pins;
+  for (int i = 0; i < 3; ++i) {
+    const auto name = "logic" + std::to_string(i);
+    pins.push_back(m.cell(name, "", "", false, 10, 10));
+    auto ram = m.cell("bank" + std::to_string(i), "", "", true, 2, 2);
+    m.objects[ram].color_id = name;
+    m.objects[ram].worker_halo = {1, 1};
+    pins.push_back(ram);
+  }
+  m.net(pins, true);
+  auto solve = [&](int target, const metadata::Bundle* input = nullptr) {
+    m.target_homes = target;
+    return m.plan({0, 0, 120, 120}, 1, 1, 0, .8, input, "top");
+  };
+  auto p = solve(1024);
+  ASSERT_EQ(p.fine_tiles.size(), 3u);
+  ASSERT_EQ(p.chunks.size(), 3u);
+  const auto found = std::ranges::find_if(p.chunks, [](const auto& c) { return c.region.size() == 3; });
+  ASSERT_NE(found, p.chunks.end());
+  const auto& c = *found;
+  ASSERT_FALSE(c.exclusions.empty());
+  const auto& r = c.region;
+  int x = r[0][2] == r[1][0] ? 0 : 1;
+  int y = x ^ 1;
+  EXPECT_EQ(r[1][x + 2], r[2][x]);
+  EXPECT_TRUE((r[0][y] == r[1][y] && r[1][y] == r[2][y]) || (r[0][y + 2] == r[1][y + 2] && r[1][y + 2] == r[2][y + 2]));
+  for (int j : {0, 2}) {
+    EXPECT_LT(r[j][y + 2] - r[j][y], r[1][y + 2] - r[1][y]);
+  }
+  for (const auto& piece : r) {
+    EXPECT_TRUE(c.shape.fits(piece));
+  }
+  ASSERT_FALSE(c.ports.empty());
+  EXPECT_EQ(c.ports.front().xy, c.project_port(c.ports.front().xy));
+  auto record = m.record(p, "top");
+  Chunk_measure measure(record);
+  measure.cell(c.exclusions.front(), false, "logic0");
+  const auto results = measure.record("top");
+  EXPECT_EQ(results["chunks"][p.home[c.objects.front()]]["cell_area_dbu2"].GetDouble(), 0);
+  metadata::Bundle saved;
+  saved.replace(record);
+  const auto replay = solve(1024, &saved);
+  EXPECT_EQ(replay.chunks[p.home[c.objects.front()]].region, c.region);
+  EXPECT_EQ(replay.seeds, p.seeds);
+  EXPECT_EQ(replay.selected_overlap, p.selected_overlap);
+  for (int count : {2, 1}) {
+    const auto merged = solve(count);
+    ASSERT_EQ(merged.chunks.size(), size_t(count));
+    EXPECT_EQ(merged.seeds, p.seeds);
+    EXPECT_EQ(merged.global_footprints, p.global_footprints);
+    ASSERT_EQ(merged.fine_tiles.size(), 3u);
+    for (size_t j = 0; j < 3; ++j) {
+      EXPECT_EQ(merged.fine_tiles[j].pieces, p.fine_tiles[j].pieces);
+      EXPECT_EQ(merged.home[2 * j], merged.home[2 * j + 1]);
+    }
+    EXPECT_GE(merged.selected_overlap, merged.fine_overlap);
+  }
+}
+
+TEST(FpChunks, OversizedHintBacksOffWithoutRelaxingSpanOrBudget) {
+  Chunk_model model;
+  model.target_homes = 1024;
+  model.flop_span_dbu = 1;
+  for (int i = 0; i < 12; ++i) {
+    const auto scope = "unit" + std::to_string(i);
+    model.cell(scope + ".logic", scope, "unit", false, 1, 1);
+  }
+  Chunk_predictor predictor;
+  predictor.context = "test/span";
+  predictor.rate = {1, 0, 0, 0};
+  const auto plan
+      = [&](uint64_t budget, const metadata::Bundle* input = nullptr) { return model.plan({0, 0, 16, 16}, 1, 1, budget, .7, input, "top", predictor); };
+  const auto fit = plan(12);
+  ASSERT_EQ(fit.chunks.size(), 4u);
+  for (const auto& c : fit.chunks) {
+    EXPECT_EQ(c.box[2] - c.box[0], 8);
+    EXPECT_EQ(c.box[3] - c.box[1], 8);
+  }
+  metadata::Bundle saved;
+  saved.replace(model.record(fit, "top"));
+  const auto replay = plan(12, &saved);
+  EXPECT_EQ(replay.home, fit.home);
+  EXPECT_EQ(replay.seeds, fit.seeds);
+  EXPECT_THROW(plan(2), Chunk_plan_infeasible);
+}
+
+TEST(FpChunks, RejectsUnpackableHalosAndChecksEachColorAtItsOwnDensity) {
+  Chunk_model model;
+  const int a = model.cell("a", "", "", true, 6, 6);
+  const int b = model.cell("b", "", "", true, 6, 6);
+  model.objects[a].worker_halo = model.objects[b].worker_halo = {1, 1};
+  // Two 8 by 8 slots have enough total area here but cannot fit side by side.
+  EXPECT_THROW(model.plan({0, 0, 12, 12}, 1, 1, 0, 1, nullptr, "top"), Chunk_plan_infeasible);
+  model.cell("left", "", "", false, 4, 4);
+  model.cell("right", "", "", false, 4, 4);
+  metadata::Bundle input(R"([{"class":"livehd.placement.chunk_guidance","design":"top","id":"targets","targets":[
+    {"kind":"color","selector":"left","density":0.5},{"kind":"color","selector":"right","density":1}]}])");
+  const auto plan = model.plan({0, 0, 16, 11}, 1, 1, 0, .5, &input, "top");
+  EXPECT_EQ(plan.chunks.front().reserved, 128 + 32 + 16);
+  EXPECT_THROW(model.plan({0, 0, 16, 10}, 1, 1, 0, .5, &input, "top"), Chunk_plan_infeasible);
+}
+
+TEST(FpChunks, AspectLimitAppliesToLeavesAndAllowsLongIntermediateCuts) {
+  Chunk_model model;
+  for (int i = 0; i < 8; ++i) {
+    model.cell("logic" + std::to_string(i), "", "", false, 1, 1);
+  }
+  const Chunk_box core{0, 0, 320, 10};
+  model.target_homes = 8;
+  const auto plan = model.plan(core, 1, 1, 0, .7, nullptr, "top");
+  ASSERT_EQ(plan.chunks.size(), 8u);
+  for (const auto& c : plan.chunks) {
+    EXPECT_EQ(c.box[2] - c.box[0], 40);
+    EXPECT_EQ(c.box[3] - c.box[1], 10);
+  }
+  model.target_homes = 1;
+  EXPECT_EQ(model.plan(core, 1, 1, 0, .7, nullptr, "top").chunks.front().box, core);
+}
+
 TEST(FpChunks, DistinctScreenedFramesKeepBudgetAndMembership) {
   Chunk_model model;
   model.target_homes = 3;
@@ -1220,6 +2154,28 @@ TEST(FpChunks, AreaWeightedTargetDistributesLargeMacros) {
     EXPECT_EQ(std::count_if(chunk.objects.begin(), chunk.objects.end(), [&](int i) { return model.objects[i].macro; }), 1);
     EXPECT_LE(chunk.bytes, 100000000u);
   }
+}
+TEST(FpChunks, WorkerExclusionsCoalesceOnlyAcrossContiguousTileEdges) {
+  auto p = tiled({
+      {0, 0, 100, 100}
+  });
+  // An upright in the middle separates two gaps with identical heights.
+  const std::vector<Chunk_box> tiles{
+      { 0,  0,  25,  50},
+      {25,  0,  75,  50},
+      {75,  0, 100,  50},
+      {40, 50,  60, 100}
+  };
+  apply_chunk_regions(p,
+                      {
+                          {"0", tiles}
+  },
+                      std::vector<Chunk_object>(1), {0, 0, 100, 100}, {1, 1});
+  const std::vector<Chunk_box> expected{
+      { 0, 50,  40, 100},
+      {60, 50, 100, 100}
+  };
+  EXPECT_EQ(p.chunks.front().exclusions, expected);
 }
 TEST(FpChunks, SteppedEdgePartitionsSitesAndProjectsCoincidentTaps) {
   auto p = tiled({

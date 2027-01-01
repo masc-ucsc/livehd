@@ -3,7 +3,7 @@
 #include "fp_chunks.hpp"
 
 namespace livehd::placement {
-// Measure physical occupancy against the saved rectangles, including fractional area across an edge.
+// Measure physical occupancy against the owned tiles, including fractional area across an edge.
 // No per-cell coordinates are kept by this accumulator.
 class Chunk_measure {
   struct Bin {
@@ -16,6 +16,8 @@ class Chunk_measure {
     double area = 0, macro = 0;
     std::vector<Chunk_box> shared;
     double capacity = 0;
+    std::vector<Chunk_box> tiles;
+    double inside(const Chunk_box& b) const;
   };
   struct Color {
     Chunk_box slot;

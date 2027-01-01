@@ -117,6 +117,31 @@ TEST(SramLayout, VerticalSuppliesAndBlockedCapacity) {
   EXPECT_THROW(plan_sram(t, 1, 3, 15), std::invalid_argument);
 }
 
+TEST(SramLayout, PinLimitedBanksLeaveAnEscapeTrack) {
+  auto t = synthetic();
+  physical::Technology tech;
+  for (const auto& name : {t.lr_layer, t.tb_layer}) {
+    auto& rules = tech.layers[name].rules;
+    rules.loaded = true;
+    rules.spacing.push_back({.distance = 0.01});
+  }
+  physical::Floorplan fp;
+  fp.dbu = t.dbu;
+  t.metal = std::make_shared<physical::Signal_metal_rules>(tech, fp);
+  const auto plan = plan_sram(t, 1, 40, 41);
+  ASSERT_EQ(plan.lr.size(), 40u);
+  ASSERT_EQ(plan.tb.size(), 41u);
+  for (size_t i = 2; i < plan.lr.size(); ++i) {
+    EXPECT_GE(plan.lr[i].yl - plan.lr[i - 2].yl, 3 * t.lr_pitch_um * t.dbu);
+  }
+  for (size_t i = 2; i < plan.tb.size(); ++i) {
+    EXPECT_GE(plan.tb[i].xl - plan.tb[i - 2].xl, 3 * t.tb_pitch_um * t.dbu);
+  }
+  const auto single = plan_sram(t, 1, 40, 1);
+  EXPECT_LT(single.height, plan.height);
+  EXPECT_GE(single.lr[2].yl - single.lr[0].yl, 2 * t.lr_pitch_um * t.dbu);
+}
+
 TEST(SramLayout, SpacingAndSupplyExclusions) {
   auto t = synthetic();
   physical::Technology tech;

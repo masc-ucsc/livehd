@@ -33,6 +33,13 @@ struct Buffer_assignment {
     bool operator==(const Fork&) const = default;
   };
   std::vector<Fork> forks;
+  // Transient electrical view of this plan. Loads are in branch order,
+  // followed by the source. A wire goes to each branch, then each sink.
+  struct Segments {
+    std::vector<float> load_ff, wire_ps;
+    std::vector<uint32_t> parent;
+  };
+  Segments segments;
 };
 using Buffer_assignments = std::map<std::string, Buffer_assignment>;
 // The names of the planned repeaters start with this, as virtual cells of a plan and later as placed cells.
@@ -65,6 +72,13 @@ struct Hints {
   std::vector<int> dr_site_capacity;  // optional physical supply after releasing the reserves for signal DR
   std::vector<int> edge_capacity;     // interleaved east/north edge limits of the real-capacity plan, when requested
   std::vector<float> util_h, util_v;  // per gcell: the busiest edge touching it, demand over the admitted capacity
+  // Temporary demand for one placement update before clock siting. Includes
+  // virtual stages. This is not a reduction in the router's physical supply.
+  struct Placement_load {
+    double sites = 0, pins_left = 0;
+  };
+  std::vector<Placement_load> placement_load;
+  int64_t site_pitch = 0, row_height = 0;
   // Per gcell: of the global-route edges at it, the share that belong to trees the maze had to make. The global
   // router tries a net's Steiner tree as straight, L and then Z routes and goes to the maze only when none fits (a
   // net of more than 32 gcells always uses the maze and is not counted), so a high share marks a gcell where routes

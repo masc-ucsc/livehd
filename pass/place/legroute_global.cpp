@@ -297,13 +297,9 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   const double step_h = double(std::max<int64_t>(1, g.tile_w)) / step_unit;
   const double step_v = double(std::max<int64_t>(1, g.tile_h)) / step_unit;
   for (size_t t = 0; t < N; ++t) {
-    const int c = g.col(int(t)), r = g.row(int(t));
-    if (c + 1 < g.cols) {
-      lim_h[t] = int(std::floor(share * double(std::min(cap_h[t], cap_h[t + 1]))));
-    }
-    if (r + 1 < g.rows) {
-      lim_v[t] = int(std::floor(share * double(std::min(cap_v[t], cap_v[t + size_t(g.cols)]))));
-    }
+    const auto [h, v] = g.edge_limits(int(t), cap_h, cap_v, share);
+    lim_h[t] = h;
+    lim_v[t] = v;
   }
   std::vector<int> component;
   if (std::ranges::any_of(nets, [&](const auto& net) { return net.endpoints.size() > 1; })) {

@@ -15,10 +15,17 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import tempfile
 import time
+import webbrowser
 from socketserver import ThreadingUnixStreamServer
+
+# The CLI launches this runfile as a script. With Python safe-path mode
+# the interpreter omits its directory, including the other shipped modules.
+sys.path.insert(0, str(Path(__file__).absolute().parent))
+
 from chunk_resources import monitor
 import chunk_dispatch
 import chunk_interfaces
@@ -27,9 +34,6 @@ import chunk_validate
 from chunk_live import LivePlacement, revision
 from chunk_journal import Journal
 from chunk_score import Exterior, contribution, priorities, refresh_neighbors
-import sys
-import tempfile
-import webbrowser
 
 PREFIX = 'livehd.placement.'
 
@@ -1303,6 +1307,9 @@ def setup_project(exe, page, argv, updating):
 
 
 def main(exe, page, argv):
+    if argv[:1] == ['route']:
+        import chunk_route
+        return chunk_route.run(exe, argv[1:])
     native_args = argv[:argv.index('--')] if '--' in argv else argv
     if argv[:1] in (['init'], ['update']) and not any(a in ('--help', '-h') for a in native_args[1:]):
         return setup_project(exe, page, argv[1:], argv[0] == 'update')
@@ -1321,6 +1328,7 @@ def main(exe, page, argv):
         return serve(Workspace(workdir / 'synth/place/chunks.json', exe), Path(page), '--gui-no-open' in argv, viewer, interactive='--gui-interactive' in argv)
     parser = argparse.ArgumentParser(prog='lhd synth chunk')
     cmds = parser.add_subparsers(dest='cmd', required=True)
+    cmds.add_parser('route', help='place and route mapped workers with a unified PCRS solve')
     clocks = cmds.add_parser('clocks', help='inspect the chunk entries in a saved PCRS clock tree')
     clocks.add_argument('homes', nargs='*', metavar='CHUNK', help='chunk IDs to inspect (default: all)')
     clocks.add_argument('--routed', type=Path, help='include extracted edge arrivals from the matching 6_clock_chunk_arrivals.tsv')

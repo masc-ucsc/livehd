@@ -413,6 +413,15 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
       throw std::invalid_argument("invalid PG manufacturing grid");
     }
     const auto rail_count = plan.metal.size();
+    // A feeder has to be contained in the rail's horizontal span.
+    // Row cuts create many short rails around macros. Search only
+    // their columns and index each new feeder for subsequent rows.
+    std::multimap<double, size_t> columns;
+    for (size_t i = 0; i < rail_count; ++i) {
+      if (plan.metal[i].layer == pair[1]) {
+        columns.emplace(plan.metal[i].rect.xl, i);
+      }
+    }
     for (size_t i = 0; i < rail_count; ++i) {
       const auto rail = plan.metal[i];
       if (!rail.followpin || rail.layer != pair[0]) {
@@ -422,7 +431,7 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
         return feeder.layer == pair[1] && feeder.net == rail.net && feeder.rect.xl >= rail.rect.xl && feeder.rect.xh <= rail.rect.xh
                && feeder.rect.yl <= rail.rect.yl && feeder.rect.yh >= rail.rect.yh;
       };
-      if (std::any_of(plan.metal.begin(), plan.metal.end(), served)) {
+      if (std::any_of(columns.lower_bound(rail.rect.xl), columns.upper_bound(rail.rect.xh), [&](const auto& col) { return served(plan.metal[col.second]); })) {
         continue;
       }
       const auto low = integer(rail.rect.xl) + width / 2, high = integer(rail.rect.xh) - width / 2;
@@ -440,10 +449,8 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
       candidate(center);
       candidate(low);
       candidate(high);
-      for (const auto& metal : plan.metal) {
-        if (metal.layer != pair[1]) {
-          continue;
-        }
+      for (const auto& entry : columns) {
+        const auto& metal = plan.metal[entry.second];
         candidate(integer(metal.rect.xl) - width / 2 - spacing);
         candidate(integer(metal.rect.xh) + width / 2 + spacing);
       }
@@ -470,7 +477,8 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
             break;
           }
         }
-        for (const auto& metal : plan.metal) {
+        for (const auto& entry : columns) {
+          const auto& metal = plan.metal[entry.second];
           if (blocked) {
             break;
           }
@@ -485,6 +493,7 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
         if (blocked) {
           continue;
         }
+        columns.emplace(rect.xl, plan.metal.size());
         plan.metal.push_back({rail.net, pair[1], rect, false});
         ++plan.stripe_count[pair[1]];
         connected = true;

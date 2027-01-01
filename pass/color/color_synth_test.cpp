@@ -83,6 +83,17 @@ public:
     gu::set_ubits(p, bits);
     return p;
   }
+  Pin ram(const Pin& address, const Pin& data, const Pin& enable, int entries = 128) {
+    auto n = gu::create_typed_node(graph(), Ntype_op::Memory);
+    address.connect_sink(n.create_sink_pin(0));
+    konst(16).connect_sink(n.create_sink_pin(1));
+    data.connect_sink(n.create_sink_pin(3));
+    enable.connect_sink(n.create_sink_pin(4));
+    konst(entries).connect_sink(n.create_sink_pin(9));
+    auto p = n.create_driver_pin(0);
+    gu::set_ubits(p, 16);
+    return p;
+  }
   Pin flop(const Pin& din, int bits) {
     return node(Ntype_op::Flop, bits,
                 {
@@ -206,31 +217,124 @@ TEST(ColorSynth, BarrelIsAWallAndWordSelectIsNot) {
   EXPECT_NE(color_of(barrel), color_of(near_barrel));
 }
 
-// A memory is its own color, as a Memory cell or as a Liberty RAM nothing marks as sequential.
-TEST(ColorSynth, EveryMemoryIsItsOwnColor) {
+// The memory owns the input cone even if its Liberty declaration has an asynchronous output.
+TEST(ColorSynth, MemoryKeepsDataAndExcludesClock) {
   for (const bool liberty : {false, true}) {
     Net n(liberty ? "ram_liberty" : "ram_native");
     n.input("a", 8);
     auto& g = n.graph();
     const auto before = n.xor2(n.in("a"), n.konst(3));
+    const auto clock = n.xor2(n.in("a"), n.konst(4), 1);
     auto ram = gu::create_typed_node(g, liberty ? Ntype_op::Sub : Ntype_op::Memory);
     if (liberty) {
       auto cell = livehd::Hhds_graph_library::instance("lgdb_color_synth_ram_liberty").create_io("opaque_ram");
       cell->add_input("A", 1);
+      cell->add_input("CLK", 3);
       cell->add_output("Q", 2, false);
       ram.set_subnode(cell);
       ASSERT_FALSE(ram.is_loop_break());
+    } else {
+      n.konst(8).connect_sink(ram.create_sink_pin(1));
+      n.konst(256).connect_sink(ram.create_sink_pin(9));
     }
+    clock.connect_sink(ram.create_sink_pin(liberty ? 3 : 2));
     before.connect_sink(ram.create_sink_pin(liberty ? 1 : 0));
     const auto after = n.xor2(ram.create_driver_pin(liberty ? 2 : 0), n.konst(5));
     n.out(after);
     Color_opts opts;
-    opts.memory_cells.insert("opaque_ram");
+    opts.memory_cells["opaque_ram"].insert("CLK");
     n.color(opts);
-    EXPECT_NE(color_of(before), gu::node_color_of(ram)) << liberty;
+    EXPECT_EQ(color_of(before), gu::node_color_of(ram)) << liberty;
+    EXPECT_NE(color_of(clock), gu::node_color_of(ram)) << liberty;
     EXPECT_NE(gu::node_color_of(ram), color_of(after)) << liberty;
     EXPECT_NE(color_of(before), color_of(after)) << liberty;
   }
+}
+
+// A combinational memory path includes its launch state and every input function,
+// even across a wide adder and a mux. A sampled result starts a different path.
+TEST(ColorSynth, MemoryInputConesStopAtRegisters) {
+  Net n("memory_path");
+  n.input("a", 16);
+  n.input("b", 16);
+  n.input("sel", 1);
+  const auto launch = n.flop(n.in("a"), 16);
+  const auto address = n.add(launch, n.in("b"), 16);
+  const auto data = n.xor2(launch, n.in("b"), 16);
+  const auto enable = n.xor2(n.in("sel"), n.konst(1), 1);
+  const auto first = n.ram(address, data, enable);
+  const auto select = n.mux(n.in("sel"), first, n.in("a"), 16);
+  const auto second = n.ram(n.in("b"), select, n.in("sel"));
+  const auto q = n.flop(second, 16);
+  const auto third = n.ram(n.in("a"), q, n.in("sel"));
+  n.out(third);
+  n.color();
+  for (const auto& p : {launch, address, data, enable, select, second}) {
+    EXPECT_EQ(color_of(p), color_of(first));
+  }
+  EXPECT_NE(color_of(first), color_of(third));
+  EXPECT_EQ(color_of(q), color_of(third));
+}
+
+TEST(ColorSynth, SmallMemoryDoesNotJoinItsReaderOrWriter) {
+  Net n("small_memory");
+  n.input("a", 16);
+  const auto data = n.chain(n.in("a"), n.konst(3), 4, 16);
+  const auto fifo = n.ram(n.in("a"), data, n.konst(1), 64);
+  const auto logic = n.xor2(fifo, n.in("a"), 16);
+  const auto bank = n.ram(n.in("a"), logic, n.konst(1), 65);
+  n.out(bank);
+  n.color();
+  EXPECT_NE(color_of(data), color_of(fifo));
+  EXPECT_NE(color_of(fifo), color_of(bank));
+  EXPECT_EQ(color_of(logic), color_of(bank));
+  EXPECT_NE(color_of(data), color_of(bank));
+}
+
+TEST(ColorSynth, MemoryOverlapKeepsOnlyTheMostlySharedReader) {
+  for (const bool mostly_shared : {true, false}) {
+    Net n(mostly_shared ? "bank_shared" : "bank_independent");
+    n.input("a", 16);
+    n.input("b", 16);
+    n.input("c", 16);
+    n.outputs(2);
+    // Each pin shares less than half of either cone. Only their combined
+    // contribution can account for a majority of the other reader.
+    const auto left = n.chain(n.in("a"), n.in("b"), 4, 16);
+    const auto right = n.chain(n.in("b"), n.in("c"), 4, 16);
+    const auto address = n.chain(left, n.in("c"), 8, 16);
+    const auto data = n.chain(right, n.in("a"), 8, 16);
+    const auto bank = n.ram(address, data, n.konst(1));
+    const auto other = n.chain(n.xor2(left, right, 16), n.in("c"), mostly_shared ? 2 : 12, 16);
+    n.out(bank);
+    n.out(other);
+    n.color();
+    EXPECT_EQ(color_of(left), color_of(bank));
+    EXPECT_EQ(color_of(right), color_of(bank));
+    EXPECT_EQ(color_of(other) == color_of(bank), mostly_shared);
+  }
+}
+
+TEST(ColorSynth, MemoryPolicyMatchesLowering) {
+  Net n("memory_threshold");
+  n.input("a", 16);
+  const auto mem = n.ram(n.in("a"), n.in("a"), n.konst(1), 128).get_master_node();
+  using livehd::synth::Memory_fold;
+  Color_opts opts;
+  EXPECT_TRUE(opts.macro(mem));
+  opts.memory_max_bits = 2048;
+  EXPECT_FALSE(opts.macro(mem));
+  opts.memory_mode = Memory_fold::SramFit;
+  EXPECT_TRUE(opts.macro(mem));
+  opts.memory_mode = Memory_fold::Always;
+  EXPECT_FALSE(opts.macro(mem));
+  opts.memory_mode = Memory_fold::Never;
+  EXPECT_TRUE(opts.macro(mem));
+  opts.memory_mode = Memory_fold::SramFit;
+  n.in("a").connect_sink(mem.create_sink_pin(Ntype::Memory_port_stride));
+  EXPECT_TRUE(opts.macro(mem));
+  n.in("a").connect_sink(mem.create_sink_pin(2 * Ntype::Memory_port_stride));
+  EXPECT_FALSE(opts.macro(mem));
 }
 
 // Rules 2 and 3. A register goes with its data cone, and cones that share no logic never join, even one next to the other.

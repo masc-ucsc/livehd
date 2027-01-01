@@ -2166,6 +2166,17 @@ TEST(PhysicalAcceptance, TheHoldThatASetupGainMayCostIsAShareOfTheCriticalPath) 
     EXPECT_FALSE(timing_improves(before, after)) << period;
   }
 }
+TEST(ConePlan, RequireMaterialGainBeforeRebuildingTheGlobalRoute) {
+  for (const double path : {100., 10000.}) {
+    const Setup_slack start{-.5 * path, -10 * path};
+    EXPECT_FALSE(route_cones_pay(start, {-.495 * path, -9.98 * path}, path));
+    EXPECT_TRUE(route_cones_pay(start, {-.497 * path, -9.97 * path}, path));
+    EXPECT_TRUE(route_cones_pay(start, {-.48 * path, -10 * path}, path));
+    EXPECT_TRUE(route_cones_pay(start, {-.5 * path, -9.8 * path}, path));
+    EXPECT_FALSE(route_cones_pay(start, {-.51 * path, -8 * path}, path));
+    EXPECT_FALSE(route_cones_pay(start, {-.4 * path, -11 * path}, path));
+  }
+}
 TEST(ConePlan, AConeHasToGainAShareOfTheCriticalPath) {
   for (const double path : {100., 10000.}) {
     SCOPED_TRACE(path);
@@ -6530,6 +6541,137 @@ protected:
   }
 };
 
+TEST(ClockSitedPlan, RepairWaitsForTheBufferTimingVerdict) {
+  Sizing_frame f;
+  // Eight signal pins over four sites. The four narrow inputs still fit
+  // the separate hard-pin limit, so the shortage admits local repair.
+  for (size_t i = 0; i < 4; ++i) {
+    f.cell("inv", 800, 500);
+    if (i) {
+      f.net({
+          {i - 1, "Y"},
+          {    i, "A"}
+      });
+    }
+  }
+  f.port("d", "INPUT", "SIGNAL",
+         {
+             {"c0", "A"}
+  });
+  f.port("q", "OUTPUT", "SIGNAL",
+         {
+             {"c3", "Y"}
+  });
+  auto options = f.options("staged_spread.lib", f.cells);
+  options.legroute_options.tile_rows = 2;
+  options.legroute_options.tile_flops = 1;
+  options.legroute_options.clock_charge = false;
+  options.legroute_options.keep_edge_capacity = true;
+  options.legroute_repair_passes = 1;
+  auto incumbent = f.placed(options);
+  for (auto node : incumbent.graph->body().nodes()) {
+    if (node.get_name().starts_with("c")) {
+      node.attr(attrs::place).set(f.fp.components.front().place);
+    }
+  }
+  for (bool win : {false, true}) {
+    Staged_poses pending;
+    auto trial = incumbent;
+    Legroute_plan_report report;
+    const auto plan = clock_sited_buffer_plan(trial, options, f.timing, [&](const Result&) { return f.timing; }, report, &pending);
+    ASSERT_FALSE(plan.empty());
+    EXPECT_EQ(report.hard_pin_full_gcells, 0u);
+    ASSERT_FALSE(pending.poses.empty());
+    EXPECT_EQ(report.pin_full_gcells, 0u);
+    EXPECT_NE(trial.parasitics, incumbent.parasitics);
+    const auto [node, proposed] = pending.poses.front();
+    const auto original = f.fp.components.front().place;
+    EXPECT_NE(proposed, original);
+    EXPECT_EQ(node.attr(attrs::place).get(), original);
+    if (win) {
+      pending.publish();
+      EXPECT_EQ(node.attr(attrs::place).get(), proposed);
+    }
+  }
+}
+
+TEST(GlobalBufferPlan, ABetterPeakCannotHidePressureMovingToANearbyWindow) {
+  Spread_result result;
+  result.record_trial_tracks(1., .91, .05);
+  result.record_trial_tracks(.71, .95, .05);
+  result.record_trial_tracks(.97, .9700001, .05);
+  EXPECT_EQ(result.new_busy_tiles, 0u);
+  EXPECT_EQ(result.worse_busy_tiles, 0u);
+  result.record_trial_tracks(.94, .96, .05);
+  result.record_trial_tracks(.96, .98, .05);
+  EXPECT_EQ(result.new_busy_tiles, 1u);
+  EXPECT_EQ(result.worse_busy_tiles, 1u);
+  EXPECT_EQ(result.trial_busy_tiles, 3u);
+  EXPECT_DOUBLE_EQ(result.trial_peak_tracks, .98);
+}
+
+TEST_F(Global_route_sizing, OneSeededPassChecksTimingBeforeKeepingTheNewGuides) {
+  make(false, 1);
+  auto options = f.options("spread.lib", f.cells);
+  options.clock_after_gr = true;
+  auto& route = options.legroute_options;
+  route.keep_edge_capacity = true;
+  route.crit_max_percent = 0;
+  route.tile_rows = 2;
+  route.tile_flops = 1;
+  route.headroom = .05;
+  auto placed = f.placed(options);
+  placed.stable_global_route = true;
+  auto timing = f.timing;
+  timing.wns = -5;
+  timing.delay = 60;
+  const auto seed = std::make_shared<gcell::Hints>(global_route_hints(placed.floorplan, options, nullptr, timing));
+  ASSERT_FALSE(seed->placement_load.empty());
+  route.follow(*seed);
+  const auto& original = f.fp.components[gates.front()].place;
+  const auto tile = seed->gcell_of(original.x + original.width / 2, original.y + original.height / 2);
+  seed->placement_load.at(tile).pins_left = 0;
+  placed.buffer_plan = seed;
+  unsigned checks = 0;
+  const auto try_once = [&](double slack) {
+    return spread_before_clock(placed, options, timing, [&](const Result& next) {
+      ++checks;
+      EXPECT_NE(next.floorplan.components[gates.front()].place, original);
+      EXPECT_EQ(next.floorplan.components.front().place, f.fp.components.front().place);
+      auto t = timing;
+      t.wns = slack;
+      return t;
+    });
+  };
+  const auto refused = try_once(-10);
+  EXPECT_EQ(refused.reason, "timing");
+  EXPECT_EQ(try_once(std::numeric_limits<double>::quiet_NaN()).reason, "timing");
+  EXPECT_EQ(refused.kept, 0u);
+  EXPECT_EQ(placed.floorplan.components[gates.front()].place, original);
+  EXPECT_EQ(placed.buffer_plan, seed);
+  EXPECT_EQ(timing.wns, -5);
+  // Sending the gate off the straight line clears the pin shortage
+  // but lengthens both nets. Keep the old seed and timing in that case.
+  route.move_allowed = [](size_t, int64_t, int64_t y) { return y >= 1000; };
+  const auto longer = try_once(-4);
+  ASSERT_TRUE(longer.trial_routes);
+  EXPECT_EQ(longer.trial_routes->detoured, longer.routes.detoured);
+  EXPECT_GT(longer.trial_routes->wire_dbu, longer.routes.wire_dbu);
+  EXPECT_EQ(longer.reason, "longer_wire");
+  EXPECT_EQ(placed.buffer_plan, seed);
+  EXPECT_EQ(timing.wns, -5);
+  route.move_allowed = {};
+  const auto kept = try_once(-4);
+  EXPECT_EQ(kept.reason, "accepted");
+  EXPECT_EQ(kept.new_busy_tiles + kept.worse_busy_tiles, 0u);
+  EXPECT_EQ(kept.kept, 1u);
+  EXPECT_NE(placed.floorplan.components[gates.front()].place, original);
+  EXPECT_NE(placed.buffer_plan, seed);
+  EXPECT_EQ(timing.wns, -4);
+  EXPECT_EQ(try_once(-4).reason, "room");
+  EXPECT_EQ(checks, 4u);
+}
+
 TEST_F(Global_route_sizing, AFloatingCellTakesTheFreeSitesAroundIt) {
   make();
   EXPECT_EQ(size("*_fast"), Masters(4, "inv_wide"));
@@ -7046,6 +7188,39 @@ TEST_F(Tree_sizing, TimesATreeOnceForAllItsChanges) {
   const std::string left = "left=buf_fast left:Y(left0:A left1:A left2:A left3:A)", right = "right=buf_fast right:Y(right0:A right1:A right2:A right3:A)";
   EXPECT_EQ(timer.timed, (std::vector{left, right}));
   EXPECT_TRUE(timer.pending.empty());
+}
+
+// A pin shortage unrelated to either tree forces a move in both frames. The same setup loss
+// on both sides of the comparison must not make us keep two redundant repeaters.
+TEST_F(Tree_sizing, ComparesBothTreesAfterMandatoryPlacementRepairs) {
+  make("*_wide", [&](size_t, size_t, size_t) {
+    for (unsigned i = 0; i != 8; ++i) {
+      const auto from = cell(std::format("crowded_in{}", i), "inv", 800, 1500);
+      const auto to = cell(std::format("crowded_out{}", i), "inv", 800, 1500);
+      f.net({
+          {from, "Y"},
+          {  to, "A"}
+      });
+    }
+  });
+  auto& route = options.legroute_options;
+  route.tile_rows = 2;
+  route.tile_flops = 1;
+  route.clock_charge = false;
+  route.internal_pin_limit = route.external_pin_limit = route.cell_density_limit = 0;
+  bool repaired_original = false, repaired_trial = false;
+  const auto kept = size([&](const Result& state, Timing_feedback& t) {
+    const bool moved = std::ranges::any_of(state.floorplan.components,
+                                           [](const auto& c) { return c.name.view().starts_with("crowded_") && (c.place.x != 800 || c.place.y != 1500); });
+    if (moved) {
+      (sized(state, "left") ? repaired_trial : repaired_original) = true;
+    }
+    t.wns = t.tns = moved ? -5 : 0;
+  });
+  EXPECT_TRUE(repaired_trial) << stats.size_verdict;
+  EXPECT_TRUE(repaired_original) << stats.size_verdict;
+  EXPECT_EQ(kept, "") << stats.size_verdict;
+  EXPECT_EQ(stats.bypassed, 2u);
 }
 
 // Each driver can take over the loads of its leaf with the master that it has. Far from the worst path the timer only checks the limits of that

@@ -10,6 +10,8 @@
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/index_union_find.hpp"
@@ -73,6 +75,28 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
   }
   auto plan = plan_power_grid(tech, input, profile);
   const size_t grid_shapes = plan.metal.size();
+  // Index only geometry that can be the upper end of a stack. A large
+  // memory array has many separate pin shapes. Testing every pair of
+  // pins and then every pin against every stripe dominates generation.
+  // Occupancy returns hits in insertion order, preserving via choices.
+  std::set<std::string> upper_layers;
+  for (const auto& pair : profile.connect) {
+    upper_layers.insert(pair[1]);
+  }
+  for (const auto& grid : profile.macro_grids) {
+    for (const auto& pair : grid.connect) {
+      upper_layers.insert(pair[1]);
+    }
+  }
+  ph::Routing_occupancy straps(input.dbu), contacts(input.dbu);
+  std::vector<size_t> metal_ids, intersections;
+  for (size_t i = 0; i < grid_shapes; ++i) {
+    const auto& metal = plan.metal[i];
+    if (upper_layers.contains(metal.layer)) {
+      straps.insert({metal.layer, metal.rect}, {});
+      metal_ids.push_back(i);
+    }
+  }
   if (stats) {
     stats->removed_planned_length_um = plan.channel_removed_length_um;
   }
@@ -108,7 +132,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           if (rect.empty() || !input.die.contains(rect)) {
             throw std::invalid_argument("invalid macro PG contact: " + cell.name + "/" + pin_name);
           }
-          for (size_t id = grid_shapes; id < plan.metal.size(); ++id) {
+          contacts.query_into(intersections, shape.layer, rect, 0, profile.nets[n]);
+          for (const auto index : intersections) {
+            const auto id = grid_shapes + index;
             const auto& other = plan.metal[id];
             if (other.net != profile.nets[n] && other.layer == shape.layer && other.rect.overlaps(rect)) {
               // the same macro's power and ground pins drawn on each other (a generated SRAM macro LEF): kept as the
@@ -126,6 +152,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           ids.push_back(plan.metal.size());
           shape_cell.emplace(plan.metal.size(), cell.name);
           shape_grid.emplace(plan.metal.size(), grid);
+          contacts.insert({shape.layer, rect}, profile.nets[n]);
           plan.metal.push_back({profile.nets[n], shape.layer, rect, false});
         }
         if (ids.empty()) {
@@ -288,7 +315,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           continue;
         }
       }
-      for (size_t j = 0; j < grid_shapes; ++j) {
+      straps.query_into(intersections, pair[1], a.rect, 0);
+      for (const auto index : intersections) {
+        const auto j = metal_ids[index];
         const auto& b = plan.metal[j];
         if (b.layer != pair[1] || a.net != b.net) {
           continue;
@@ -302,14 +331,23 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         }
         // The centre of the vias: the middle of the crossing, unless the cuts of the net around it ask for another place.
         auto x = std::llround((overlap.xl + overlap.xh) / 2), y = std::llround((overlap.yl + overlap.yh) / 2);
+        const auto strap = [&](const ph::Rect& rect) -> std::array<int64_t, 2> {
+          if (!macro_connection) {
+            return size(rect);
+          }
+          return {std::llround(2 * std::min(x - rect.xl, rect.xh - x)), std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
+        };
+        const auto bottom = strap(a.rect);
+        const auto top = strap(b.rect);
+        // A one-DBU overlap rounds the centre onto an edge. No cut fits
+        // here. The terminal still needs a contact at another crossing.
+        if (macro_connection && std::min({bottom[0], bottom[1], top[0], top[1]}) <= 0) {
+          continue;
+        }
         // The vias of the stack from the bottom up, for a centre this far from the middle.
         const auto requests = [&](std::array<int64_t, 2> shift) {
           const auto room = [&](std::array<int64_t, 2> dims) { return std::array{dims[0] - 2 * std::abs(shift[0]), dims[1] - 2 * std::abs(shift[1])}; };
-          const auto strap = [&](const ph::Rect& rect) {
-            const std::array<int64_t, 2> centered{std::llround(2 * std::min(x - rect.xl, rect.xh - x)), std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
-            return room(macro_connection ? centered : size(rect));
-          };
-          std::vector<std::array<int64_t, 2>> available{strap(a.rect)};
+          std::vector<std::array<int64_t, 2>> available{room(bottom)};
           for (size_t k = 1; k < steps; ++k) {
             auto dims = room(size(overlap));
             const auto& minimum = landing[*(lower + k)];
@@ -318,7 +356,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
             }
             available.push_back(dims);
           }
-          available.push_back(strap(b.rect));
+          available.push_back(room(top));
           std::vector<Pg_via_request> vias;
           for (size_t k = 0; k < steps; ++k) {
             vias.push_back({*(lower + k), *(lower + k + 1), available[k], available[k + 1], k != 0, k + 1 != steps});
@@ -867,6 +905,95 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
   }
   return out;
 }
+
+void update_supply_pins(const ph::Technology& tech, std::span<const ph::Component> before, ph::Floorplan& after) {
+  if (after.special_nets.empty()) {
+    return;
+  }
+  // A buffer expansion only appends cells. For a cone replacement, remove
+  // retired contacts and keep all surviving pins on their original supply.
+  std::unordered_map<Name, Name> retired;
+  std::vector<const ph::Component*> added;
+  if (before.data() == after.components.data()) {
+    for (const auto& c : std::span(after.components).subspan(before.size())) {
+      added.push_back(&c);
+    }
+  } else {
+    retired.reserve(before.size());
+    for (const auto& c : before) {
+      retired.emplace(c.name, c.macro);
+    }
+    for (const auto& c : after.components) {
+      const auto old = retired.find(c.name);
+      if (old == retired.end() || old->second != c.macro) {
+        added.push_back(&c);
+      }
+      if (old != retired.end()) {
+        retired.erase(old);
+      }
+    }
+  }
+  if (retired.empty() && added.empty()) {
+    return;
+  }
+  std::unordered_map<Name, const ph::Component*> edited;
+  for (const auto* c : added) {
+    edited.emplace(c->name, c);
+  }
+  // Index wildcards and explicit contacts once per supply. Scanning an
+  // entire supply for every new buffer is quadratic in a large fanout tree.
+  for (const auto* use : {"POWER", "GROUND"}) {
+    std::vector<ph::Net*> supplies;
+    std::unordered_set<Name> wildcard;
+    std::unordered_set<Pin_label> wired;
+    for (auto& net : after.special_nets) {
+      if (net.use != use) {
+        continue;
+      }
+      supplies.push_back(&net);
+      std::erase_if(net.connections, [&](const auto& p) {
+        if (p.instance == "*") {
+          wildcard.insert(p.pin);
+        } else if (const auto change = edited.find(p.instance); change != edited.end()) {
+          if (const auto cell = tech.macros.find(change->second->macro.str()); cell != tech.macros.end()) {
+            const auto pin = cell->second.pins.find(p.pin.str());
+            if (pin == cell->second.pins.end() || pin->second.use != use) {
+              return true;
+            }
+          }
+          wired.emplace(p.instance, p.pin);
+        }
+        return retired.contains(p.instance);
+      });
+    }
+    if (supplies.empty()) {
+      continue;
+    }
+    for (const auto* c : added) {
+      const auto master = tech.macros.find(c->macro.str());
+      if (master == tech.macros.end()) {
+        continue;
+      }
+      for (const auto& [name, pin] : master->second.pins) {
+        if (pin.use != use || wildcard.contains(Name(name)) || wired.contains({c->name, name})) {
+          continue;
+        }
+        auto* supply = supplies.front();
+        if (supplies.size() > 1) {
+          // With separate domains require an explicit binding or a
+          // matching rail name. Never wire both domains to one port.
+          const auto rail = std::ranges::find(supplies, Name(name), &ph::Net::name);
+          if (rail == supplies.end()) {
+            throw std::invalid_argument("ambiguous supply for changed cell " + c->name);
+          }
+          supply = *rail;
+        }
+        supply->connections.push_back({c->name, name});
+      }
+    }
+  }
+}
+
 void write_power_grid_report(const ph::Floorplan& fp, const Pg_profile& profile, const std::string& output_path, const Pg_channel_stats* stats) {
   if (profile.channel_max_ir_drop_v && (!std::isfinite(*profile.channel_max_ir_drop_v) || *profile.channel_max_ir_drop_v < 0)) {
     throw std::invalid_argument("PG channel IR-drop limit must be finite and nonnegative (volts)");

@@ -3085,7 +3085,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         const auto before = picked.size();
         std::vector<Candidate> again;
         for (size_t next = 0; next < pool.size();) {
-          const auto count = lanes > 1 ? pool.size() - next : 1;
+          // Only the prefix up to the first accepted edit is consumed.
+          // Bound speculative work and scratch space independently of the
+          // number of remaining proposals. Keep the same acceptance order.
+          const auto count = std::min(pool.size() - next, lanes);
           std::vector<Outcome> outcome(count, Outcome::blocked);  // an earlier pick took its window
           std::vector<Trial_session::Result> results(count);
           std::atomic<size_t> accepted{count};

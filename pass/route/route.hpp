@@ -25,6 +25,9 @@ std::set<std::string> resolve_clock_list(const physical::Floorplan&, const std::
 
 struct Settings {
   std::string report;
+  bool exclusions_block_routing = false;               // Hard worker cutouts are owned by other chunks on every metal.
+  std::vector<std::array<double, 4>> worker_exterior;  // Shared sides of a worker's outer box, in DBU.
+  std::set<std::string> crossing_pins;                 // Fixed paired contacts with neighboring workers.
   bool agent = false;
   std::string order = "short";
   double m2_cost = 1.6, m3_cost = 1.1, via_cost = 40, hi_cost = 1.0, hweight = 1.0, pd_alpha = 0.0;

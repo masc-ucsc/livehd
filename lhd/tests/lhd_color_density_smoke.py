@@ -46,7 +46,7 @@ endmodule
 result = root / "result.json"
 # Whether an area transfer wins such a short placement follows the rounding of the build. In local mode, take the
 # first core and length of the global placement where it does.
-cases = {"replan": [("0.25", 80)], "auto": [("0.30", 80)],
+cases = {"replan": [("0.25", 80)], "auto": [("0.30", 80)], "sample": [("0.30", 80)],
          "local": [("0.25", 120), ("0.25", 100), ("0.25", 80), ("0.35", 100), ("0.30", 100), ("0.40", 80)]}[mode]
 for number, (utilization, iterations) in enumerate(cases):
     work = root / f"work{number}"
@@ -63,6 +63,8 @@ for number, (utilization, iterations) in enumerate(cases):
         args += ["--set", option]
     if mode == "replan":
         args += ["--set", "synth.place.chunk.target=2"]
+    if mode == "sample":
+        args += ["--set", "synth.route=true"]
     if mode == "auto":  # a tenth of the tracks, for a core that may not grow
         args += ["--set", "synth.route=true", "--set", "synth.place.legroute.real_share=0.1", "--set", "synth.place.allow_increase_area=false",
                  "--set", "synth.place.quadratic_seed_rounds=5"]
@@ -89,6 +91,20 @@ if mode == "auto":
     subprocess.run(args, check=True)
     repeated = json.loads(result.read_text())
     assert "pass.place.learn.reuse" in repeated["recipe"] and repeated["qor"]["place"]["hpwl_um"] == hpwl, (repeated["recipe"], hpwl)
+    sys.exit()
+if mode == "sample":
+    control = run["trials"][0]
+    colors = run["color_density"]
+    assert 0 < control["sample_tiles"] <= control["sample_cells"] < sum(c["cells"] for c in colors)
+    assert sum(c["sample_cells"] for c in colors) == control["sample_cells"]
+    assert all(0 < c["sample_cells"] <= min(c["cells"], 64) for c in colors)
+    assert all(0 <= x <= .05 for x in run["density_step_by_chunk"].values())
+    assert 1 <= len(run["trials"]) <= 2
+    if any(run["density_step_by_chunk"].values()):
+        trial = run["trials"][1]
+        assert trial["name"] == "color-density" and trial["sample_cells"] == control["sample_cells"], trial
+        assert set(trial["color_pressure"]) == {c["id"] for c in colors}
+        assert sum(c["changed_colors"] for c in trial["chunk_boxes"]) > 0
     sys.exit()
 control, trial = run["trials"]
 assert control["name"] == "control" and trial["name"] == ("chunk-density" if mode == "replan" else "color-density"), trial
@@ -128,18 +144,25 @@ if mode == "local":
         targets = {x["id"]: x["density"] for x in plan["chunks"][0]["members"] if x["density_source"] == "learned"}
         assert targets == trial["density_targets"]
 
-    # Changing only the input bus invalidates the touched color. Matching
-    # neighbors can supply advice but the old coordinates must be remeasured.
+    # Only the touched color loses its starting target. The control uses
+    # matching densities before comparing further changes on the new inputs.
     source.write_text(source.read_text().replace("links[0]=d", "links[0]={d[30:0],d[31]}"))
     subprocess.run(args, check=True)
     before, after = json.loads(lessons.read_text())["runs"]
     assert before == run and len(after["trials"]) == 2
     by_key = {x["key"]: x["target"] for x in colors}
+    starts = {x["key"]: x["density"] for x in after["density_start"]}
     matches = 0
     for x in after["color_density"]:
         if x["key"] in by_key:
             assert x["prior"] == by_key[x["key"]]
+            assert x["base"] == starts[x["key"]] == x["prior"]
             matches += 1
         else:
             assert "prior" not in x
+            assert x["key"] not in starts
     assert 0 < matches < len(colors)
+    hpwl = json.loads(result.read_text())["qor"]["place"]["hpwl_um"]
+    subprocess.run(args, check=True)
+    repeated = json.loads(result.read_text())
+    assert "pass.place.learn.reuse" in repeated["recipe"] and repeated["qor"]["place"]["hpwl_um"] == hpwl

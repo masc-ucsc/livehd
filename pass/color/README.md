@@ -9,14 +9,20 @@ colors and not larger ones. The synthesis joins colors where a slow path
 crosses between them (`synth/bsyn/README.md`), so their size costs little
 quality. Cost includes one unit per stored bit in addition to predicted AIG
 size. This is a heuristic. An indivisible operation, a wall or a dedicated
-clock or reset group may exceed the target.
+clock or reset group may exceed the target. The same applies to the input cones
+of connected SRAMs.
 
 1. **Walls.** Each memory, stateful instance, adder over 12 bits, multiplier or
-   divider from about 12 x 12 bits, and barrel shifter is its own color. A wall
+   divider from about 12 x 12 bits, and barrel shifter starts a color. A wall
    takes its wiring along: the slices of its output and the packing only it
    reads. Arithmetic that feeds only other arithmetic stays with it, also when it
    is too small to be a wall itself. A shift by
    `index * scale + bias` picks a word, so it is a mux and not a barrel.
+   For an SRAM, first walk backwards through its address, data, write mask and
+   enable logic. Include a launching register and stop there. A directly
+   connected SRAM or shared input logic joins the two banks. This walk skips
+   clock and reset pins and stops at small arrays lowered to logic, source
+   groups and retained instance boundaries.
 2. **Cones.** The rest splits into maximal fanout-free cones. A register goes
    with the cone of its data input. The output of a multi-bit mux ends a cone;
    its select and its arms stay together, so the mapper sees the whole
@@ -24,7 +30,8 @@ clock or reset group may exceed the target.
 3. **Overlap.** Behind each endpoint (what a wall, a register or a mux output
    observes) lies the logic one run could optimize for it. Two endpoints become
    one color when they share enough of the smaller one, the pair sharing most
-   first. Endpoints that share nothing never join: neither can help the other.
+   first. A cone within the size budget can also join an SRAM group when
+   at least half of its cost is already in that group's input logic.
 4. **Shared logic.** What several colors read is a color of its own, one per
    distinct set of readers. The set only shrinks downstream, so no path returns
    to a color it left.
@@ -62,8 +69,9 @@ SystemVerilog design is the same `rst == 0`, and a region that only saw it as a
 free input would build a hold mux beside every synchronous reset.
 
 Liberty RAMs are recognized by their `memory()` group. `lhd synth` supplies
-`synth.liberty`; pass it to a manual `lhd pass color synth` too when the design
-instantiates RAM cells.
+the cell and macro Liberty files. Include both for a manual coloring pass
+with instantiated RAMs. Inferred arrays use the mapper's effective memory
+mode, size threshold and initialization policy.
 
 A source group (`synth.color`) is one color as written.
 
@@ -72,6 +80,11 @@ least `pass.color.reuse_min_ge` (64) gates. It is colored on its own, over the
 flat view of its body: a smaller module inside it dissolves there, as it does in
 the top, and one that is itself worth keeping stays. Below the top and below each
 kept module a node has one color per instance path (`attrs::hier_color`).
+The pass can dissolve cheap definitions within a budget of 10% of the
+estimated design cost. It discounts up to 512 units per SRAM in each extra
+copy so that a bank wrapper can expose its inputs to the caller while a
+repeated compute block can still share its datapath. Setting
+`pass.color.reuse_min_ge=0` keeps all reusable definitions.
 
 ## Placement colors after synthesis
 

@@ -98,6 +98,6 @@ using Access = std::map<std::string, std::vector<placement::Route_rc_pin>>;
 // landings from DEF for the edited nets until rollback restores these entries.
 Access take_changed_access(Access& access, const std::set<std::string>& changed);
 Snapshot detailed_route(const physical::Floorplan&, const physical::Technology&, const physical::Parasitics&, placement::Route_technology_rc,
-                        const Access& access = {}, const Rules* rules = nullptr);
+                        const Access& access = {}, const Rules* rules = nullptr, unsigned threads = 1);
 void write_spef(std::ostream&, std::string_view design, const Snapshot&);
 }  // namespace livehd::rcx

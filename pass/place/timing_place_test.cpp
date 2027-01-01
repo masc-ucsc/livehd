@@ -334,6 +334,28 @@ TEST(CriticalPulls, DropSeedPullsWhenTheCheckpointHasNoClockPeriod) {
   }
 }
 
+TEST(CriticalPulls, RefreshOnlyDoesNotRetryPlacement) {
+  hhds::GraphLibrary source, library;
+  const auto graph = chain(source, 24);
+  auto options = small_core("refresh");
+  options.iterations = options.min_iterations = 20;
+  auto placed = place(*graph, library, options);
+  const auto frame = placed.floorplan.components;
+  int calls = 0;
+  auto refreshed = timing_place(
+      std::move(placed), options,
+      [&](const Result&) {
+        ++calls;
+        return slow_at("g5", 24);
+      },
+      0);
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(refreshed.placed.floorplan.components, frame);
+  EXPECT_FALSE(refreshed.placed.net_weights.empty());
+  EXPECT_TRUE(refreshed.report.contains(R"("weights_only":true)"));
+  EXPECT_TRUE(refreshed.report.contains(R"("timing_budget_exhausted":false)"));
+}
+
 // A later round starts from a placement with a timing of its own. It pulls on the paths that are slow there, not on those that were slow
 // before the first placement.
 TEST(CriticalPulls, FollowThePlacementThatARoundStartsFrom) {

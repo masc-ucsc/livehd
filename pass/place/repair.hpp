@@ -91,18 +91,41 @@ struct Repair_result {
 // rebuild these trees on timing like any other.
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
 // Pack appended multi-row cells near their post-GR seeds. Existing anchors keep their sites.
-Multirow_report anchor_late_multirow_cells(const physical::Technology&, Result&, const Options&, size_t first_new);
+Multirow_report anchor_late_multirow_cells(const physical::Technology&, Result&, const Options&, size_t first_new, bool clock = false);
 // The other masters that these cells can have there. The technology and the options have to outlive the result.
 Multirow_exchange late_multirow_exchange(const physical::Technology&, const physical::Floorplan&, const Options&);
 void sync_signal_terminal_nets(physical::Floorplan& frame);
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame = nullptr);
 void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& drive);
 struct Physical_size;
+// One optional, seeded placement update after logic edits and before clock siting.
+struct Spread_result {
+  size_t tight = 0, proposed = 0, kept = 0;
+  double before = 0, peak_tracks = 0;
+  size_t busy_tiles = 0;
+  double trial_peak_tracks = 0;
+  size_t trial_busy_tiles = 0, new_busy_tiles = 0, worse_busy_tiles = 0;
+  Spread_routes routes;
+  std::optional<Spread_routes> trial_routes;
+  std::string allocation = "[]";
+  std::optional<double> after;
+  std::string reason;
+  void record_trial_tracks(double original, double trial, double headroom);
+  std::string json() const;
+};
+Spread_result spread_before_clock(Result&, const Options&, Timing_feedback&, const Evaluate&);
+// A trial frame shares its graph with the incumbent. Defer writing the
+// graph until the revised trees and their local capacity repairs win together.
+struct Staged_poses {
+  std::vector<std::pair<hhds::Node_class, Ann_place>> poses;
+  void publish();
+};
 // Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.
-gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate, Legroute_plan_report& report);
+gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate,
+                                     Legroute_plan_report& report, Staged_poses* pending = nullptr);
 // Recheck local pin and site capacity after the planned buffers have become real cells. A frame that only fits with the macro margins
 // open opens them for the steps that follow (gcell::Hints::open_margins of its plan).
-Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves);
+Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves, const Timing_feedback* timing = nullptr);
 Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech);
 // What the realizations of one frame with several plans have in common.
 struct Tree_choices {
@@ -177,6 +200,9 @@ struct Floorplan_resize {
 std::set<std::string> reset_timing_cuts(const Result&);
 // Maximum physical width at each existing one-row cell site inside its GR tile.
 std::map<std::string, double> gcell_resize_widths(const physical::Floorplan&, const Options&, const gcell::Hints&);
+// Reprice changed drivers on the existing grid while data trees are virtual.
+// A null plan means the revised placement exceeded routing or site capacity.
+std::shared_ptr<gcell::Hints> resize_guides(const Result& placed, const Result& trial, const Options&, const Timing_feedback&);
 // Try real gates on the converged placement. Commit the frame only after timing and the updated GR both pass, if need be with fewer changes.
 Floorplan_resize resize_at_global_route(Result&, const Options&, const Timing_feedback&, const Evaluate&);
 // The last check of the global route of a frame, which can take cells out of gcells that are too full.
@@ -205,6 +231,7 @@ bool timing_improves(const Timing_feedback& before, const Timing_feedback& after
 // no_improvement); empty when it says yes.
 std::vector<std::string_view> timing_refusals(const Timing_feedback& before, const Timing_feedback& after);
 // prior must describe exactly initial under the same constraints/model.
+// Zero rounds refreshes the weights without moving cells.
 Repair_result timing_place(Result initial, const Options& options, const Evaluate& evaluate, unsigned rounds,
                            std::optional<Timing_feedback> prior = std::nullopt, const Trial_admission& admit_trial = {});
 // Complete the accepted optimization result with zero-GP terminal legalization,
@@ -247,6 +274,8 @@ struct Setup_slack {
   double wns = 0, tns = 0;
 };
 // Whether new logic for a cone stays. `start` is the slack before the first cone of the plan, `now` before this one and `then` with it.
+// Is the gain of the whole virtual batch large enough to rebuild a stable route?
+bool route_cones_pay(const Setup_slack& start, const Setup_slack& then, double critical_path_ps);
 bool cone_pays(const Setup_slack& start, const Setup_slack& now, const Setup_slack& then, double critical_path_ps);
 // Up to four 32-cell/12-input combinational cuts. Exact exhaustive equivalence
 // precedes splicing, and each proved candidate gets local placement + fresh STA.

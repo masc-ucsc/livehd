@@ -21,6 +21,7 @@
 #include <tuple>
 
 #include "attrs.hpp"
+#include "chunk_handoff.hpp"
 #include "core/diag.hpp"
 #include "graph/graph_library_singleton.hpp"
 #include "growth_budget.hpp"
@@ -28,6 +29,8 @@
 #include "handoff_rows.hpp"
 #include "inou/lefdef/lef_writer.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
+#include "inou/lefdef/routing_connectivity.hpp"
+#include "inou/lefdef/routing_geometry.hpp"
 #include "inou/lefdef/tests/policy.hpp"
 #include "macro_tracks.hpp"
 #include "memory_proxy.hpp"
@@ -37,6 +40,7 @@
 #include "place_test_fixture.hpp"
 #include "placement_technology.hpp"
 #include "post_route_size.hpp"
+#include "power_grid.hpp"
 #include "preroute.hpp"
 #include "rapidjson/document.h"
 #include "repair.hpp"
@@ -3995,6 +3999,22 @@ TEST(Placement, ASeedFileIsTheRestartSeedOfTheRun) {
   ASSERT_FALSE(report.HasParseError()) << text;
   EXPECT_EQ(report["reused_movable_cells"].GetUint64(), movable);
   EXPECT_EQ(report["new_movable_cells"].GetUint64(), 0u);
+
+  // A repair or resynthesis trial inherits the command's start map but
+  // must use the accepted placement, including every unaffected cell.
+  o.previous = std::make_shared<physical::Floorplan>(result.floorplan);
+  o.iterations = 0;
+  o.output_dir = dir + "/trial";
+  {
+    std::ofstream stale(o.seed_file);
+    for (const auto& c : result.floorplan.components) {
+      stale << c.name << "\t0\t0\n";
+    }
+  }
+  hhds::GraphLibrary trial;
+  const auto replay = place(*graph, trial, o);
+  EXPECT_FALSE(std::filesystem::exists(o.output_dir + "/restart_seed.json"));
+  EXPECT_EQ(replay.floorplan.components, result.floorplan.components);
 }
 
 struct Tie_fixture {
@@ -6260,7 +6280,16 @@ TEST(Placement, ChangingChunkTargetInvalidatesPlacementCache) {
   EXPECT_FALSE(run(0));
   EXPECT_TRUE(run(0));
   EXPECT_FALSE(run(2));
-  EXPECT_TRUE(std::filesystem::is_regular_file(options.output_dir + "/chunk_refinement.json"));
+  std::ifstream input(options.output_dir + "/chunk_refinement.json");
+  ASSERT_TRUE(input);
+  const std::string text{std::istreambuf_iterator<char>(input), {}};
+  rapidjson::Document report;
+  report.Parse(text.c_str());
+  ASSERT_TRUE(report.IsObject());
+  ASSERT_TRUE(report.HasMember("stage") && report["stage"].IsString());
+  ASSERT_TRUE(report.HasMember("placement_scope") && report["placement_scope"].IsString());
+  EXPECT_STREQ(report["stage"].GetString(), "chunk_seed_refinement");
+  EXPECT_STREQ(report["placement_scope"].GetString(), "whole_design");
   EXPECT_TRUE(run(2));
 }
 
@@ -8742,6 +8771,25 @@ END LIBRARY
   const auto inherited = place(*graph, inherited_library, options);
   rapidjson::Document inherited_qor;
   inherited_qor.Parse(inherited.qor.c_str());
+  EXPECT_NEAR(inherited_qor["macro_reserved_area_um2"].GetDouble(), 2 * (1.38 + 2 * 2.76) * (2.72 + 2 * 2.72), 1e-8);
+  // A neighboring worker occupies the bottom left corner, including
+  // a strip of the first macro's halo. Count that strip only once.
+  auto local_frame = std::make_shared<physical::Floorplan>(frame);
+  local_frame->blockages.push_back({false, {}, {{0, 0, 2300, 5440}}});
+  auto local_options = options;
+  local_options.previous = local_frame;
+  local_options.legroute_options.exclusions_block_routing = true;
+  local_options.output_dir = (dir / "local").string();
+  hhds::GraphLibrary local_library;
+  const auto local = place(*graph, local_library, local_options);
+  rapidjson::Document local_qor;
+  local_qor.Parse(local.qor.c_str());
+  const double local_core = 27.6 * 27.2 - 2.3 * 5.44;
+  const double local_reserved = inherited_qor["macro_reserved_area_um2"].GetDouble() - 0.46 * 2.72;
+  EXPECT_NEAR(local_qor["core_area_um2"].GetDouble(), local_core, 1e-8);
+  EXPECT_NEAR(local_qor["macro_reserved_area_um2"].GetDouble(), local_reserved, 1e-8);
+  EXPECT_NEAR(local_qor["cell_available_area_um2"].GetDouble(), local_core - local_reserved, 1e-8);
+  EXPECT_NEAR(local_qor["cell_density"].GetDouble(), local_qor["cell_area_um2"].GetDouble() / (local_core - local_reserved), 1e-8);
   EXPECT_FALSE(inherited_qor.HasMember("cell_halo"));
   EXPECT_FALSE(inherited_qor.HasMember("macro_halo"));
   const auto inherited_context = final_cell_options(options);
@@ -8783,6 +8831,8 @@ END LIBRARY
   EXPECT_TRUE(qor["cell_halo"]["active"].GetBool());
   EXPECT_EQ(qor["halo"]["x_um"].GetDouble(), 0);
   EXPECT_EQ(qor["macro_halo"]["x_dbu"].GetInt64(), 2760);
+  EXPECT_NEAR(qor["macro_reserved_area_um2"].GetDouble(), 2 * 1.38 * 2.72, 1e-8);
+  EXPECT_LT(qor["cell_density"].GetDouble(), inherited_qor["cell_density"].GetDouble());
   // A smaller cell exclusion cannot permit macros to violate their requested spacing.
   auto bad = zero.floorplan;
   bad.components.clear();
@@ -9308,6 +9358,18 @@ END LIBRARY
     }
   }
   EXPECT_GT(taps, 40);
+  // The halo contributes placement-only nodes before the terminal suffix.
+  // RC must see exactly the signal coordinates exported with the grid.
+  unsigned checked = 0;
+  for (const auto& t : result.floorplan.terminals) {
+    if (t.use != "POWER" && t.use != "GROUND") {
+      const auto& pos = result.pin_locations.at(t.name);
+      EXPECT_EQ(pos.first, t.x);
+      EXPECT_EQ(pos.second, t.y);
+      ++checked;
+    }
+  }
+  EXPECT_EQ(checked, 2u);
   EXPECT_EQ(result.floorplan.components.size(), 13 + taps);
   EXPECT_GT(result.floorplan.rows.size(), 20);
   auto imported_options = options;
@@ -9440,6 +9502,431 @@ TEST(Placement, SteinerRcSharedTopologyPreservesLengthAndCharge) {
   }
   EXPECT_NEAR(capacitance, .8, 1e-12);
   EXPECT_NEAR(resistance, .6 + 4e-9, 1e-12);
+}
+
+TEST(Placement, ExternalClockCrossesEachCutNearItsLocalSinks) {
+  namespace ph = livehd::physical;
+  using namespace livehd::placement;
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "clock_cuts";
+  std::filesystem::create_directories(root);
+  ph::Technology tech;
+  tech.sites["site"].height = .2;
+  tech.layers["rail"].direction = "HORIZONTAL";
+  tech.macros["sink"].klass = "CORE";
+  ph::Floorplan fp;
+  fp.design = "clock_cuts";
+  fp.dbu = 100;
+  fp.die = {0, 0, 3000, 1000};
+  fp.rows.push_back({"row", "site", 0, 100, 300, 10});
+  fp.tracks.push_back({"Y", "rail", 0, 101, 10});
+  fp.terminals.push_back({"source", "source", "INPUT", 0, 100, ph::Orientation::N, ph::Status::FIXED, {{"rail", {0, -2, 20, 2}}}, "CLOCK"});
+  auto& clock = fp.nets.emplace_back();
+  clock.name = "source";
+  clock.connections.push_back({"PIN", "source"});
+  Chunk_plan plan;
+  std::map<livehd::Name, int> homes;
+  for (int i = 0; i < 3; ++i) {
+    const auto name = "flop" + std::to_string(i);
+    Ann_place pos(500 + 1000 * i, 400 + 200 * i, 10, 20);
+    pos.status = ph::Status::PLACED;
+    fp.components.push_back({name, "sink", pos});
+    clock.connections.push_back({name, "clock"});
+    homes.emplace(name, i);
+    plan.chunks.emplace_back().box = {1000. * i, 0, 1000. * (i + 1), 1000};
+  }
+  write_chunk_frames(root, tech, fp, plan, homes, {true}, {}, nullptr, nullptr);
+  std::map<int64_t, std::vector<int64_t>> contacts;
+  for (int i = 0; i < 3; ++i) {
+    const auto worker = ph::read_def((root / std::to_string(i) / "out.def").string());
+    for (const auto& t : worker.terminals) {
+      EXPECT_EQ(t.use, "CLOCK");
+      contacts[t.x].push_back(t.y);
+    }
+  }
+  EXPECT_EQ(contacts[0], std::vector<int64_t>({100}));
+  EXPECT_EQ(contacts[1000], std::vector<int64_t>({500, 500}));
+  EXPECT_EQ(contacts[2000], std::vector<int64_t>({700, 700}));
+}
+
+TEST(Placement, CutPinsUseAnAlternatePathBeforeFillingASharedEdge) {
+  namespace ph = livehd::physical;
+  using namespace livehd::placement;
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "cut_capacity";
+  ph::Technology tech;
+  tech.sites["site"].height = .2;
+  tech.layers["across"].direction = "HORIZONTAL";
+  tech.layers["up"].direction = "VERTICAL";
+  tech.macros["cell"].klass = "CORE";
+  ph::Floorplan fp;
+  fp.design = "cuts";
+  fp.dbu = 100;
+  fp.die = {0, 0, 2000, 2000};
+  fp.rows.push_back({"low", "site", 0, 100, 200, 10});
+  fp.rows.push_back({"high", "site", 0, 1100, 200, 10});
+  fp.tracks.push_back({"Y", "across", 0, 21, 100});
+  fp.tracks.push_back({"X", "up", 0, 21, 100});
+  fp.terminals.push_back({"left", "left", "INPUT", 0, 100, ph::Orientation::N, ph::Status::FIXED, {{"across", {0, -2, 20, 2}}}, "SIGNAL"});
+  fp.terminals.push_back({"bottom", "bottom", "INPUT", 100, 0, ph::Orientation::N, ph::Status::FIXED, {{"up", {-2, 0, 2, 20}}}, "SIGNAL"});
+  Chunk_plan plan;
+  std::map<livehd::Name, int> homes;
+  for (int i = 0; i < 4; ++i) {
+    const auto name = "cell" + std::to_string(i);
+    double x = (i % 2) * 1000, y = (i / 2) * 1000;
+    Ann_place pos(x + 500, y + 400, 10, 20);
+    pos.status = ph::Status::PLACED;
+    fp.components.push_back({name, "cell", pos});
+    homes.emplace(name, i);
+    plan.chunks.emplace_back().box = {x, y, x + 1000, y + 1000};
+  }
+  // Nine tracks between the bottom two workers. Six nets can cross
+  // directly. The seventh can reach worker 1 through the upper pair.
+  for (int i = 0; i < 7; ++i) {
+    auto& net = fp.nets.emplace_back();
+    net.name = "signal" + std::to_string(i);
+    net.connections.push_back({"cell0", "out" + std::to_string(i)});
+    net.connections.push_back({"cell1", "in" + std::to_string(i)});
+  }
+  write_chunk_frames(root, tech, fp, plan, homes, std::vector<bool>(7), {}, nullptr, nullptr);
+  const auto lower = ph::read_def((root / "0/out.def").string());
+  EXPECT_EQ(std::ranges::count_if(lower.terminals, [](const auto& t) { return t.x == 1000; }), 6);
+  for (int i : {2, 3}) {
+    auto transit = ph::read_def((root / std::to_string(i) / "out.def").string());
+    EXPECT_EQ(transit.terminals.size(), 2u);
+    EXPECT_EQ(transit.nets.size(), 1u);
+  }
+}
+
+TEST(Placement, FixedCrossingsCoverBothHalfTracksAndRequireOppositeSides) {
+  namespace ph = livehd::physical;
+  using namespace livehd::placement;
+  ph::Floorplan fp;
+  fp.design = "seams";
+  fp.dbu = 100;
+  fp.die = {0, 0, 500, 500};
+  ph::Technology tech;
+  tech.layers["lower"].direction = "HORIZONTAL";
+  tech.layers["upper"].direction = "VERTICAL";
+  tech.layers["lower"].width = tech.layers["upper"].width = .1;
+  Chunk_terminals pins(3);
+  pins[0]["external"] = {0, 0, false};
+  pins[0]["a"] = {100, 50, false, false, false, "lower", {}, {{"lower", {-30, -5, 0, 5}}}};
+  pins[1]["a"] = {100, 50, false, true, false, "lower", {}, {{"lower", {0, -5, 40, 5}}}};
+  pins[1]["b"] = {250, 200, true, false, false, "upper", {}, {{"upper", {-5, -40, 5, 0}}}};
+  pins[2]["b"] = {250, 200, true, true, false, "upper", {}, {{"upper", {-5, 0, 5, 40}}}};
+  auto routes = route_chunk_crossings(tech, fp, pins);
+  ASSERT_EQ(routes.nets.size(), 2u);
+  EXPECT_EQ(routes.terminals.size(), 4u);
+  const auto& wire = routes.nets.front().wires.front();
+  EXPECT_EQ(wire.type, "FIXED");
+  const auto& path = wire.paths.front().steps;
+  ASSERT_EQ(path.size(), 3u);
+  EXPECT_EQ(std::get<ph::Route_point>(path[0]).x, 70);
+  EXPECT_EQ(std::get<ph::Route_point>(path[1]).x, 100);
+  EXPECT_EQ(std::get<ph::Route_point>(path[2]).x, 140);
+  EXPECT_EQ(routes.nets.back().use, "CLOCK");
+  pins[2]["b"].shapes = pins[1]["b"].shapes;
+  EXPECT_THROW(route_chunk_crossings(tech, fp, pins), std::invalid_argument);
+}
+
+TEST(Placement, CrossingVerifierFindsBrokenTransitBetweenTwoConnectedSeams) {
+  using namespace livehd::placement;
+  namespace ph = livehd::physical;
+  ph::Technology tech;
+  tech.routing_layers = {"lower"};
+  tech.layers["lower"].width = .02;
+  auto& master = tech.macros["cell"];
+  master.width = master.height = .2;
+  master.pins["p"].shapes = {
+      {"lower", {.09, .09, .11, .11}}
+  };
+  ph::Floorplan parent;
+  parent.nets.emplace_back().name = "signal";
+  for (auto [name, x] : {
+           std::pair{"source",    0},
+           {  "sink", 1000}
+  }) {
+    Ann_place pose(x, 0, 200, 200);
+    pose.status = ph::Status::PLACED;
+    parent.components.push_back({name, "cell", pose});
+    parent.nets.front().connections.push_back({name, "p"});
+  }
+  const auto wire = [](int a, int b) { return ph::Wire{"FIXED", {{"lower", {}, {}, {ph::Route_point{a, 100, 0}, ph::Route_point{b, 100, 0}}}}}; };
+  ph::Floorplan crossings;
+  Chunk_routes routes;
+  for (auto [pin, x] : {
+           std::pair{ "left", 350},
+           {"right", 850}
+  }) {
+    auto& bridge = crossings.nets.emplace_back();
+    bridge.name = pin;
+    bridge.wires.push_back(wire(x - 50, x + 50));
+    routes.net_by_contact[pin] = 0;
+  }
+  routes.wires[0] = {wire(100, 350), wire(350, 500), wire(700, 850), wire(850, 1100)};
+  auto broken = routes.verify(tech, parent, crossings);
+  EXPECT_EQ(broken.checked, 1u);
+  EXPECT_TRUE(broken.opens.contains("signal"));
+  routes.wires[0].push_back(wire(500, 700));
+  EXPECT_TRUE(routes.verify(tech, parent, crossings).opens.empty());
+  auto edge = std::move(routes).boundary_frame(parent, crossings);
+  ASSERT_EQ(edge.nets.size(), 1u);
+  EXPECT_EQ(edge.nets.front().wires.size(), 7u);  // Five worker pieces and two fixed bars.
+  EXPECT_EQ(edge.components.size(), 2u);
+  EXPECT_TRUE(ph::check_route_connectivity(tech, edge, edge.nets.front()).connected);
+  EXPECT_TRUE(parent.nets.front().wires.empty());
+}
+
+TEST(Placement, BoundaryCheckRetainsOnlySupplyPathsNearEitherSideOfTheCut) {
+  using namespace livehd::placement;
+  namespace ph = livehd::physical;
+  namespace fs = std::filesystem;
+  const auto root = fs::path(std::getenv("TEST_TMPDIR")) / "supply_cut";
+  fs::create_directories(root);
+  std::ofstream(root / "connections.tsv") << "terminal\tdriver\treceiver\tx_dbu\ty_dbu\tlayer\n";
+  ph::Technology tech;
+  tech.routing_layers = {"rail"};
+  auto& layer = tech.layers["rail"];
+  layer.direction = "HORIZONTAL";
+  layer.width = .02;
+  layer.rules.loaded = true;
+  layer.rules.spacing.push_back({.03});
+  ph::Floorplan parent;
+  parent.design = "paired";
+  parent.die = {0, 0, 2000, 1000};
+  std::vector<fs::path> inputs;
+  for (int i : {0, 1}) {
+    const auto folder = root / std::to_string(i);
+    fs::create_directories(folder);
+    std::ofstream(folder / "ports.tsv") << "net_index\tnet\tterminal\tdirection\tx_dbu\ty_dbu\tclock\n";
+    ph::Floorplan worker = parent;
+    worker.die = {1000. * i, 0, 1000. * (i + 1), 1000};
+    auto& supply = worker.special_nets.emplace_back();
+    supply.name = "supply";
+    supply.use = "POWER";
+    const auto stripe = [](int a, int b) {
+      return ph::Route_path{
+          "rail", 20, "STRIPE", {ph::Route_point{a, 500, {}}, ph::Route_point{b, 500, {}}}
+      };
+    };
+    // One path on each side is within spacing of the other worker.
+    supply.wires.push_back({
+        "FIXED", {stripe(1000 * i + 200, 1000 * i + 400), i ? stripe(1010, 1100) : stripe(900, 990)}
+    });
+    inputs.emplace_back(folder / "worker.def");
+    ph::write_def(worker, inputs.back().string());
+  }
+  Chunk_routes routes;
+  join_chunk_frames(tech, parent, root, inputs, &routes);
+  EXPECT_EQ(routes.supply_islands.at("supply"), 2u);
+  EXPECT_TRUE(routes.supply_shorts.empty());
+  const auto edge = std::move(routes).boundary_frame(parent, {});
+  EXPECT_TRUE(parent.special_nets.empty());
+  ASSERT_EQ(edge.special_nets.size(), 1u);
+  const auto shapes = ph::route_geometry(tech, edge, edge.special_nets.front(), true);
+  ASSERT_EQ(shapes.size(), 2u);
+  EXPECT_EQ(shapes[0].rect.xh, 990);
+  EXPECT_EQ(shapes[1].rect.xl, 1010);
+
+  // Join two flush ends. Changing just the second supply name and
+  // polarity turns that same contact into a short.
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    auto fp = ph::read_def(inputs[i].string());
+    auto& steps = fp.special_nets.front().wires.edit().front().paths.back().steps;
+    std::get<ph::Route_point>(steps[1 - i]).x = 1000;
+    ph::write_def(fp, inputs[i].string());
+  }
+  join_chunk_frames(tech, parent, root, inputs, &routes);
+  EXPECT_EQ(routes.supply_islands.at("supply"), 1u);
+  EXPECT_EQ(routes.supply_workers.at("supply"), inputs.size());
+  EXPECT_TRUE(routes.supply_shorts.empty());
+  auto other = ph::read_def(inputs.back().string());
+  other.special_nets.front().name = "return";
+  other.special_nets.front().use = "GROUND";
+  ph::write_def(other, inputs.back().string());
+  join_chunk_frames(tech, parent, root, inputs, &routes);
+  ASSERT_EQ(routes.supply_shorts.size(), 1u);
+  EXPECT_EQ(routes.supply_workers.at("supply"), 1u);
+  EXPECT_EQ(routes.supply_workers.at("return"), 1u);
+  const auto& issue = routes.supply_shorts.front();
+  EXPECT_EQ(issue.first_worker, 0u);
+  EXPECT_EQ(issue.second_worker, 1u);
+  EXPECT_EQ(issue.layer, "rail");
+  EXPECT_EQ(issue.contact.xl, 1000);
+  EXPECT_EQ(issue.contact.xh, 1000);
+}
+
+TEST(Placement, ChipGridKeepsOneCopyOfACommonViaAndBindsLocalCells) {
+  using namespace livehd::placement;
+  namespace ph = livehd::physical;
+  namespace fs = std::filesystem;
+  const auto root = fs::path(std::getenv("TEST_TMPDIR")) / "shared_supply";
+  fs::create_directories(root);
+  std::ofstream(root / "connections.tsv") << "terminal\tdriver\treceiver\tx_dbu\ty_dbu\tlayer\n";
+  ph::Technology tech;
+  tech.routing_layers = {"rail", "strap"};
+  for (const auto& name : tech.routing_layers) {
+    auto& layer = tech.layers[name];
+    layer.width = .02;
+    layer.direction = name == "rail" ? "HORIZONTAL" : "VERTICAL";
+    layer.rules.loaded = true;
+    layer.rules.spacing.push_back({.03});
+  }
+  tech.cut_layers["cut"].spacing = {.02};
+  ph::Floorplan chip;
+  chip.design = "domains";
+  chip.die = {0, 0, 2000, 1000};
+  chip.vias.push_back({
+      "pair", {{"rail", {-12, -12, 12, 12}}, {"cut", {-4, -4, 4, 4}}, {"strap", {-12, -12, 12, 12}}}
+  });
+  Pg_profile profile;
+  profile.nets = {"positive", "negative"};
+  for (int i : {0, 1}) {
+    auto& supply = chip.special_nets.emplace_back();
+    supply.name = profile.nets[i];
+    supply.use = i ? "GROUND" : "POWER";
+    profile.pin_names[i] = {profile.nets[i]};
+    tech.macros["logic"].pins[profile.nets[i]].use = supply.use.str();
+    const int y = 200 + 500 * i;
+    supply.wires.push_back({
+        "ROUTED",
+        {{"rail", 20, "FOLLOWPIN", {ph::Route_point{0, y, {}}, ph::Route_point{2000, y, {}}}},
+          {"rail", 0, "STRIPE", {ph::Route_point{1000, y, {}}, ph::Route_via{"pair"}}}}
+    });
+  }
+  std::vector<fs::path> inputs;
+  for (int i : {0, 1}) {
+    ph::Floorplan fp;
+    fp.design = chip.design;
+    fp.die = {i * 1000., 0, (i + 1) * 1000., 1000};
+    auto grid = fp;
+    project_chunk_grid(tech, chip, grid);
+    const auto& paths = grid.special_nets.front().wires[0].paths;
+    ASSERT_EQ(paths.size(), 2u);
+    EXPECT_EQ(std::get<ph::Route_point>(paths[0].steps.front()).x, fp.die.xl);
+    EXPECT_EQ(std::get<ph::Route_point>(paths[0].steps.back()).x, fp.die.xh);
+    EXPECT_EQ(paths[1], chip.special_nets.front().wires[0].paths[1]);
+    auto trial = fp;
+    trial.components.push_back({"stage", "logic"});
+    const auto placed = apply_chunk_grid(tech, grid, trial, profile);
+    ASSERT_EQ(placed.special_nets[1].connections.size(), 1u);
+    EXPECT_EQ(placed.special_nets[1].connections[0].instance, "stage");
+    const auto folder = root / std::to_string(i);
+    fs::create_directories(folder);
+    std::ofstream(folder / "ports.tsv") << "net_index\tnet\tterminal\tdirection\tx_dbu\ty_dbu\tclock\n";
+    inputs.emplace_back(folder / "worker.def");
+    ph::write_def(grid, inputs.back().string());
+    const Chunk_frame packet(inputs.back().string());
+    const auto seed = packet.read(inputs.back().string(), nullptr);
+    EXPECT_TRUE(seed.special_nets.empty());
+    EXPECT_TRUE(seed.vias.empty());
+    // Final legalization starts with the unpowered intermediate DEF,
+    // then a cone edit reads back the powered result.
+    const auto intermediate = (folder / "input.def").string();
+    ph::write_def(trial, intermediate);
+    const auto delivered = apply_chunk_grid(tech, packet.supply, packet.read(intermediate, nullptr), profile);
+    EXPECT_EQ(delivered.vias, placed.vias);
+    EXPECT_EQ(delivered.special_nets, placed.special_nets);
+    const auto powered = (folder / "powered.def").string();
+    ph::write_def(delivered, powered);
+    const auto eco = packet.read(powered, nullptr);
+    EXPECT_EQ(eco.special_nets, delivered.special_nets);
+    EXPECT_NO_THROW(packet.check_supply(eco));
+    EXPECT_THROW(packet.check_supply(seed), std::invalid_argument);
+    auto edited = eco;
+    edited.special_nets.front().wires.edit().front().paths.pop_back();
+    EXPECT_THROW(packet.check_supply(edited), std::invalid_argument);
+  }
+  ph::Floorplan parent;
+  parent.design = chip.design;
+  parent.die = chip.die;
+  Chunk_routes routes;
+  join_chunk_frames(tech, parent, root, inputs, &routes);
+  EXPECT_TRUE(routes.supply_shorts.empty());
+  for (const auto& supply : profile.nets) {
+    EXPECT_EQ(routes.supply_islands.at(supply), 1u);
+    size_t count = 0;
+    for (const auto& wire : routes.supplies.at(supply).wires) {
+      count += wire.paths.size();
+    }
+    EXPECT_EQ(count, 3u);
+  }
+}
+
+TEST(Placement, WorkerTimingJoinsOnlyMatchingTerminalsAndKeepsTheLocalLoads) {
+  using namespace livehd::placement;
+  using namespace livehd::physical;
+  Floorplan frame;
+  frame.dbu = 100;
+  Net_wire_rc wires;
+  wires.signal.horizontal_c = 2;
+  wires.signal.horizontal_r = 3;
+  Parasitics a, b, chip;
+  a.nets.push_back({
+      "gate:Y", {{"gate:Y", 1}, {"cut", 2}},
+       {{0, 1, 5}},
+       1
+  });
+  b.nets.push_back({
+      "cut", {{"cut", 3}, {"gate:A", 4}},
+       {{0, 1, 6}},
+       2
+  });
+  b.nets.push_back({
+      "gate:Y", {{"gate:Y", 5}, {"other:A", 6}},
+       {{0, 1, 7}},
+       1
+  });
+  chip.nets.push_back({
+      "worker0.gate:Y", {{"worker0.gate:Y", 0}, {"worker1.gate:A", 0}},
+       {{0, 1, 1}},
+       10
+  });
+  chip.nets.push_back({
+      "worker1.gate:Y", {{"worker1.gate:Y", 0}, {"worker1.other:A", 0}},
+       {{0, 1, 1}},
+       10
+  });
+  a.virtual_default = b.virtual_default = {"repeater", 4};
+  a.virtual_roots["gate:Y"] = {"stronger", 8};
+  frame.terminals.emplace_back().name = "reset";
+  a.timing_cuts = {"reset", "gate:A", "cut"};
+  std::vector<std::filesystem::path> files;
+  for (const auto* local : {&a, &b}) {
+    files.emplace_back(std::format("{}/worker_{}.rc", std::getenv("TEST_TMPDIR"), files.size()));
+    std::ofstream(files.back()) << serialize_parasitics(*local);
+  }
+  Chunk_terminals contacts(2);
+  contacts[0]["cut"] = {100, 20, false};
+  for (int gap : {0, 100}) {
+    auto rc = chip;
+    contacts[1]["cut"] = {100 + gap, 20, false};
+    auto planning = chip;
+    join_chunk_rc(planning, frame, wires, contacts, files, true);
+    ASSERT_TRUE(planning.has_virtual_buffers());
+    EXPECT_TRUE(planning.virtual_roots.contains("worker0.gate:Y"));
+    auto stats = join_chunk_rc(rc, frame, wires, contacts, files);
+    EXPECT_FALSE(rc.has_virtual_buffers());
+    EXPECT_EQ(rc.timing_cuts, (std::set<std::string>{"reset", "worker0.gate:A"}));
+    EXPECT_EQ(stats.local, 1u);
+    EXPECT_EQ(stats.joined, 1u);
+    EXPECT_EQ(stats.fallback, 0u);
+    EXPECT_EQ(stats.estimated_links, gap ? 1u : 0u);
+    const auto& net = rc.nets.front();
+    ASSERT_EQ(net.nodes.size(), 4u);
+    EXPECT_TRUE(net.nodes[1].pin.empty());
+    EXPECT_TRUE(net.nodes[2].pin.empty());
+    EXPECT_DOUBLE_EQ(net.nodes[1].capacitance_ff, gap ? 3. : 2.);
+    EXPECT_DOUBLE_EQ(net.nodes[2].capacitance_ff, gap ? 4. : 3.);
+    EXPECT_DOUBLE_EQ(net.edges.back().resistance_ohm, gap ? 3. : 0.);
+    EXPECT_DOUBLE_EQ(net.wire_length_um, gap ? 4. : 3.);
+    EXPECT_NO_THROW(validate_rc_tree(net));
+    EXPECT_DOUBLE_EQ(rc.nets.back().edges.front().resistance_ohm, 7.);
+  }
+  chip.nets.front().nodes.back().pin = "worker1.changed:A";
+  auto stats = join_chunk_rc(chip, frame, wires, contacts, files);
+  EXPECT_EQ(stats.fallback, 1u);
+  EXPECT_EQ(chip.nets.front().nodes.size(), 2u);
+  EXPECT_THROW(join_chunk_rc(chip, frame, wires, contacts, {}), std::invalid_argument);
 }
 
 TEST(Placement, SteinerRcUsesNamedDriverRegardlessOfPinOrder) {

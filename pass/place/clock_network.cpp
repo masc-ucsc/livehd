@@ -23,6 +23,7 @@
 #include "core/diag.hpp"
 #include "core/file_utils.hpp"
 #include "core/hash_util.hpp"
+#include "custom_cells.hpp"
 #include "graph_library_singleton.hpp"
 #include "gui/gui_session.hpp"
 #include "node_util.hpp"
@@ -1299,6 +1300,9 @@ Clock_chunk_homes::Clock_chunk_homes(const std::shared_ptr<const std::string>& p
   }
   for (const auto& row : doc["chunks"].GetArray()) {
     std::string home = row["id"].GetString();
+    if (row.HasMember("worker_prefix") && row["worker_prefix"].IsString()) {
+      workers.emplace(row["worker_prefix"].GetString(), home);
+    }
     for (const auto& member : row["members"].GetArray()) {
       if (!members.emplace(std::pair{member["macro"].GetBool(), std::string(member["id"].GetString())}, home).second) {
         throw std::runtime_error("ambiguous floorplan owner at clock synthesis");
@@ -1356,6 +1360,12 @@ std::string Clock_chunk_homes::home(const physical::Connection& pin, const std::
   }
   std::string key;
   if (pin.instance != "PIN") {
+    if (!workers.empty()) {
+      const auto name = pin.instance.view();
+      if (auto owner = workers.find(name.substr(0,name.find('.'))); owner != workers.end()) {
+        return owner->second;
+      }
+    }
     auto node = nodes.at(pin.instance.str());
     if (macro) {
       key = pin.instance.str();
@@ -1557,6 +1567,25 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   const auto& timing = *clock_library;
   Prects_networks roles;
   pcrs::Gate_clock_paths gates;
+  // A worker can start at a cut downstream of the original clock port.
+  // Its scheduled sinks remain clocks even if a gate or mixed-use fork
+  // would otherwise make this isolated component look like data.
+  rapidjson::Document worker_input;
+  if (!options.worker_clock.empty()) {
+    worker_input.Parse(file_utils::read_file(options.worker_clock).value_or("").c_str());
+    if (!worker_input.IsObject() || !worker_input.HasMember("sinks") || !worker_input["sinks"].IsObject() || !worker_input.HasMember("balance")
+        || !worker_input["balance"].IsBool()) {
+      throw std::invalid_argument("invalid unified PCRS worker schedule " + options.worker_clock);
+    }
+    for (const auto& entry : worker_input["sinks"].GetObject()) {
+      placed.prects.clock_pins.emplace(entry.name.GetString());
+    }
+    for (const auto& t : fp.terminals) {
+      if (t.use == "CLOCK" && t.direction == "INPUT") {
+        placed.prects.clock_ports.emplace(t.name);
+      }
+    }
+  }
   const auto find_clock_nets = [&] {
     roles = prects_networks(tech.lef, fp, placed.prects);
     gates = pcrs::discrete_gate_paths(fp, tech.cells, roles.clock_nets);
@@ -1595,7 +1624,36 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
   auto [drivers, wires, leaf_rc, trunk_rc, limits, gate_drivers, data_drivers] = clock_planning_model(options, timing, fp, clock_wire);
   Clock_rc_estimator estimate;
-  if (options.clock_rcx && (timer || forecast)) {
+  if (options.unified_clock && placed.parasitics && timer) {
+    // The signal search already has the local routed loads. Only wires
+    // with changed terminals, including new clock branches, need a model.
+    std::map<Pin_label, const physical::Rc_net*> measured;
+    for (const auto& net : placed.parasitics->nets) {
+      measured.emplace(net.driver, &net);
+    }
+    estimate = [&, stored = std::move(measured)](const physical::Floorplan& frame, const auto& branches) {
+      auto rc = estimate_floorplan_rc(frame, tech.lef, wires, branches);
+      const auto pins = [](const physical::Rc_net& net) {
+        std::vector<Pin_label> labels;
+        for (const auto& n : net.nodes) {
+          if (!n.pin.empty()) {
+            labels.push_back(n.pin);
+          }
+        }
+        std::ranges::sort(labels);
+        return labels;
+      };
+      for (auto& net : rc.nets) {
+        if (branches.contains(net.driver.str())) {
+          continue;
+        }
+        if (auto old = stored.find(net.driver); old != stored.end() && pins(net) == pins(*old->second)) {
+          net = *old->second;
+        }
+      }
+      return Clock_rc_estimate{std::move(rc)};
+    };
+  } else if (options.clock_rcx && (timer || forecast)) {
     // A common track grid keeps the same frame for all candidates. Recompute signal demand
     // on each trial, including moved enables and new gate copies. Clock nets retain their
     // calibrated branch and NDR models in rcx::placed.
@@ -2053,6 +2111,59 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     schedule.delay_ps.emplace(pin->second, delay);
     if (delay > 0) {
       schedule.separate.insert(pin->second);
+    }
+  }
+  // Graph pin indices belong to an individual graph library. Match the
+  // chip's selected skew decisions by physical sink identity on replay.
+  std::map<uint64_t,double> worker_targets;
+  if (!options.worker_clock.empty()) {
+    const auto& input = worker_input;
+    schedule.balance = input["balance"].GetBool();
+    std::map<std::string, const rapidjson::Value*, std::less<>> selected;
+    for (const auto& entry : input["sinks"].GetObject()) {
+      const auto& s = entry.value;
+      if (!s.IsObject() || !s.HasMember("delay_ps") || !s["delay_ps"].IsNumber() || s["delay_ps"].GetDouble() < 0 || !s.HasMember("part")
+          || !s["part"].IsUint64() || !s.HasMember("separate") || !s["separate"].IsBool() || !s.HasMember("early") || !s["early"].IsBool()
+          || (s.HasMember("steps") && !s["steps"].IsUint()) || !s.HasMember("target_ps") || !s["target_ps"].IsNumber() || !s.HasMember("slew_ps")
+          || !s["slew_ps"].IsNumber() || s["slew_ps"].GetDouble() < 0 || !selected.emplace(entry.name.GetString(), &s).second) {
+        throw std::invalid_argument("invalid unified PCRS sink " + std::string(entry.name.GetString()));
+      }
+    }
+    for (auto& domain : plans) {
+      for (const auto& sink : domain.loads) {
+        auto at = selected.find(sink.name.str());
+        if (at == selected.end()) {
+          continue;  // The driver of a cut gets an extra output pin.
+        }
+        const auto id = sink.graph_pin;
+        const auto& value = *at->second;
+        if (value.HasMember("steps")) {
+          schedule.drive_steps[id] = value["steps"].GetUint();
+        }
+        if (double delay = value["delay_ps"].GetDouble(); delay > 0) {
+          schedule.delay_ps[id] = delay;
+        }
+        if (value["separate"].GetBool()) {
+          schedule.separate.insert(id);
+        }
+        if (auto group = value["part"].GetUint64()) {
+          schedule.leaf_part[id] = group;
+        }
+        if (value["early"].GetBool()) {
+          schedule.early.insert(id);
+        }
+        if (domain.source_connection->instance == "PIN" && value["slew_ps"].GetDouble() > 0) {
+          domain.source_model.driver.reference_slew_ps = value["slew_ps"].GetDouble();
+        }
+        worker_targets[id] = value["target_ps"].GetDouble();
+        selected.erase(at);
+      }
+      for (const auto& sink : domain.source_model.direct) {
+        selected.erase(sink.name.str());  // A retained gate input has no leaf.
+      }
+    }
+    if (!selected.empty()) {
+      throw std::invalid_argument("unified PCRS schedule does not match this worker, missing " + selected.begin()->first);
     }
   }
   const auto fixed_steps = schedule.drive_steps;
@@ -3494,7 +3605,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
       resize_gates(trial.floorplan);
       install_partitions(trial.floorplan);
+      const auto first_branch = trial.floorplan.components.size();
       place_clock_branches(trial.floorplan, tech.lef, plans, drivers, root_halo);
+      if (options.legroute_options.exclusions_block_routing) {
+        project_chunk_wishes(tech.lef, trial.floorplan, first_branch);
+      }
       retire_gates(trial.floorplan);
       for (const auto& copy : gate_search.copies) {
         apply_clock_clone(trial.floorplan, copy);
@@ -3694,8 +3809,18 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
   }
+  const auto old_components = fp.components.size();
   install_partitions(fp);
+  const auto first_branch = fp.components.size();
   place_clock_branches(fp, tech.lef, plans, drivers, root_halo);
+  std::map<std::string, Ann_place> projected;
+  if (options.legroute_options.exclusions_block_routing) {
+    for (const auto i : project_chunk_wishes(tech.lef, fp, first_branch)) {
+      const auto& c = fp.components[i];
+      projected.emplace(c.name.str(), c.place);
+    }
+  }
+  const auto appended = fp.components.size() - old_components;
   const auto path = std::filesystem::path(options.output_dir) / "pcrs_clock.json";
   Pending_clock_report pending(path);
   std::ofstream file(pending.path);
@@ -4091,6 +4216,80 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.EndArray();
     writer.EndObject();
   }
+  if (options.unified_clock) {
+    writer.Key("worker_schedule");
+    writer.StartObject();
+    writer.Key("balance");
+    writer.Bool(schedule.balance);
+    writer.Key("sinks");
+    writer.StartObject();
+    for (const auto& d : plans) {
+      if (!d.failure.empty() || d.merged_into) {
+        continue;
+      }
+      std::map<std::string, std::pair<double, double>> inputs;
+      std::vector<double> input_slew(d.tree.branches.size(), d.tree.source_far_slew_ps);
+      for (const auto& branch : d.tree.branches) {
+        if (!branch.leaf) {
+          for (auto child : branch.children) {
+            input_slew.at(child) = branch.far_slew_ps;
+          }
+        }
+      }
+      for (const auto& [home, entry] : d.tree.chunk_entries) {
+        const auto& b = d.tree.branches.at(entry);
+        inputs.emplace(home, std::pair{b.input_arrival_ps, input_slew.at(entry)});
+      }
+      for (size_t i = 0; i < d.loads.size(); ++i) {
+        const auto& pin = d.loads[i];
+        if (d.sinks[i].instance == "PIN") {
+          continue;
+        }
+        const auto id = pin.graph_pin;
+        const auto [latency, slew] = inputs[pin.chunk];
+        const auto& arrivals = d.gate_leaf ? d.tree.retained_arrival_ps : d.tree.arrival_ps;
+        writer.Key(pin.name.str().c_str());
+        writer.StartObject();
+        writer.Key("entry_ps");
+        writer.Double(latency);
+        writer.Key("slew_ps");
+        writer.Double(slew);
+        writer.Key("target_ps");
+        writer.Double(arrivals.at(i) - latency);
+        writer.Key("part");
+        writer.Uint64(schedule.leaf_part.contains(id) ? schedule.leaf_part.at(id) : 0);
+        writer.Key("separate");
+        writer.Bool(schedule.separate.contains(id));
+        writer.Key("early");
+        writer.Bool(schedule.early.contains(id));
+        writer.Key("delay_ps");
+        writer.Double(schedule.delay_ps.contains(id) ? schedule.delay_ps.at(id) : 0);
+        if (schedule.drive_steps.contains(id)) {
+          writer.Key("steps");
+          writer.Uint(schedule.drive_steps.at(id));
+        }
+        writer.EndObject();
+      }
+    }
+    writer.EndObject();
+    writer.EndObject();
+  }
+  if (!options.worker_clock.empty()) {
+    writer.Key("unified_sinks");
+    writer.Uint64(worker_targets.size());
+    writer.Key("unified_mean_absolute_error_ps");
+    size_t n = 0;
+    double delta = 0;
+    for (const auto& d : plans) {
+      for (size_t i = 0; i < d.loads.size() && i < d.tree.arrival_ps.size(); ++i) {
+        if (auto it = worker_targets.find(d.loads[i].graph_pin); it != worker_targets.end()) {
+          delta += std::abs(it->second - d.tree.arrival_ps[i]);
+          ++n;
+        }
+      }
+    }
+    writer.Double(delta / std::max<size_t>(1, n));
+  }
   writer.Key("leaf_schedule");
   writer.StartObject();
   for (const auto& [pin, steps] : schedule.drive_steps) {
@@ -4343,6 +4542,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
   writer.EndArray();
   retire_gates(fp);
+  // Gate merges removed original instances. Cloning below only replaces appended branches.
+  const auto first_clock_cell = fp.components.size() - appended;
   std::set<std::string> retired_buffers;
   std::map<std::string, size_t> moved_sinks;
   std::map<std::string, std::vector<std::string>> added_sinks;
@@ -4594,7 +4795,9 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       const auto& name = d.names.at(inputs.size());
       const auto& driver = drivers.at(branch.driver);
       auto planned = clock_pose(branch, tech.lef.macros.at(driver.master), fp.dbu);
-      if (d.tree.source_root == inputs.size()) {  // place_clock_branches gave it a legal site
+      if (const auto shift_it = projected.find(name); shift_it != projected.end()) {
+        planned = shift_it->second;
+      } else if (d.tree.source_root == inputs.size()) {  // place_clock_branches gave it a legal site
         const auto it = std::ranges::find_if(fp.components, [&](const auto& c) { return c.name.view() == name; });
         if (it != fp.components.end()) {
           planned = it->place;
@@ -4847,6 +5050,19 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   writer.EndObject();
   file << '\n';
   file.close();
+  if (options.clock_after_gr && !fp.rows.empty()) {
+    // The clock stage sites single-row cells, but treats tall cells as anchors.
+    // The new branches have only continuous seeds until we give them legal sites.
+    const auto packed = anchor_late_multirow_cells(tech.lef, placed, options, first_clock_cell, /*clock=*/true);
+    release_multirow_anchors(fp, packed);
+    for (const auto& anchor : packed.anchors) {
+      const auto& cell = fp.components.at(anchor.component);
+      auto& node = nodes.at(cell.name.str());
+      change_custom_declaration(node, cell.macro.str());
+      node.attr(attrs::place).set(cell.place);
+      locate_pins(cell);
+    }
+  }
   placed.prects.published_clock_drivers.clear();
   for (const auto& [instance, port] : driver_pins) {
     placed.prects.published_clock_drivers.emplace(instance, port);

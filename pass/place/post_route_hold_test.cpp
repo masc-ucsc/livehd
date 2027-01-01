@@ -21,6 +21,18 @@ const std::vector<Delay_cell> kCells{
     { "BUF_SLOW", 25, 3}
 };
 
+TEST(PostRouteHold, DeferOnlyPathsAtArtificialContacts) {
+  const std::set<std::string_view> contacts{"west", "east"};
+  const std::vector<std::string> crossing{"launch:Q", "west"};
+  const std::vector<std::string> local{"launch:Q", "chip_input"};
+  EXPECT_TRUE(hold_crosses_chunk(contacts, "capture:D", crossing));
+  EXPECT_TRUE(hold_crosses_chunk(contacts, "east", local));
+  EXPECT_TRUE(hold_crosses_chunk(contacts, "east", {}));
+  EXPECT_FALSE(hold_crosses_chunk(contacts, "capture:D", local));
+  EXPECT_FALSE(hold_crosses_chunk(contacts, "chip_output", local));
+  EXPECT_FALSE(hold_crosses_chunk({}, "east", crossing));
+}
+
 TEST(PostRouteHold, BusBitRepairsComposeAndUndoOnTheSameSink) {
   hhds::GraphLibrary library;
   auto io = library.create_io("hold_bus");

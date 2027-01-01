@@ -870,6 +870,28 @@ TEST(Placement, CompactStripPrefersFullWidthPinAccessOverAGreedySliver) {
   EXPECT_EQ(cells[0].place.x, left.place.x);
 }
 
+TEST(Placement, CompactStripRespectsAChunkCutoutDuringPhaseSelection) {
+  auto [tech, fp] = track_fixture();
+  fp.rows.resize(2);
+  for (auto& row : fp.rows) {
+    row.count = 17;
+  }
+  fp.blockages.push_back({false, "", {{0, 0, 6, 16}}});
+  std::vector<physical::Component> cells;
+  for (int i = 0; i < 6; ++i) {
+    auto c = track_macro();
+    c.name = "ram" + std::to_string(i);
+    c.place.x = 6 + 15 * i;
+    c.place.y = 4;
+    cells.push_back(c);
+  }
+  legalize_macro_tracks(tech, fp, cells, 2, 2, true);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(cells[i].place.x, 9 + 16 * i);
+    EXPECT_EQ(cells[i].place.y, 5);
+  }
+}
+
 TEST(Placement, CompactMacroStripMovesCoherentlyOntoTracksOrFailsAtomically) {
   auto [tech, fp] = track_fixture();
   fp.rows.resize(2);

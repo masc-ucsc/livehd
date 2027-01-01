@@ -86,6 +86,7 @@ private:
     uint32_t node;  // kNone: a graph input or a constant
     uint32_t pid;
     bool constant;
+    uint8_t control;
   };
 
   const Synth_rules& rules_;
@@ -94,6 +95,7 @@ private:
   std::vector<Ntype_op> op_;
   std::vector<Kind> kind_;
   std::vector<uint8_t> seeded_;
+  std::vector<uint8_t> memory_;
   std::vector<uint32_t> same_;  // the first node that computes the same value, itself when there is none
   std::vector<uint64_t> size_;
   std::vector<uint32_t> bits_;
@@ -145,15 +147,17 @@ private:
     if (clock_enable(i, f)) {
       return 0;
     }
-    return control_[i] != 0 ? control_[i] : control_pin(op_[i], f.pid);
+    return control_[i] != 0 ? control_[i] : f.control;
   }
   [[nodiscard]] bool reads_as_data(uint32_t i, uint32_t driver) const {
     return std::ranges::any_of(fanin(i), [&](const Fanin& f) { return f.node == driver && !is_control(i, f); });
   }
   void group_walls();
+  [[nodiscard]] std::vector<uint32_t> memory_cones() const;
+  void join_memory_cones(std::vector<uint32_t>& owner);
   void build_cones();
   [[nodiscard]] bool is_cut(uint32_t driver, uint32_t reader) const;
-  void join_overlapping();
+  void join_overlapping(std::vector<uint32_t>& memory);
   void join_small();
 };
 
@@ -205,6 +209,7 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
   op_.resize(n);
   kind_.assign(n, Kind::soft);
   seeded_.assign(n, 0);
+  memory_.assign(n, 0);
   same_.resize(n);
   std::iota(same_.begin(), same_.end(), 0U);
   size_.assign(n, 0);
@@ -226,6 +231,15 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
     }
     in_start_.push_back(static_cast<uint32_t>(in_.size()));
     seeded_[i] = seeded && graph_util::has_color(node) && graph_util::color_of(node) != NO_COLOR;
+    const Color_opts::Clock_pins* clocks = nullptr;
+    if (op_[i] == Ntype_op::Sub && !opts.memory_cells.empty()) {
+      if (const auto io = node.get_subnode_io()) {
+        if (const auto it = opts.memory_cells.find(io->get_name()); it != opts.memory_cells.end()) {
+          clocks = &it->second;
+        }
+      }
+    }
+    memory_[i] = !seeded_[i] && (clocks || (op_[i] == Ntype_op::Memory && opts.macro(node)));
     bool pure = !seeded_[i] && Ntype::is_comb(op_[i]) && op_[i] != Ntype_op::Sub && op_[i] != Ntype_op::Clock_cell && !node.is_loop_break();
     terms.clear();
     // A shift by `index * scale + bias` picks a whole word: it is a mux over the index, and that is what the mapper makes
@@ -238,12 +252,14 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
       }
     }
     for (const auto& sink : node.inp_sorted_pins()) {
+      const auto pid = static_cast<uint32_t>(sink.get_port_id());
+      const auto role = clocks && clocks->contains(sink.get_pin_name()) ? kClock : control_pin(op_[i], pid);
       for (const auto& read : sink.get_driver_pins()) {  // plural: a compact loop's carry has two
         const auto& driver = amount && sink.get_port_id() == kPidB ? amount->index : read;
         const auto it = driver.is_const() ? index.end() : index.find(driver.get_master_node());
         const auto from = it == index.end() ? kNone : same_[it->second];
         pure = pure && (it == index.end() || it->second < i);
-        in_.push_back({from, static_cast<uint32_t>(sink.get_port_id()), driver.is_const()});
+        in_.push_back({from, pid, driver.is_const(), role});
         if (pure) {
           terms.push_back(driver.is_const() ? absl::StrCat(sink.get_port_id(), "=", graph_util::const_of(driver).serialize())
                                             : absl::StrCat(amount && sink.get_port_id() == kPidB ? absl::StrCat(amount->scale, "*", amount->bias, "+") : "",
@@ -269,11 +285,7 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
     const auto& node = node_[i];
     const auto op = op_[i];
     // An asynchronous RAM need not be marked as a sequential break; its contents hide the path all the same.
-    bool memory = op == Ntype_op::Memory;
-    if (const auto io = node.get_subnode_io(); io && !opts.memory_cells.empty()) {
-      memory = memory || opts.memory_cells.contains(std::string(io->get_name()));
-    }
-    if (seeded_[i] || memory) {
+    if (seeded_[i] || op == Ntype_op::Memory || memory_[i]) {
       kind_[i] = Kind::box;
     } else if (op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
       kind_[i] = Kind::reg;
@@ -376,7 +388,7 @@ void Partition::mark_control() {
         data[f.node] = 1;
       }
       // Behind wiring only a one-bit driver is the clock or the reset: a data word with a reset among its bits stays data.
-      if ((wiring && bits_[f.node] <= 1) || control_pin(op_[i], f.pid) != 0) {
+      if ((wiring && bits_[f.node] <= 1) || f.control != 0) {
         control_net_[f.node] = 1;
       }
     }
@@ -523,6 +535,66 @@ void Partition::mark_enables() {
   }
 }
 
+// Work backwards from data, address and enable pins before cutting muxes or computing
+// overlap. Each driver is expanded once even if it feeds many banks. A register joins
+// as the launch point, but stops the walk. A second SRAM has its own input walk.
+std::vector<uint32_t> Partition::memory_cones() const {
+  if (std::ranges::none_of(memory_, [](uint8_t v) { return v != 0; })) {
+    return {};
+  }
+  const auto n = static_cast<uint32_t>(size());
+  std::vector<uint32_t> owner(n, kNone), work;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (memory_[i]) {
+      owner[i] = i;
+      work.push_back(i);
+    }
+  }
+  while (!work.empty()) {
+    const auto i = work.back();
+    work.pop_back();
+    for (const auto& f : fanin(i)) {
+      const auto d = f.node;
+      if (d == kNone || is_control(i, f) || control_[d] || (kind_[d] == Kind::box && !memory_[d]) || op_[d] == Ntype_op::Clock_cell) {
+        continue;
+      }
+      if (owner[d] == kNone) {
+        owner[d] = find(owner, i);
+        if (!ends_path(d)) {
+          work.push_back(d);
+        }
+      } else {
+        owner[find(owner, d)] = find(owner, i);
+      }
+    }
+  }
+  return owner;
+}
+
+// Keep the SRAM input cones and the regions selected by overlap together. Finish
+// before packing so unrelated small islands cannot enlarge a memory group.
+void Partition::join_memory_cones(std::vector<uint32_t>& owner) {
+  if (owner.empty()) {
+    return;
+  }
+  std::vector<uint32_t> into(size());
+  std::iota(into.begin(), into.end(), 0U);
+  for (uint32_t i = 0; i < size(); ++i) {
+    if (owner[i] == kNone) {
+      continue;
+    }
+    const auto a = find(into, join_[cone_[i]]);
+    const auto b = find(into, find(owner, i));
+    if (a != b) {
+      into[a] = b;
+      ++joins_;
+    }
+  }
+  for (auto& c : join_) {
+    c = find(into, c);
+  }
+}
+
 // The output of a data mux ends a cone where other logic reads it: what the mapper makes of the select and the arms does
 // not reach past the chosen value, short of that value having constant bits (which satopt folds). Muxes feeding each
 // other's arms are one selection tree, a register stores the value as it is, and wiring is looked through by its own
@@ -600,7 +672,7 @@ void Partition::build_cones() {
 // is an endpoint, and the logic behind it, back to the previous boundary, is what
 // one mapper run could optimize for it. Two endpoints are worth one color when
 // they share most of that logic; two that share none cannot help each other.
-void Partition::join_overlapping() {
+void Partition::join_overlapping(std::vector<uint32_t>& memory) {
   const auto n = static_cast<uint32_t>(size());
   join_.resize(n);
   for (uint32_t i = 0; i < n; ++i) {
@@ -704,6 +776,11 @@ void Partition::join_overlapping() {
   }
 
   std::vector<uint32_t> cluster(n_ends);
+  // Reuse the same support walk and overlap threshold for the SRAM cones. Collect
+  // matches separately so that a new match cannot change the next endpoint's score.
+  std::vector<uint64_t> shared_memory(memory.size());
+  std::vector<uint32_t> touched;
+  std::vector<std::pair<uint32_t, uint32_t>> matches;
   for (uint32_t e = 0; e < n_ends; ++e) {
     cluster[e] = e;
   }
@@ -729,10 +806,29 @@ void Partition::join_overlapping() {
         }
         word |= bit;
         total[e] = sat_add(total[e], weight[c]);
+        if (!memory.empty() && memory[name[c]] != kNone && weight[c]) {
+          const auto group = find(memory, name[c]);
+          if (!shared_memory[group]) {
+            touched.push_back(group);
+          }
+          shared_memory[group] = sat_add(shared_memory[group], weight[c]);
+        }
         for (const auto& d : drivers[c]) {
           work.push_back(d.to);
         }
       }
+      const auto end = name[ends[mine[e]]];
+      uint32_t best = kNone;
+      for (const auto group : touched) {
+        if (memory[end] == kNone && total[e] <= limit_ && shared_memory[group] >= total[e] - shared_memory[group]) {
+          best = std::min(best, group);
+        }
+        shared_memory[group] = 0;
+      }
+      if (best != kNone) {
+        matches.emplace_back(end, best);
+      }
+      touched.clear();
     }
     // Most pairs touch only a handful of the cloud's words. Keep the
     // dense bitsets for O(1) probes and enumerate the smaller support.
@@ -915,6 +1011,9 @@ void Partition::join_overlapping() {
   for (uint32_t c = 0; c < n_cones; ++c) {
     join_[name[c]] = name[color[c]];
   }
+  for (const auto& [end, bank] : matches) {
+    memory[end] = bank;
+  }
 }
 
 // Rule 6. Prefer enable paths, then the strongest connections that fit the budget of a group.
@@ -1047,8 +1146,10 @@ void Partition::join_small() {
 void Partition::run() {
   group_walls();
   mark_enables();
+  auto memories = memory_cones();
   build_cones();
-  join_overlapping();
+  join_overlapping(memories);
+  join_memory_cones(memories);
   join_small();
 }
 

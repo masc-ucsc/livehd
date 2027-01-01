@@ -815,7 +815,22 @@ can still refer to an earlier source, library or SDC. Use the current attempt's
 exit status and input hashes. Search directories retain rejected candidates,
 separate per-mode caches and snapshots of the input files.
 
-Set `synth.clock.tree.after_gr=true` to build clocks after global routing.
+In routed synthesis, `synth.clock.tree.after_gr=auto` builds clocks on the
+selected global route when late data buffers and the clock tree are enabled.
+An explicit initial tree keeps the earlier schedule. Set the option to
+`false` to build clocks before the final global route.
+With late clocks, `--set synth.place.legroute.plan.headroom=0.05` requests
+up to 5% local space for pin access and cells. A single placement pass
+starts from the accepted logic edits and timing before clock siting. It
+uses GR detours, track and pin demand and the density of each logic color.
+`synth/place/gr_spread.json` reports the proposed targets, detoured nets,
+excess wire length and whether the update was kept. The default of zero
+skips this pass.
+
+The separate `clock-fallback` command compares clock alternatives on
+a common placement with a required hold floor. It defaults to the early
+clock schedule, three hold repair rounds and a 5% area allowance. Its
+`--set` options can override each of these choices.
 To try balancing mapped priority chains on failing controls in every
 candidate, add `--set synth.backsynth.clock_balance=true`. See the
 [BSYN search](../synth/bsyn/README.md#clock-control-balancing).
@@ -825,7 +840,7 @@ Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
 `synth.place.grid.density`, `synth.place.cell_repulsion.start`,
 `synth.place.cell_repulsion.weight`, `synth.place.pcrs.reset_pipeline`,
-`synth.dr.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
+`synth.dr.hold_max_area_frac`, `synth.dr.hold_repair_rounds`, `lhd.jobs`, `lhd.ram_max_gb` and
 `lhd.incremental`. The last three apply to every child command.
 `synth.clock.tree.bypass_buffers`, `synth.clock.tree.cells` and
 `synth.clock.tree.fast_trunk` change the clock trees of all candidates,
@@ -833,6 +848,14 @@ and `synth.place.meet_limits`, `synth.place.path_size` and
 `synth.place.recover_area` the sizing before their detailed routes.
 
 ## Detailed routing
+
+The default hold repair budget is one shared round and, when needed, one
+round for endpoints that require individual chains. With an explicit
+`synth.dr.hold_target_percent`, automatic effort allows up to three rounds
+of each kind. Set `synth.dr.hold_repair_rounds` to choose the limit.
+The area allowance is
+2.5% (`synth.dr.hold_max_area_frac`). Review the routed hold report even
+when setup meets its target. A single library corner only estimates hold.
 
 Build `//lhd` and use the DEF bundle exported by `lhd synth --emit-dir def:placed` as the routing input. The bundle records the order of the technology, cell and macro LEFs in `lefs.json`. An explicit frame can also be passed as `def:design.def lef:tech.lef lef:cells.lef`.
 
@@ -842,6 +865,18 @@ lhd route chunk def:placed plan:fp_chunks.json --set lhd.jobs=4 --workdir W
 lhd route repair def:placed route:W/route --set route.pin_neighbors=true --workdir W --emit-dir def:routed
 lhd route verify def:routed
 ```
+
+To export mapped macro frames, run synthesis with `--workdir W`,
+`--set synth.place=true --set synth.place.fp=chunks --set synth.place.final=false`
+and `--set synth.place.chunk.run=frames --until fp_plan.frame`.
+Then run `lhd synth chunk route --workdir W`. The worker and chip timers
+reuse the generated SRAM Liberty files and placement reads the corresponding
+LEF from `W/synth`. Keep these views with the frame. This flow runs local signal GR,
+one connected chip clock search, and one worker at a time through
+detailed routing. For split designs the final `chunk_route/summary.json`
+also checks crossing nets, boundary geometry and connections between
+the workers' power grids. The [placement guide](../pass/place/README.md)
+describes the frame options, checkpoint stops and crossing checks.
 
 For a rectangular grid, use `--set route.grid=2x2` in place of the placement plan. The chunk coordinator schedules independent workers using the same `lhd` executable. With `--gui`, the resident router accepts placement-style agent requests at `W/route.sock` until the agent sends `finish`. In a second terminal, use `tools/lhd_gui.py --socket W/route.sock status`.
 

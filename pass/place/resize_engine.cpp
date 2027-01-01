@@ -3217,7 +3217,8 @@ bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after,
   constexpr double eps = 1e-3;  // ps
   const double wb = scaled(before, before.wns), wa = scaled(after, after.wns);
   const double tb = scaled(before, before.tns), ta = scaled(after, after.tns);
-  if (!std::isfinite(wa) || !std::isfinite(ta) || wa < wb - eps || ta < tb - eps) {
+  if (!std::isfinite(wa) || !std::isfinite(ta) || wa < wb - eps || ta < tb - eps || before.lost_clock(after)
+      || (before.hold_wns && (!after.hold_wns || !std::isfinite(*after.hold_wns)))) {
     return false;
   }
   const bool electrical_better = after.violations < before.violations;
@@ -3240,7 +3241,7 @@ bool polish_accepts(const Timing_feedback& before, const Timing_feedback& after)
   }
   if (before.hold_wns && after.hold_wns) {
     const double hb = scaled(before, before.hold_wns), ha = scaled(after, after.hold_wns);
-    if (ha < 0 && ha < std::min(0.0, hb) - 1e-3) {
+    if (ha < 0 && ha < std::min(0.0, hb) - 1e-3 && !before.trades_hold_for_gain(after)) {
       return false;
     }
   }

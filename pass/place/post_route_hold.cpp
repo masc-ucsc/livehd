@@ -26,6 +26,7 @@
 #include "inou/lefdef/routing_rules.hpp"
 #include "node_util.hpp"
 #include "placement_technology.hpp"
+#include "power_grid.hpp"
 #include "repair_internal.hpp"
 #include "routed_rc.hpp"
 #include "row_occupancy.hpp"
@@ -548,6 +549,10 @@ bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failin
   return wns_after_ps - wns_before_ps < min_gain_ps && cut < min_gain_frac * double(failing_before);
 }
 
+bool hold_crosses_chunk(const std::set<std::string_view>& contacts, std::string_view endpoint, std::span<const std::string> starts) {
+  return contacts.contains(endpoint) || std::ranges::any_of(starts, [&](const auto& pin) { return contacts.contains(pin); });
+}
+
 Post_route_hold_result post_route_hold(Result& placed, const Options& options, const Evaluate& evaluate, ph::Floorplan routed,
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before, const Post_route_hold_io& io) {
   Post_route_hold_result out;
@@ -646,6 +651,10 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
                         std::isfinite(area_budget) ? area_budget : -1.);
   size_t added_cells = 0;
   double added_area = 0;
+  std::set<std::string_view> contacts;
+  for (const auto& pin : options.crossing_pins) {
+    contacts.insert(pin.view());
+  }
   bool first_round = true;
   std::set<std::string> blocked;  // nets of the fixes that cost setup or were rejected: not planned on again
   std::set<std::string> shared_delay_endpoints;
@@ -778,7 +787,15 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     } else {
       const auto starts = io.starts ? io.starts(failing) : std::vector<std::vector<std::string>>{};
+      size_t deferred = 0;
       for (size_t i = 0; i < failing.size(); ++i) {
+        // The worker's port delay at a cut omits the launching or capturing
+        // half of the path. Keep it timed, but do not insert a delay chain
+        // for it, even at a local capture pin several gates from the cut.
+        if (!contacts.empty() && hold_crosses_chunk(contacts, failing[i], i < starts.size() ? std::span{starts[i]} : std::span<const std::string>{})) {
+          ++deferred;
+          continue;
+        }
         const auto* p = score.find_label(failing[i]);
         if (blocked.contains(routed.nets[sink_net.at(failing[i])].name.str())) {
           continue;
@@ -793,6 +810,13 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         }
         ends.push_back(std::move(e));
       }
+      if (deferred) {
+        report += std::format(R"(,"deferred_crossings":{})", deferred);
+        if (deferred == failing.size()) {
+          report += R"(,"stop":"only crossing paths"})";
+          break;
+        }
+      }
       if (std::isfinite(area_budget)) {
         const auto left = static_cast<size_t>(std::max(0., (area_budget - added_area) / std::max(1e-9, delay_cells.front().area_um2)));
         plan.max_cells = plan.max_cells ? std::min(plan.max_cells, left) : left;
@@ -800,6 +824,9 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           report += R"(,"stop":"area budget"})";
           break;
         }
+        // If the remaining budget cannot cover a full chain, price the
+        // shorter chains that actually fit before ranking endpoint coverage.
+        plan.max_chain = static_cast<unsigned>(std::min<size_t>(plan.max_chain, plan.max_cells));
       }
       const auto behind = [&](size_t start) {
         std::vector<size_t> reached, next{frame_net[start]};
@@ -1485,6 +1512,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }
     const bool stalled = hold_round_stalled(ps(score, score.hold_wns.value_or(0)), ps(after, after.hold_wns.value_or(0)), hold_fails(score, plan.target_ps),
                                             hold_fails(after, plan.target_ps), io.min_gain_ps, io.min_gain_frac);
+    update_supply_pins(tech, routed.components, result);
     routed = std::move(result);
     score = std::move(after);
     added_cells += round_cells;

@@ -170,13 +170,23 @@ void Cutter::split(Part& part, Part& low, Part& high) {
   const double goal = double(low.homes) / part.homes, room = free.inside(part.box);
   low.box[axis + 2] = high.box[axis] = part.box[axis] + free.reach(part.box, axis, goal * room);
   const std::array<double, 2> middle{free.center(low.box)[axis], free.center(high.box)[axis]};
-  double load = 0, total = 0, bytes = 0, all_bytes = 0;  // low side and both
+  double load = 0, total = 0, bytes = 0, all_bytes = 0, low_area = 0, area = 0;  // low side and both
+  int colors = 0, all_colors = 0;
   for (int i : part.ids) {
     total += objects[i].load;
     all_bytes += double(objects[i].bytes);
+    area += objects[i].area;
+    all_colors += objects[i].color;
   }
-  const auto excess = [&](double l, double b) {
+  // A large movable macro costs little worker memory. Balance the space
+  // separately so a cut cannot hide a whole bank in a logic-light corner.
+  const bool mixed = std::ranges::any_of(part.ids, [&](int i) { return objects[i].macro; });
+  const bool keep_colors = all_colors >= part.homes;
+  const auto excess = [&](double l, double b, double a) {
     double over = std::max({0., goal - balance - l / total, l / total - goal - balance});
+    if (mixed) {
+      over += std::max(0., std::abs(a / area - goal) - balance);
+    }
     if (bound > 0) {
       over += (std::max(0., b - low.homes * bound) + std::max(0., all_bytes - b - high.homes * bound)) / std::max(1., all_bytes);
     }
@@ -190,7 +200,12 @@ void Cutter::split(Part& part, Part& low, Part& high) {
     const auto& o = objects[part.ids[members++]];
     load += o.load;
     bytes += double(o.bytes);
-  } while (members + 1 < part.ids.size() && load + objects[part.ids[members]].load / 2 <= goal * total);
+    low_area += o.area;
+    colors += o.color;
+    if (keep_colors && all_colors - colors == high.homes) {
+      break;
+    }
+  } while (members + 1 < part.ids.size() && ((keep_colors && colors < low.homes) || load + objects[part.ids[members]].load / 2 <= goal * total));
   for (size_t k = 0; k < part.ids.size(); ++k) {
     side[part.ids[k]] = k >= members;
   }
@@ -231,7 +246,7 @@ void Cutter::split(Part& part, Part& low, Part& high) {
     }
     std::vector<int> moves;
     size_t keep = 0;
-    double saved = 0, best = 0, best_excess = excess(load, bytes);
+    double saved = 0, best = 0, best_excess = excess(load, bytes, low_area);
     const auto flip = [&](int i, bool update) {
       const int from = side[i];
       for (int e : incident[i]) {
@@ -252,17 +267,24 @@ void Cutter::split(Part& part, Part& low, Part& high) {
       const double sign = from ? 1 : -1;
       load += sign * objects[i].load;
       bytes += sign * double(objects[i].bytes);
+      low_area += sign * objects[i].area;
+      if (objects[i].color) {
+        colors += from ? 1 : -1;
+      }
       members += from ? 1 : -1;
     };
     while (true) {
-      const double now = excess(load, bytes);
+      const double now = excess(load, bytes, low_area);
       int pick = -1;
       for (int i : part.ids) {
         if (locked[i] || (pick >= 0 && gain[i] <= gain[pick]) || members == (side[i] ? part.ids.size() - 1 : 1)) {
           continue;
         }
+        if (keep_colors && objects[i].color && (side[i] ? all_colors - colors == high.homes : colors == low.homes)) {
+          continue;
+        }
         const double sign = side[i] ? 1 : -1;
-        const double then = excess(load + sign * objects[i].load, bytes + sign * double(objects[i].bytes));
+        const double then = excess(load + sign * objects[i].load, bytes + sign * double(objects[i].bytes), low_area + sign * objects[i].area);
         if (then <= 0 || then < now) {
           pick = i;
         }
@@ -274,7 +296,7 @@ void Cutter::split(Part& part, Part& low, Part& high) {
       locked[pick] = true;
       flip(pick, true);
       moves.push_back(pick);
-      const double over = excess(load, bytes);
+      const double over = excess(load, bytes, low_area);
       if (over < best_excess || (over == best_excess && saved > best + 1e-9 * std::abs(best))) {
         best = saved;
         best_excess = over;
@@ -289,11 +311,11 @@ void Cutter::split(Part& part, Part& low, Part& high) {
       break;
     }
   }
-  double low_area = 0, area = 0;
+  // Recompute the final area without accumulated move/undo rounding.
+  low_area = 0;
   for (int i : part.ids) {
     (side[i] ? high : low).ids.push_back(i);
     low_area += side[i] ? 0. : objects[i].area;
-    area += objects[i].area;
   }
   low.box[axis + 2] = high.box[axis] = part.box[axis] + free.reach(part.box, axis, low_area / area * room);
   for (const auto* half : {&low, &high}) {

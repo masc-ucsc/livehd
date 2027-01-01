@@ -3161,8 +3161,10 @@ static std::optional<Design_size_stats> try_sizing(hhds::GraphLibrary& library, 
   const auto harm = [&](const fast::Report& before) -> std::string_view {
     const auto& after = session.engine().report();
     std::string_view lost;
-    // What a pin loses against these floors has to be padded. Recovery pays for none of it.
-    const float padding = recovery ? 0.f : 10 * loss_ps;
+    // Short paths timed with the setup library are estimates. The physical
+    // batch is also checked on the updated RC, including the area it saves.
+    const bool estimated_hold = inputs.placed && inputs.hold_liberty_text.empty();
+    const float padding = estimated_hold ? .05f * longest : recovery ? 0.f : 10 * loss_ps;
     for (const auto& [pin, floor] : hold_floors) {
       if (const auto slack = session.engine().hold_slack(pin); !std::isfinite(slack) || slack + tie_ps + padding < floor) {
         lost = "hold";
@@ -3179,7 +3181,7 @@ static std::optional<Design_size_stats> try_sizing(hhds::GraphLibrary& library, 
       }
       // Unplaced, clocks are ideal: every short path misses hold by a few ps and waits for the clock tree to be padded. Only a
       // deficit that grows by a real share of the longest path is new during realization. Recovery keeps the existing floor.
-      const float tolerance = recovery ? 0.f : .05F * (b.period_ps - b.wns_ps);
+      const float tolerance = recovery && !estimated_hold ? 0.f : .05F * (b.period_ps - b.wns_ps);
       if (a.hold_wns_ps + tie_ps < std::min(0.f, b.hold_wns_ps) - tolerance) {
         lost = "hold";
       }

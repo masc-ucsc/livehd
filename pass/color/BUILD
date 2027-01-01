@@ -29,6 +29,7 @@ cc_library(
         "//pass/partition:flatten",
         "//pass/common:pass",
         "//pass/synth:affine_amount",
+        "//pass/synth:memory_policy",
         "//third_party/viecut",
         "@rapidjson",
     ],

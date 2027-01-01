@@ -93,6 +93,9 @@ assert len(critical_slack(ref)) == 1 and 1 < critical_slack(ref)[0] < 50, critic
 for e in ['200-detail_router.route', '210-detail_router.timing', '220-detail_router.post_size', '230-detail_router.hold_repair',
           '260-physical_cache.store']:
     assert (w / 'steps' / e / 'entry/entry.json').exists(), e
+entry = w / 'steps/200-detail_router.route/entry'
+state = json.loads((entry / 'state.json').read_text())
+assert Path(state['clock_landings']) == entry / 'clock_access.bin' and (entry / 'clock_access.bin').stat().st_size > 0
 listing = subprocess.run([lhd, 'synth', '--workdir', str(w), '--list-steps', '-q'], capture_output=True, text=True, cwd=root)
 assert re.search(r'200\s+detail_router\.route\s+done\s+\S+\s+entry', listing.stdout), listing.stdout
 
@@ -145,7 +148,7 @@ trials = json.loads((synth / 'route/post_size.json').read_text())['rounds']
 assert sized[0]['cells'] > 0 and trials[0]['cells'] == 0, (sized, trials)
 
 
-# The prices of the router and its shorter search are off by default. Each acts alone.
+# The shorter search is on by default. Prices remain independent of it.
 def routed(option):
     run([lhd, 'synth', '--workdir', str(w), '--from', 'detail_router.route', '--until', 'detail_router.route', '--set', f'synth.dr.{option}'],
         option.split('=')[0])
@@ -158,7 +161,8 @@ plain = ref_files['route/stats.json']
 assert 'fill_price_updates' not in plain and 'nets_with_drive' not in plain, plain
 assert routed('fill_cost=1')['fill_price_updates'] > 0
 assert routed('drive_cost=true')['nets_with_drive'] > 0
-assert routed('short_search=true')['expansions'] < plain['expansions'] / 2
+assert routed('short_search=true')['expansions'] == plain['expansions']
+assert plain['expansions'] < routed('short_search=false')['expansions'] / 2
 routed('space_frac=0.02')
 
 # `lhd route` takes the same settings for the placed frame and its global route.
@@ -176,10 +180,10 @@ assert files()['route/stats.json']['settle_cells'] > 0
 
 # Under a missed setup target, one slot must reach a legal drive even
 # when the first estimated gain would lose a pin on a long routed net.
-# Tighten the library limits to put electrical repairs in contention.
+# Keep electrical repairs in contention even after collapsing buffers at global route.
 tight = root / 'tight'
 lib = root / 'tight.lib'
-lib.write_text(re.sub(r'(max_capacitance : )([.0-9]+);', lambda m: m[1] + str(round(float(m[2]) / 4, 7)) + ';',
+lib.write_text(re.sub(r'(max_capacitance : )([.0-9]+);', lambda m: m[1] + str(round(float(m[2]) / 6, 7)) + ';',
                       (data / 'cells.lib').read_text()))
 clock = root / 'tight.sdc'
 clock.write_text('create_clock -name clk -period 0.055 [get_ports clk]\n')
@@ -191,4 +195,24 @@ run([replace.get(a, a) for a in full] + [
 trial = json.loads((tight / 'synth/route/post_size.json').read_text())['rounds'][0]
 assert trial['cells'] == trial['setup'] == 1 and trial.get('route_calls', 0) > 0, trial
 assert trial['new_findings'] == 0 and trial['unrouted_after'] == 0, trial
+
+# An asynchronous reset creates real reset pipeline stages. A routed
+# restart must check those stages and exclude them from functional timing
+# in the same way as an uninterrupted run.
+reset = root / 'reset'
+reset_rtl = root / 'reset.v'
+reset_rtl.write_text('''module dut(input clk, rst, input [63:0] d, output reg [63:0] q);
+  always @(posedge clk or posedge rst)
+    if (rst) q <= 0;
+    else q <= d ^ {q[62:0], q[63]};
+endmodule
+''')
+replace = {str(w): str(reset), str(source): str(reset_rtl)}
+original = run([replace.get(a, a) for a in full] + [
+    '--set', 'synth.place.pcrs.reset_after_gr=true', '--set', 'synth.fanout.reset_max=16'], 'reset_full')
+checks = original['qor']['place']['route']['reset_hold_checks']
+assert checks > 0
+resumed = run([lhd, 'synth', '--workdir', str(reset), '--from', 'detail_router.hold_repair'], 'reset_resume')
+assert resumed['qor']['place']['route']['reset_hold_checks'] == checks
+assert qor(resumed) == qor(original)
 print('flow steps route smoke: ok')

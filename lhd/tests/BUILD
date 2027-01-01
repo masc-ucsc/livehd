@@ -4134,7 +4134,7 @@ sh_test(
         "//tech/lhdfake2n:base",
         "//lhd",
     ],
-) for suffix, mode in [("", "replan"), ("_reuse", "local"), ("_auto", "auto")]]
+) for suffix, mode in [("", "replan"), ("_reuse", "local"), ("_auto", "auto"), ("_sample", "sample")]]
 
 [sh_test(
     name = "lhd_route_legal_verdict_smoke" + suffix,

@@ -28,7 +28,14 @@ int64_t align(int64_t x, int64_t width, int64_t origin, bool left) {
 }
 }  // namespace
 
-std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::Technology& tech, int64_t halo_x, int64_t halo_y, int64_t min_row_width) {
+std::vector<ph::Row> cut_handoff_rows(const ph::Floorplan& frame, const ph::Technology& tech, const ph::Tech_profile& profile, bool cut_hard_blockages) {
+  const auto halo = std::llround(profile.tap_row_halo * frame.dbu);
+  const auto& master = tech.macros.at(profile.tap_master);
+  return cut_macro_rows(frame, tech, halo, halo, std::llround(2 * master.width * frame.dbu), cut_hard_blockages);
+}
+
+std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::Technology& tech, int64_t halo_x, int64_t halo_y, int64_t min_row_width,
+                                          bool cut_hard_blockages) {
   if (frame.dbu <= 0 || halo_x < 0 || halo_y < 0 || min_row_width < 0) {
     throw std::invalid_argument("row-cut units, halos and minimum width must be valid nonnegative dimensions");
   }
@@ -36,6 +43,15 @@ std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::
   dbu(double(halo_y));
   dbu(double(min_row_width));
   std::vector<ph::Rect> blockages, fixed_cells;
+  if (cut_hard_blockages) {
+    // A neighboring worker owns each cutout, including its row rails and taps.
+    // Only macro bodies get the additional row halo.
+    for (const auto& b : frame.blockages) {
+      if (!b.soft) {
+        blockages.insert(blockages.end(), b.rectangles.begin(), b.rectangles.end());
+      }
+    }
+  }
   for (const auto& inst : frame.components) {
     if (inst.place.status == ph::Status::UNPLACED) {
       continue;

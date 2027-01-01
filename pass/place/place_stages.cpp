@@ -4,6 +4,28 @@
 
 // The staged placement driver: fp_plan, macro_plan (with its arrangement search) and final_plan.
 namespace livehd::placement {
+static int freeze_macro_frame(ph::Floorplan& frame, const ph::Technology& tech, std::map<std::string, Status>* prior_pins = nullptr) {
+  int fixed = 0;
+  for (auto& c : frame.components) {
+    const auto master = tech.macros.find(c.macro);
+    if (master == tech.macros.end() || ph::hard_macro(master->second)) {
+      c.place.status = Status::FIXED;
+      ++fixed;
+    }
+  }
+  for (auto& pin : frame.terminals) {
+    if (prior_pins) {
+      prior_pins->emplace(pin.name, pin.status);
+    }
+    pin.status = Status::FIXED;
+  }
+  return fixed;
+}
+static void drop_provisional_cells(ph::Floorplan& frame) {
+  std::erase_if(frame.components, [](const auto& cell) { return cell.place.status != Status::FIXED && cell.place.status != Status::LOCKED; });
+  frame.nets.clear();
+}
+
 static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, const Options& options, const std::function<void()>& release_source = {}) {
   bool notify_after_stage = false;
   auto result = place_single_frame(source, library, options, release_source, notify_after_stage);
@@ -460,7 +482,18 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     if (options.after_stage) {
       macro_options.after_stage = std::ref(options.after_stage);
     }
-    return place_single(source, library, macro_options, release_source);
+    auto result = place_single(source, library, macro_options, release_source);
+    if (options.fp_chunks && options.chunk_adaptive_aspect && !options.output_dir.empty() && !options.learning_probe) {
+      // A macro-only stop has the same handoff as the next cell round.
+      // Keep provisional cells in out.def and avoid copying signal nets.
+      auto nets = std::move(result.floorplan.nets);
+      auto frame = result.floorplan;
+      result.floorplan.nets = std::move(nets);
+      freeze_macro_frame(frame, options.technology().lef);
+      drop_provisional_cells(frame);
+      ph::write_def(frame, options.output_dir + "/fixed.def");
+    }
+    return result;
   }
   // One memory needs a legal location, but no relative macro arrangement. Macros that the floorplan has fixed need neither.
   Macro_count macros;
@@ -516,20 +549,8 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   // A deferred-legalization handoff drops its movable cells from m: copy m first to use it again.
   const auto final_input = [&](Result& m, const std::string& mdir, int& fixed) {
     const auto staged = resolve_macro_halo(options, tech.sites.at(m.floorplan.rows.front().site).height);
-    fixed = 0;
-    for (auto& c : m.floorplan.components) {
-      const auto master = tech.macros.find(c.macro);
-      if (master == tech.macros.end() || ph::hard_macro(master->second)) {
-        c.place.status = Status::FIXED;
-        ++fixed;
-      }
-      // A soft block stays movable: final GP moves it with the cells (seeded below).
-    }
     std::map<std::string, Status> pin_status;
-    for (auto& terminal : m.floorplan.terminals) {
-      pin_status.emplace(terminal.name, terminal.status);
-      terminal.status = Status::FIXED;
-    }
+    fixed = freeze_macro_frame(m.floorplan, tech, &pin_status);
     // Macro planning has already spread the cells around the chosen macro/IO
     // frame. Retain that geometry as a movable initial guess, including when
     // cell legalization/detail were deferred. Importing fixed.def alone drops
@@ -538,8 +559,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
     if (!macro_options.macro_detailed_place || !macro_options.macro_legalize_cells) {
       // Final placement rebuilds movable cells/connectivity from source and
       // imports only fixed poses. Pass the actual handoff, not provisional cells.
-      std::erase_if(m.floorplan.components, [](const auto& cell) { return cell.place.status != Status::FIXED && cell.place.status != Status::LOCKED; });
-      m.floorplan.nets.clear();
+      drop_provisional_cells(m.floorplan);
     }
     const auto frame = mdir + "/fixed.def";
     ph::write_def(m.floorplan, frame);

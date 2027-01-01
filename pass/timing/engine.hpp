@@ -266,6 +266,24 @@ struct Wire_model {
     Region region = {};
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
+  // One immutable routing trial, used only for a full evaluation. The parent
+  // of a branch or sink is another branch or no_index for the actual driver.
+  struct Branch_input {
+    uint32_t parent = no_index;
+    float wire_ps = 0;
+  };
+  struct Routed_branch {
+    Branch_input input;
+    uint32_t type, arc;
+    float load_ff;
+  };
+  struct Routed_tree {
+    uint32_t net, first, count;
+    float root_ff;
+  };
+  std::vector<Routed_tree> routed_trees;
+  std::vector<Routed_branch> routed_branches;
+  std::vector<Branch_input> routed_sinks;  // [pin]
   std::shared_ptr<const physical::Unplaced_wire> estimate;
   std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
   // Other than balanced: evaluate() times the balanced trees, orders the sinks
@@ -423,6 +441,9 @@ public:
   // Everything: rank, then true required times, the hold walk and check, the
   // electrical checks.
   void evaluate();
+  // On an evaluated plan, try the first reorder with the slacks already
+  // computed. No value means the caller needs a fresh evaluation.
+  [[nodiscard]] std::optional<bool> reorder_evaluated_trees();
   // After evaluate(), record predecessors in the view limiting setup.
   void trace_worst_setup();
   [[nodiscard]] size_t path_corner() const { return options_.path_corner; }
@@ -514,6 +535,9 @@ public:
   // The same slack, and the launch group whose arrival gives it (0 when no path
   // passes the pin).
   [[nodiscard]] float slack(uint32_t pin, uint32_t &group) const;
+  // Rank the last evaluation on demand for one cone search. Other
+  // placement and routing evaluations need only slacks.
+  void rank_targets(const Critical_target_policy& policy);
   [[nodiscard]] float criticality(uint32_t pin) const {
     return pin_criticality_.empty() ? -1.f : pin_criticality_[pin];
   }
@@ -605,6 +629,7 @@ public:
   [[nodiscard]] bool clock_network(uint32_t pin) const {
     return clock_pin_[pin] != 0;
   }
+  [[nodiscard]] bool clock_inverted(uint32_t pin) const { return clock_inverted_[pin] != 0; }
   struct Clock_edge {
     float arrival = 0;
     float slew = 0;
@@ -990,7 +1015,11 @@ private:
   std::vector<uint8_t> clock_has_children_;
   // Union of setup credit searches since the last full endpoint walk.
   // Keeping membership across rollback is conservative for both frames.
-  mutable std::vector<uint8_t> setup_credit_seen_;
+  // Each search stays in one slot. The low two bits mark its visited
+  // transitions, the other bits identify the search. Any nonzero entry
+  // also belongs to the union used by incremental propagation.
+  mutable std::vector<uint32_t> setup_credit_seen_;
+  mutable uint32_t setup_credit_epoch_ = 0;
   mutable std::vector<std::unordered_map<uint64_t, float>> clock_credit_cache_;
   std::vector<uint32_t> clock_index_, clock_sources_, clock_order_,
       clock_position_, dirty_clocks_;
@@ -1081,6 +1110,7 @@ private:
   void count_kept_sinks();
   [[nodiscard]] bool keeps_tree(uint32_t net) const;
   bool order_virtual_trees(bool more);
+  void evaluate_trees(unsigned first_round);
   // What an order spends and asks for, all shares of the clock period or of the longest path.
   struct Tree_limits {
     float spare = 0;     // a load with more slack gives the rest to the area of its tree
@@ -1285,7 +1315,7 @@ private:
   bool grouped_ = false, replan_edits_ = false;
   std::vector<uint32_t> fwd_group_, bwd_group_; // dirty pins of an open group
                                                 // or deferred
-  uint64_t edit_work_ = 0;
+  mutable uint64_t edit_work_ = 0;
   Tree_work tree_work_;
   // The exact inputs to the two immutable Liberty tables, local to
   // this engine. Only serial edit walks access this small direct map.

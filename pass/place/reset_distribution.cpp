@@ -28,7 +28,7 @@ Multirow_exchange late_multirow_exchange(const ph::Technology& tech, const ph::F
   return {tech, frame, late_anchor_controls(tech, frame, options)};
 }
 
-Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& placed, const Options& options, size_t first_new) {
+Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& placed, const Options& options, size_t first_new, bool clock) {
   auto& frame = placed.floorplan;
   const auto added = std::span(frame.components).subspan(first_new);
   if (std::ranges::none_of(added, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro), frame); })) {
@@ -46,13 +46,13 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
     }
   }
   for (auto& c : std::span(local.components).first(first_new)) {
-    if (c.place.status == Status::PLACED && wired.contains(c.name)) {
+    if (c.place.status == Status::PLACED && (wired.contains(c.name) || (clock && placed.cells_legal))) {
       c.place.status = Status::FIXED;
     }
   }
   auto anchors = late_anchor_controls(tech, frame, options);
-  // Reset flops stay in their local window. Signal buffers get a fresh capacity and routing check at their legal sites.
-  anchors.window_only = !options.realizing_buffers;
+  // Reset flops stay in their local window. Clock and data buffers get a new routing check at their legal sites.
+  anchors.window_only = !clock && !options.realizing_buffers;
   if (!frame.rows.empty()) {
     const auto& row = frame.rows.front();
     const auto row_height = std::llround(tech.sites.at(row.site).height * frame.dbu);
@@ -68,7 +68,26 @@ Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& p
       anchors.window_sites = placed.buffer_plan->tile_w / row.step;
     }
   }
-  auto packed = anchor_multirow_cells(tech, local, anchors);
+  Multirow_report packed;
+  try {
+    packed = anchor_multirow_cells(tech, local, anchors);
+  } catch (const Multirow_no_space&) {
+    if (!clock) {
+      throw;
+    }
+    // A late tree cannot borrow the sites of the accepted tall cells.
+    // Try a compact packing before growing a generated core.
+    anchors.compact = true;
+    try {
+      packed = anchor_multirow_cells(tech, local, anchors);
+    } catch (const Multirow_no_space&) {
+      if (!options.allow_increase_area || !options.generated_core) {
+        throw;
+      }
+      const double utilization = options.utilization * options.area_step;
+      throw Placement_area_restart(utilization, std::min(options.density, utilization + .05));
+    }
+  }
   for (const auto& anchor : packed.anchors) {
     frame.components[anchor.component] = local.components[anchor.component];
   }
@@ -200,6 +219,12 @@ void realize_reset_distribution(Result& placed, const Options& options) {
         }
         break;
       }
+    }
+  }
+  if (options.legroute_options.exclusions_block_routing) {
+    for (const auto i : project_chunk_wishes(tech, frame, first_new)) {
+      const auto& c = frame.components[i];
+      nodes.at(c.name).attr(attrs::place).set(c.place);
     }
   }
   const auto packed = anchor_late_multirow_cells(tech, placed, options, first_new);

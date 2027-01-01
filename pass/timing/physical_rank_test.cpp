@@ -261,6 +261,20 @@ TEST_P(PhysicalRankLoad, ATwinTimesTheSameWithoutTheOther) {
   EXPECT_EQ(twin->si_statistics().first_rounds, rounds);
 }
 
+TEST(PhysicalRank, RouteConeRankingUsesTheLastEvaluationOnly) {
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto slow = ranker.evaluate(design.graph, rc(5, 250000), {});
+  ASSERT_FALSE(slow.critical_targets);
+  const auto targets = ranker.rank_targets({10, 100});
+  ASSERT_TRUE(targets->find("inv"));
+  EXPECT_TRUE(targets->find("inv")->violating());
+  const auto bare = ranker.evaluate(design.graph, rc(0, 0), {});
+  EXPECT_FALSE(bare.critical_targets);
+  EXPECT_TRUE(ranker.engine()->cell_criticality().empty());
+  EXPECT_FALSE(ranker.rank_targets({10, 100})->find("inv"));
+}
+
 TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
   Design design;
   auto policy = options();
@@ -468,6 +482,54 @@ TEST(PhysicalRank, RoutedFeedbackKeepsASecondPathForThePeriodLimit) {
   EXPECT_NEAR(fb.period_limit->target_ps, 1000, 1e-3);
   ASSERT_FALSE(fb.period_limit->path.empty());
   EXPECT_EQ(fb.period_limit->path.back(), "ua:D");
+}
+
+TEST(PhysicalRank, RoutedBufferPlanChargesItsOwnStageLoadsAndWires) {
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto frame = rc(5, 2000);
+  const auto bare = ranker.evaluate(design.graph, frame, {});
+  std::vector<std::string> sinks{"ub:D"}, masters{"BUF", "BUF"};
+  std::vector<uint32_t> parent{1, 2, 0};
+  std::vector<float> delays{4, 2, 3}, load{5, 3, 2};
+  const fast::Physical_ranker::Route_tree tree{"inv:Y", sinks, masters, parent, delays, load};
+  const auto plan = [&] { return ranker.evaluate(design.graph, frame, {}, std::span(&tree, 1)); };
+  const auto staged = plan();
+  EXPECT_EQ(ranker.engine()->virtual_buffer_count(), 2u);
+  EXPECT_NEAR(*ranker.whatif().load("inv:Y"), 2, 1e-6);
+  EXPECT_DOUBLE_EQ(staged.area, bare.area + ranker.engine()->virtual_buffer_area());
+  ASSERT_TRUE(staged.wns);
+  EXPECT_LT(*staged.wns, *bare.wns);
+  delays.back() += 12;
+  const auto longer = plan();
+  EXPECT_LT(*longer.wns, *staged.wns);
+  ASSERT_TRUE(longer.find_label("ub:D")->hold_slack && staged.find_label("ub:D")->hold_slack);
+  EXPECT_GT(*longer.find_label("ub:D")->hold_slack, *staged.find_label("ub:D")->hold_slack);
+  parent[0] = 0;
+  EXPECT_THROW((void)plan(), std::invalid_argument);
+  parent[0] = 1;
+  sinks[0] = "inv:A";
+  EXPECT_THROW((void)plan(), std::invalid_argument);
+  const auto restored = ranker.evaluate(design.graph, frame, {});
+  EXPECT_EQ(restored.wns, bare.wns);
+  EXPECT_EQ(restored.area, bare.area);
+  EXPECT_EQ(ranker.engine()->virtual_buffer_count(), 0u);
+}
+
+TEST(PhysicalRank, RemovingTheLastPlannedRepeaterRestoresDirectDrive) {
+  Design design;
+  fast::Physical_ranker ranker(options());
+  auto frame = std::make_shared<ph::Parasitics>(*rc(0, 0));
+  frame->nets[1].nodes[1].capacitance_ff = 60;
+  const auto direct = ranker.evaluate(design.graph, frame, {});
+  ranker.set_virtual_default({"BUF", 16, {"BUF"}});
+  const auto generic = ranker.evaluate(design.graph, frame, {});
+  ASSERT_GT(ranker.engine()->virtual_buffer_count(), 0u);
+  const auto empty = ranker.evaluate(design.graph, frame, {}, std::span<const fast::Physical_ranker::Route_tree>{});
+  EXPECT_EQ(ranker.engine()->virtual_buffer_count(), 0u);
+  EXPECT_EQ(empty.wns, direct.wns);
+  EXPECT_EQ(empty.area, direct.area);
+  EXPECT_EQ(ranker.evaluate(design.graph, frame, {}).wns, generic.wns);
 }
 
 TEST(PhysicalRank, VirtualRootWithoutAMasterIsTimedWithTheDefaultBuffer) {

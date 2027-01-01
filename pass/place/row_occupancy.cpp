@@ -189,6 +189,46 @@ ph::Rect gaps_extent(const std::vector<Row_gaps>& rows) {
   return bounds;
 }
 
+std::vector<size_t> project_chunk_wishes(const ph::Technology& tech, ph::Floorplan& fp, size_t first_new) {
+  std::vector<size_t> moved;
+  if (first_new >= fp.components.size()) {
+    return moved;
+  }
+  auto rows = row_gaps(tech, fp, "chunk buffer placement");
+  const auto bounds = gaps_extent(rows);
+  std::vector<ph::Rect> excluded;
+  for (const auto& blockage : fp.blockages) {
+    if (!blockage.soft) {
+      for (const auto& rect : blockage.rectangles) {
+        reserve_gaps(rows, rect);
+        excluded.push_back(rect);
+      }
+    }
+  }
+  // A branch can be centred on a cut pin or the last partial routing
+  // tile. Keep continuous positions inside the worker. Other movable
+  // cells do not reserve sites until legalization.
+  for (size_t i = first_new; i < fp.components.size(); ++i) {
+    auto& c = fp.components[i];
+    const auto& m = tech.macros.at(c.macro);
+    if (fixed(c.place) || !m.klass.starts_with("CORE") || std::llround(tech.sites.at(m.site).height * fp.dbu) != std::llround(m.height * fp.dbu)) {
+      continue;  // The multirow anchor packer handles tall cells.
+    }
+    const ph::Rect body{double(c.place.x), double(c.place.y), double(c.place.x + std::llround(m.width * fp.dbu)),
+                        double(c.place.y + std::llround(m.height * fp.dbu))};
+    if (body.intersection(bounds) == body && std::ranges::none_of(excluded, [&](const auto& r) { return !body.intersection(r).empty(); })) {
+      continue;
+    }
+    const auto pose = closest_free_site(fp, rows, m, c.place.x, c.place.y);
+    if (!pose) {
+      throw std::invalid_argument("no row inside the chunk fits " + c.name.str());
+    }
+    c.place = *pose;
+    moved.push_back(i);
+  }
+  return moved;
+}
+
 void reserve_gaps(std::vector<Row_gaps>& rows, const ph::Rect& b) {
   auto begin = rows.begin();
   if (!rows.empty() && rows.back().prefix_top) {

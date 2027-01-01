@@ -146,6 +146,57 @@ struct Feedback {
   bool electrical_pin_feedback = false;
   std::string source_report;  // optional external-report provenance only
   std::optional<double> wns, tns, hold_wns;
+  // Clock pins in physical label order. The same register can move to a
+  // different branch but must retain its source and active edge. A macro can
+  // have several independently clocked ports.
+  struct Clock_binding {
+    Pin_label pin;
+    Name source;
+    bool falling;
+  };
+  using Clock_bindings = std::vector<Clock_binding>;
+  std::shared_ptr<const Clock_bindings> clocks;
+  [[nodiscard]] const Clock_binding* lost_clock(const Feedback& next) const {
+    if (!clocks || clocks == next.clocks || clocks->empty()) {
+      return nullptr;
+    }
+    size_t i = 0;
+    for (const auto& was : *clocks) {
+      if (!next.clocks) {
+        return &was;
+      }
+      const auto& now = *next.clocks;
+      while (i < now.size() && now[i].pin < was.pin) {
+        ++i;
+      }
+      if (i == now.size() || now[i].pin != was.pin || now[i].source != was.source || now[i].falling != was.falling) {
+        return &was;
+      }
+    }
+    return nullptr;
+  }
+  bool single_corner = false;
+  unsigned hold_violations = 0;
+  double hold_tns = 0;
+  // A single set of cell delays only estimates hold. Charge incremental
+  // negative slack to the setup or area gain. Never buy a missing check.
+  [[nodiscard]] bool trades_hold_for_gain(const Feedback& next) const {
+    if (!single_corner || !next.single_corner || !hold_wns || !(*hold_wns < 0) || !next.hold_wns || !std::isfinite(*next.hold_wns) || !wns || !next.wns
+        || !std::isfinite(*wns) || !std::isfinite(*next.wns)) {
+      return false;
+    }
+    const double period = std::max(clock_period, clock_period - *wns);
+    if (!(period > 0)) {
+      return false;
+    }
+    const double gain = (std::min(0., *next.wns) - std::min(0., *wns)) / period;
+    const double saved = area > 0 && next.area > 0 ? (area - next.area) / area : 0;
+    const double loss = (std::min(0., *hold_wns) - std::min(0., *next.hold_wns)) / period;
+    const double total = (hold_tns - next.hold_tns) / (period * std::max(1u, hold_violations));
+    // The local sizer allows at most 5% of a path for an estimated early
+    // check. Use the same limit when confirming the whole batch.
+    return loss <= .05 && 2 * gain + saved > .1 * std::max({0., loss, total});
+  }
   std::vector<std::string> path;
   // Detailed routing with unequal setup budgets. The period-limiting
   // check can be outside the absolute slack window used for WNS repair.

@@ -40,14 +40,16 @@ def run(name, export, physical=True, local=True, force=False, constrained=True):
     if force:
         settings.append('synth.place.virtual_data_buffers.realize=true')
     if name == 'auto_copy':
-        settings.append('synth.place.path_size=auto')
+        settings.extend(['synth.place.path_size=auto', 'synth.place.legroute.plan.headroom=0.01'])
     if local:
         settings += ['synth.timing.local_sizing=true', 'synth.clock.tree.schedule=true', 'synth.clock.tree.window_split=false']
     if physical:
         settings += ['synth.place=true', 'synth.place.utilization=0.30', 'synth.route=true', 'synth.place.pcrs=true',
                      'synth.clock.tree=true', 'synth.place.virtual_buffers.after_gr=true',
                      'synth.place.virtual_buffers.repeaters=true', 'synth.place.virtual_buffers.gcell_plan=true',
-                     'synth.clock.tree.after_gr=true', 'synth.dr.gcell_repair=true']
+                     'synth.dr.gcell_repair=true']
+        if name != 'auto':
+            settings.append('synth.clock.tree.after_gr=true')
     for setting in settings:
         cmd.extend(['--set', setting])
     subprocess.run(cmd, check=True)
@@ -65,7 +67,23 @@ def run(name, export, physical=True, local=True, force=False, constrained=True):
     place = work / 'synth/place'
     routed = work / 'synth/route/routed.def'
     if constrained:
-        assert any(step.startswith('global_router.path_size.') for step in steps), steps
+        # The sole cone batch and drive pass see the stable guides. PCRS gets
+        # their accepted frame, then data trees are priced before expansion.
+        order = ['global_router.resynth', 'global_router.resize.proposed=', 'final_plan.clock_tree.buffers=',
+                 'global_router.clock_route.cells=', 'global_router.replan_buffers.plans=',
+                 'global_router.realize_buffers.expanded=', 'global_router.path_size.']
+        observed = [step for step in steps if step.startswith(tuple(order))]
+        assert len(observed) == len(order) and all(s.startswith(prefix) for s, prefix in zip(observed, order)), observed
+        assert observed[4].endswith('.virtual'), observed
+        spread = [s for s in steps if s.startswith('global_router.spread.')]
+        if name == 'auto_copy':
+            assert spread == ['global_router.spread.room.moved=0'], spread
+            assert steps.index(observed[1]) < steps.index(spread[0]) < steps.index(observed[2])
+            assert json.loads((place / 'gr_spread.json').read_text())['tight_tiles'] == 0
+        else:
+            assert not spread, spread
+        cones = json.loads((place / 'resynth_gr.json').read_text())
+        assert cones['target_population'] > 0 and cones['attempts'] <= 1, cones
         tree = json.loads((place / 'tree_size.json').read_text())
         assert 0 <= tree['kept_locally'] <= tree['trials'], tree
         assert 0 <= tree['bypassed'] <= tree['leaf_candidates'], tree

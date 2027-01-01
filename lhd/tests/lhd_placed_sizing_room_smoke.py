@@ -80,7 +80,18 @@ def late_clock():
 
 def real_buffers():
     # Leave fewer free sites than the requested growth.
-    small("real_buffers", die(6.05), "synth.place.virtual_buffers=false")
+    small("real_buffers", die(6.02), "synth.place.virtual_buffers=false")
+
+
+def shared_windows():
+    # The destination and the old site share some full windows. Moving
+    # within those windows uses no additional area there. At this size
+    # the local moves make room for all the requested growth.
+    limits = run("shared_windows", "synth.route=true", "synth.clock.tree=true", "synth.place.meet_limits=50",
+                 die(6.05), "synth.place.virtual_buffers=false")["meet_limits"]
+    assert limits["accepted"] and limits["upsized"] > 0 and limits["returned"] == 0, limits
+    assert limits["violations_after"] <= limits["violations_before"], limits
+    assert limits["wns_after_ps"] >= limits["wns_before_ps"], limits
 
 
 def tall_registers():
@@ -99,7 +110,7 @@ def beside_memory():
 
 
 with ThreadPoolExecutor() as pool:
-    for case in [pool.submit(f) for f in (late_clock, real_buffers, tall_registers, beside_memory)]:
+    for case in [pool.submit(f) for f in (late_clock, real_buffers, shared_windows, tall_registers, beside_memory)]:
         case.result()
 
 print("ok")

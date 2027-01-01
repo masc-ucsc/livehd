@@ -34,6 +34,7 @@ struct Placed_sizing {
   // Whether the placement passes the last check of its global route, which can move cells out of gcells that are too full. Null: nothing
   // checks the placement after this step.
   placement::Check_route check_route;
+  bool before_clock = false;  // the plan still has virtual data branches
 };
 
 struct Placed_sizing_result {
@@ -59,6 +60,9 @@ struct Placed_resize {
   placement::Timing_feedback timing;       // of the one that remains
   std::string report;                      // one round, as in Placed_sizing_result::report
 };
+
+// A register that violates its output limit needs its strength before clock routing fixes its site.
+bool overloaded_register(const placement::Result&, const placement::Timing_feedback&, const Placed_sizing&, const timing::fast::Cell_types&);
 
 // Gives a gate or a register that exceeds an electrical limit of the library, or that gives one of its loads an edge that does, the
 // smallest strength that ends it, else the one that comes closest. Earlier steps time such a net as the buffer tree they expect it to
