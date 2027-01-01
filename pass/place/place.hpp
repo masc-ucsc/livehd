@@ -756,6 +756,7 @@ struct Options {
   // Readers on the slow paths before the first global placement and the share (0, 1] of timing_pull each one starts with, by pin label.
   std::map<std::string, double> reader_pulls;
   double utilization = 0.30, aspect = 1, density = 0.5;
+  bool density_from_utilization = false;  // resolved by automatic core search, no caller-supplied density
   // a generated core (no die, core or floorplan given) may grow when routability needs it (legroute): placement
   // restarts at a lower utilization (Placement_area_restart)
   bool allow_increase_area = true;

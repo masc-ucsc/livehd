@@ -1059,6 +1059,61 @@ TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
   EXPECT_EQ(net.fail_pocket_owners, std::vector<int>{blocker});
 }
 
+TEST(RouteRules, AdoptedTwoTrackJogHoldsTheCrossedTrack) {
+  // met1 tracks are at 170 + 340k: the jog runs from 1870 to 2550 and crosses 2210.
+  const std::string nets
+      = "NETS 2 ;\n- a2 ( u0 A2 ) ( u1 Y ) + USE SIGNAL + ROUTED met1 ( 4830 1870 70 ) ( * 2550 70 ) ;\n"
+        "- s0 ( u0 S0 ) ( u1 A ) + USE SIGNAL ;\nEND NETS\n";
+  Router r;
+  r.opt.adopt = true;
+  r.setup(lefs(), write("adopt-jog.def", frame(kMux, nets)));
+  ASSERT_EQ(r.stat["adopt_bars"], 1);
+  const int ni = net_index(r, "a2"), other = net_index(r, "s0");
+  ASSERT_GE(ni, 0);
+  ASSERT_GE(other, 0);
+  const auto crossed = std::ranges::find(r.L[0].tc, 2210);
+  ASSERT_NE(crossed, r.L[0].tc.end());
+  const int t = int(crossed - r.L[0].tc.begin());
+  int lo, hi;
+  EXPECT_FALSE(r.free_range(0, t, other, 4830, lo, hi));
+  r.resize_touched();
+  r.keep_tracks.resize(r.nets.size());
+  r.rip(ni);
+  EXPECT_TRUE(r.free_range(0, t, other, 4830, lo, hi));
+}
+
+TEST(RouteRules, InteriorPinReservesAndReleasesTheCrossedTrack) {
+  auto r = mux_router();
+  const int ni = net_index(r, "a2"), other = net_index(r, "s0");
+  ASSERT_GE(ni, 0);
+  ASSERT_GE(other, 0);
+  r.clear_esc_keeps(ni);
+  r.clear_esc_keeps(other);
+  auto& pins = r.nets[ni].pins;
+  auto it = std::ranges::find(pins, "Y", &Pin::lef);
+  ASSERT_NE(it, pins.end());
+  it->crowded = true;
+  r.pin_access(*it, it->lef);
+  const auto esc = std::ranges::find_if(it->cands, [&](const Cand& c) { return std::abs(c.jog) == 2 && r.cand_ok(ni, c); });
+  ASSERT_NE(esc, it->cands.end());
+  const int t = esc->t - esc->jog, mid = (t + esc->t) / 2;
+  const int x = r.f0x(esc->x, esc->y), half = r.jog_pad_half();
+  const Router::Esc_item item{.t2 = t, .lo2 = x - half, .hi2 = x + half, .x1 = x, .jog_track = esc->t, .jog_stop = r.L[0].stops[esc->s]};
+  Router::Undo u;
+  ASSERT_TRUE(r.keep_landing(item, Router::pin_keep_of(ni), u));
+  EXPECT_TRUE(r.jog_ok(ni, *esc));
+  int lo, hi;
+  EXPECT_FALSE(r.free_range(0, mid, other, x, lo, hi));
+  r.restore(u);
+  EXPECT_TRUE(r.free_range(0, mid, other, x, lo, hi));
+  r.block(0, mid, x - half, x + half, other);
+  EXPECT_FALSE(r.jog_ok(ni, *esc));
+  Router::Undo retry;
+  EXPECT_FALSE(r.keep_landing(item, Router::pin_keep_of(ni), retry));
+  r.restore(retry);
+  EXPECT_TRUE(r.free_range(0, t, other, x, lo, hi));
+}
+
 TEST(RouteRules, TrappedMuxInputRetriesAtThePinEdge) {
   auto comps = kMux;
   for (auto pos = comps.find("PLACED"); pos != std::string::npos; pos = comps.find("PLACED")) {
@@ -1693,6 +1748,12 @@ TEST(RouteRules, OffTrackCellShapeKeepsTheSpacingFromAViaPadOnTheNextTrack) {
   EXPECT_TRUE(r.obstacle_fits("met1", tab, -10, 1)) << "the pad of the pin's own net";
   const ph::Rect far{double(x + 145 + 140), tab.yl, double(x + 145 + 430), tab.yh};
   EXPECT_TRUE(r.obstacle_fits("met1", far, -10)) << "past the spacing along the track";
+  r.del_cut(1, x, below, 1);
+  ASSERT_TRUE(r.obstacle_fits("met1", tab, -10));
+  const auto pad = r.pad_rect(1, m1, x, below, Router::frame_wire);
+  r.obstacle(ly.name, {double(pad.xl), double(pad.yl), double(pad.xh), double(pad.yh)}, Router::frame_wire);
+  EXPECT_FALSE(r.obstacle_fits(ly.name, tab, -10, 1)) << "via imported from clock routing";
+  EXPECT_TRUE(r.obstacle_fits(ly.name, far, -10, 1));
 }
 }  // namespace
 

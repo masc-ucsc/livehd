@@ -2,6 +2,7 @@
 #include "absl/strings/str_join.h"
 #include "chunk_handoff.hpp"
 #include "difficulties.hpp"
+#include "io_spacing.hpp"
 #include "place_internal.hpp"
 #include "rcx_rules.hpp"
 #include "synth/ware/layout.hpp"
@@ -6102,8 +6103,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   flow_trace::Step frame_step("frame");
   std::optional<Options> automatic_options;
   // A frame this run does not size (a fixed core, an imported floorplan) may need its GP target density resolved too.
-  if (probe_source || requested.halo_x == -1 || requested.halo_y == -1 || !requested.die.empty() || !requested.core.empty() || !requested.floorplan.empty()
-      || !requested.seed_file.empty()) {
+  if (probe_source || requested.density_from_utilization || requested.halo_x == -1 || requested.halo_y == -1 || !requested.die.empty()
+      || !requested.core.empty() || !requested.floorplan.empty() || !requested.seed_file.empty()) {
     automatic_options = requested;
     // Resolving geometry must not clone the caller's stateful callbacks.
     if (requested.after_stage) {
@@ -7195,6 +7196,19 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
     }
   };
+  const auto port_decls = graph.get_io();
+  const auto count_pins = [](const auto& decls) {
+    size_t bits = 0;
+    for (const auto& decl : decls) {
+      bits += std::max(1, int(decl.bits));
+    }
+    return bits;
+  };
+  const auto io_bits = count_pins(port_decls->get_input_pin_decls()) + count_pins(port_decls->get_output_pin_decls());
+
+  constexpr double min_io_growth = 1.05;
+  const bool check_escape
+      = options.area_search && options.route_handoff && options.io_layers.empty() && options.tracks_file.empty() && io_bits >= Io_spread_policy::wide_count;
   const bool generated_rows = options.floorplan.empty() && (!previous || cached_reference);
   // Most of the cells must be those of the earlier version, or this is another design in the same work directory.
   const bool keep_floorplan = options.keep_floorplan && options.restart_seed && [&] {
@@ -7301,15 +7315,25 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // Cell area alone can produce too little perimeter for a small block
       // with wide ports. Check the same unreserved track slots as assign_io
       // before committing to the generated rows.
-      const auto io = graph.get_io();
-      const auto count_pins = [](const auto& decls) {
-        size_t bits = 0;
-        for (const auto& decl : decls) {
-          bits += std::max(1, int(decl.bits));
+      // Area can fit a set of flops even when the rows are each a
+      // site short of fitting two. Bound the width by whole cells.
+      if (options.route_handoff && max_width * 2 > columns * sw && site_demand.size() == 1) {
+        std::map<int64_t, int64_t, std::greater<>> wide;
+        for (const auto& c : v.cells) {
+          if (c.place.height == rh && 2 * c.place.width > columns * sw && tech.macros.at(c.macro).klass.starts_with("CORE")) {
+            ++wide[(c.place.width + sw - 1) / sw];
+          }
         }
-        return bits;
-      };
-      const auto required = count_pins(io->get_input_pin_decls()) + count_pins(io->get_output_pin_decls());
+        int64_t count = 0;
+        for (const auto& [sites, n] : wide) {
+          count += n;
+          columns = std::max(columns, sites * ((count + rows - 1) / rows));
+        }
+      }
+      // A port can have a free slot out in the die margin and still
+      // lack a way into the core. For wide automatic interfaces budget
+      // both the approach track and a neighboring track for turns. Count
+      // only tracks facing rows and apply the same derate as the router.
       ph::Floorplan probe;
       probe.dbu = tech.dbu;
       for (;;) {
@@ -7319,12 +7343,24 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         };
         probe.tracks.clear();
         install_tracks(probe);
-        const auto slots = io_track_slots(tech, probe, banks, std::min(sw, rh), !options.io_layers.empty()).size();
-        if (slots >= required) {
+        auto slots = io_track_slots(tech, probe, banks, std::min(sw, rh), !options.io_layers.empty()).size();
+        if (check_escape) {
+          const auto approaches = io_track_slots(tech, probe, banks, std::min(sw, rh), false, {.min_tracks = Io_spread_policy::tracks});
+          const auto facing = std::ranges::count_if(
+              approaches, [&](const auto& p) { return (p.x >= origin_x && p.x < origin_x + columns * sw) || (p.y >= origin_y && p.y < origin_y + rows * rh); });
+          // A sparser trial must relieve the pin ring too. Otherwise the
+          // perimeter bound gives a wide interface the same congested frame
+          // at every point in the area search. Linear track demand scales
+          // with the square root of the requested area utilization.
+          const double share = std::min(legroute_capacity_share(options), std::sqrt(options.utilization));
+          slots = std::min(slots, size_t(facing * share));
+        }
+        if (slots >= io_bits) {
           v.fp.die = probe.die;
           break;
         }
-        const double growth = std::max(1.05, double(required) / std::max<size_t>(slots, 1));
+        const double growth
+            = std::clamp(double(io_bits) / std::max<size_t>(slots, 1), min_io_growth, check_escape ? 2. : std::numeric_limits<double>::infinity());
         columns = std::ceil(columns * growth);
         rows = std::ceil(rows * growth);
       }
@@ -7432,6 +7468,23 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
   }
   v.original_row_frame = prepare_rows(tech, v.fp, std::move(imported_physical_cells));
+  // When ports set the perimeter, use the extra rows to spread the
+  // cells. Recompute this for the final placement too, since it can
+  // inherit a frame built by an earlier stage. Keep explicit densities,
+  // fixed frames and the separate macro/halo area model intact.
+  if (check_escape && options.density_from_utilization && options.generated_core && macro_area == 0
+      && std::sqrt(options.utilization) < legroute_capacity_share(options)) {
+    double rows_area = 0;
+    for (const auto& row : v.fp.rows) {
+      rows_area += double(row.count) * sw * rh;
+    }
+    // Rounding the cell-only frame to whole sites and rows also makes it
+    // slightly larger. Only a full perimeter growth step warrants changing
+    // the density. The pin fit above grows both dimensions together.
+    if (rows_area > 0 && rows_area * options.utilization >= area * min_io_growth * min_io_growth) {
+      automatic_options->density = std::min(options.density, area / rows_area + .05);
+    }
+  }
   if (automatic_options && (!options.die.empty() || !options.core.empty() || (!options.floorplan.empty() && !options.own_frame))) {
     // A frame this run did not size can be as full as the requested GP target density, or fuller: the overflow goal
     // is then out of reach, GP spends its iterations spreading and never trades density for wirelength. Target what

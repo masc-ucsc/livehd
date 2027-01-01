@@ -5,6 +5,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "inou/lefdef/physical.hpp"
@@ -13,8 +14,13 @@
 namespace ph = livehd::physical;
 
 int main(int argc, char** argv) try {
+  const bool disable_coupling = argc > 1 && std::string_view(argv[1]) == "--debug-disable-coupling-capacitance";
+  if (disable_coupling) {
+    ++argv;
+    --argc;
+  }
   if (argc < 7) {
-    std::cerr << "usage: rcx_def design.def output.spef cells.lib setRC.tcl rcx.rules tech.lef [cells.lef ...]\n";
+    std::cerr << "usage: rcx_def [--debug-disable-coupling-capacitance] design.def output.spef cells.lib setRC.tcl rcx.rules tech.lef [cells.lef ...]\n";
     return 2;
   }
   const auto tech = ph::read_lef(std::vector<std::string>(argv + 6, argv + argc));
@@ -66,6 +72,9 @@ int main(int argc, char** argv) try {
     drivers.nets.push_back(std::move(driver));
   }
   auto rc = livehd::rcx::detailed_route(fp, tech, drivers, std::move(model), {}, &rules, 2);
+  if (disable_coupling) {
+    rc.drop_coupling();
+  }
   // No parasitic model is fabricated for a net that failed extraction.
   // Renumber the two incident indices of each mutual capacitor after compaction.
   size_t kept = 0;

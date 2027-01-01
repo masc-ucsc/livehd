@@ -3,11 +3,13 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 #include "file_utils.hpp"
@@ -149,6 +151,129 @@ void copy_tree(const fs::path& source, const fs::path& destination) {
   }
 }
 }  // namespace
+
+Routed_trial::Routed_trial(const fs::path& workdir) : workdir_(fs::absolute(workdir).lexically_normal()) {
+  auto temp = (workdir_ / ".routed.XXXXXX").string();
+  if (!::mkdtemp(temp.data())) {
+    throw std::system_error(errno, std::generic_category(), "saving the routed core search point");
+  }
+  staging_ = temp;
+}
+
+Routed_trial::~Routed_trial() {
+  std::error_code ec;
+  fs::remove_all(staging_, ec);
+}
+
+void Routed_trial::save(bool steps, const std::vector<std::string>& outputs) {
+  // Save entire generated directories. An optional file created by a
+  // losing attempt must not survive alongside the selected route.
+  const auto tree = [&](const fs::path& path) {
+    if (fs::is_directory(path) && !fs::is_symlink(path)) {
+      fs::copy(path, staging_ / ("tree" + std::to_string(trees_.size())), fs::copy_options::recursive | fs::copy_options::copy_symlinks);
+      trees_.push_back(path);
+    }
+  };
+  const auto synth = workdir_ / "synth";
+  for (auto name : {"lg", "net", "place", "route"}) {
+    tree(synth / name);
+  }
+  // The completed generation must match the files, or the next run places again.
+  tree(workdir_ / "physical_cache");
+  if (steps) {
+    tree(workdir_ / "steps");
+  }
+  // Keep individual reports and explicit emits with their DEF. Leave
+  // other caches, learning history, logs and the invocation manifest in place.
+  std::set<fs::path> files;
+  // The mapper's search report, which a restart reads back and no output names.
+  if (const auto report = synth / "qor.json.bsyn.json"; fs::is_regular_file(report)) {
+    files.insert(report);
+  }
+  for (const auto& output : outputs) {
+    const auto path = fs::absolute(output).lexically_normal();
+    if (path == workdir_ / "place_calibration.json" || path == workdir_ / "place_lessons.json" || path == synth / "manifest.json") {
+      continue;
+    }
+    const auto inside = [&](const fs::path& root) {
+      const auto rel = path.lexically_relative(root);
+      return !rel.empty() && *rel.begin() != "..";
+    };
+    if (std::ranges::any_of(trees_, inside)) {
+      continue;
+    }
+    if (fs::is_regular_file(path)) {
+      files.insert(path);
+      continue;
+    }
+    // A Verilog directory names its files in its manifest.
+    if (fs::is_directory(path) && path != synth && fs::is_regular_file(path / "manifest.json")) {
+      const auto text = livehd::file_utils::read_file((path / "manifest.json").string());
+      rapidjson::Document manifest;
+      if (text) {
+        manifest.Parse(text->c_str());
+      }
+      if (text && !manifest.HasParseError() && manifest.IsObject() && manifest.HasMember("units") && manifest["units"].IsArray()) {
+        files.insert(path / "manifest.json");
+        for (const auto& unit : manifest["units"].GetArray()) {
+          if (!unit.IsObject() || !unit.HasMember("file") || !unit["file"].IsString()) {
+            continue;
+          }
+          const auto file = path / unit["file"].GetString();
+          for (const auto& candidate : {file, fs::path(file.string() + ".map")}) {
+            if (fs::is_regular_file(candidate)) {
+              files.insert(candidate);
+            }
+          }
+        }
+      }
+    }
+    if (fs::is_directory(path) && fs::is_regular_file(path / "library.txt")) {
+      // An explicit graph output can share a directory with unrelated
+      // files (even the workdir). Save only the graph files.
+      files.insert(path / "library.txt");
+      if (fs::is_regular_file(path / "srcmap.txt")) {
+        files.insert(path / "srcmap.txt");
+      }
+      for (const auto& entry : fs::directory_iterator(path)) {
+        if (entry.is_directory() && !entry.is_symlink() && entry.path().filename().string().starts_with("graph_")) {
+          for (const auto& file : fs::directory_iterator(entry)) {
+            if (file.is_regular_file() && !file.is_symlink()) {
+              files.insert(file.path());
+            }
+          }
+        }
+      }
+    }
+  }
+  for (const auto& path : files) {
+    fs::copy_file(path, staging_ / ("file" + std::to_string(files_.size())));
+    files_.push_back(path);
+  }
+}
+
+void Routed_trial::restore() const {
+  for (size_t i = 0; i < trees_.size(); ++i) {
+    const auto& path = trees_[i];
+    const auto suffix = std::to_string(i);
+    const auto old = staging_ / ("discard" + suffix);
+    if (fs::exists(path)) {
+      fs::rename(path, old);
+    }
+    std::error_code ec;
+    fs::rename(staging_ / ("tree" + suffix), path, ec);
+    if (ec) {
+      if (fs::exists(old)) {
+        fs::rename(old, path);
+      }
+      throw std::system_error(ec, "restoring the routed core search point");
+    }
+  }
+  for (size_t i = 0; i < files_.size(); ++i) {
+    fs::create_directories(files_[i].parent_path());
+    fs::copy_file(staging_ / ("file" + std::to_string(i)), files_[i], fs::copy_options::overwrite_existing);
+  }
+}
 
 std::string physical_design_digest(const fs::path& compiled) {
   rapidjson::StringBuffer bytes;

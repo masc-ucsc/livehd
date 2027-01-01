@@ -6001,6 +6001,13 @@ Floorplan_resize size_worst_paths(Result& placed, const Options& options, const 
       }
     }
     if (endpoint.empty()) {
+      // A large gain can move every endpoint beyond the original window
+      // while setup still fails. Follow the new limiting paths within the
+      // same work allowance. Rebase the total slack on the new cutoff.
+      if (sizing && gained && !ends(0) && best.first >= goal && best.first < 0) {
+        goal = best.first + .05 * (period - best.first);
+        best = score();
+      }
       if (!gained || ends(0)) {
         if (sizing) {
           break;

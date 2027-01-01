@@ -994,6 +994,10 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
     const auto before = sink_parents(best ? best->topology : reference->topology, net);
     const auto latest = balance ? deadlines(*best) : std::vector<double>{};
     const auto baseline = best ? best->arrival_ps : std::move(reference->arrival_ps);
+    // An alternate spine can bypass a loaded fork by borrowing tracks
+    // from other nets. Keep the incumbent's track feasibility, just as
+    // for a fanout split along the original guide.
+    const auto track_budget = best ? best->excess : reference->excess;
     const auto shortage = [](const Buffer_fit& f) { return std::tuple{f.electrical_excess, f.excess + f.crowding, f.tight_resources}; };
     const auto score = [&](const Buffer_fit& f) { return std::tuple{shortage(f), f.pressure, f.area}; };
     std::vector<std::vector<Edge>> tried{original.edges};
@@ -1010,7 +1014,7 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
         }
         tried.push_back(std::move(edges));
         auto candidate = fit(g, net, tried.back(), drive, sink_ff, source_ohm, base_area, remaining, area_budget, room);
-        if (!candidate || !candidate->capacity_fit || candidate->masters.empty()) {
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || candidate->excess > track_budget) {
           continue;
         }
         if (best && best->capacity_fit && score(*candidate) >= score(*best)) {
@@ -1042,7 +1046,8 @@ std::optional<Buffer_fit> choose_buffer_tree(const Grid& g, const Global_net& ne
       const std::vector<Sink_parent> bare_parents(sink_ff.size(), {0, net.pin_tile.front()});
       for (const auto& edges : tried) {
         auto candidate = fit(g, net, edges, drive, sink_ff, source_ohm, base_area, remaining, area_budget, room, true);
-        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || (candidate->topology.root.size() >= sink_ff.size() && !beyond_reach)) {
+        if (!candidate || !candidate->capacity_fit || candidate->masters.empty() || candidate->excess > track_budget
+            || (candidate->topology.root.size() >= sink_ff.size() && !beyond_reach)) {
           continue;
         }
         if (best && best->capacity_fit && score(*best) <= score(*candidate)) {

@@ -749,15 +749,21 @@ std::vector<Coupling> Snapshot::couplings(size_t i) const {
   return out;
 }
 
-void Snapshot::drop_rc() {
-  loop_context.clear();
+void Snapshot::drop_coupling() {
   pairs = std::vector<Wire_pair>();
   bundles = std::vector<Bundle>();
   for (auto& net : nets) {
-    net.tree = ph::Rc_net();
-    net.parallel = std::vector<ph::Rc_edge>();
     net.pairs = std::vector<uint32_t>();
     net.bundled = std::vector<std::pair<uint32_t, uint32_t>>();
+  }
+}
+
+void Snapshot::drop_rc() {
+  loop_context.clear();
+  drop_coupling();
+  for (auto& net : nets) {
+    net.tree = ph::Rc_net();
+    net.parallel = std::vector<ph::Rc_edge>();
   }
 }
 

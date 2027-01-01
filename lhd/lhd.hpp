@@ -50,6 +50,7 @@ Diag_fmt default_diag_fmt();
 struct Options {
   std::vector<std::string> invocation_argv;  // exact CLI tokens, before normalization/config expansion
   bool                     replayed = false;  // rebuilt from a directory's recorded invocation (replay_recorded_invocation)
+  bool                     search_density = false;  // synth.place.density in `sets` is from the core search, not the caller
   std::vector<std::string> mapped_outputs;    // lg: and verilog: paths that hold the netlist of a stop at the mapping (recorded)
   std::string              command;          // compile|lec|scan|pyrope|tool|pass|list|describe|version|help
   std::string              language;         // verilog|pyrope ("" for the IR/meta commands)
@@ -2782,6 +2783,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"map.spef", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
     {"place.spef", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF"},
     {"gr.spef", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
+    {"dr.debug_disable_coupling_capacitance", "false", Synth_set_option::Kind::boolean,
+     "diagnostic only: omit signal-to-signal capacitors from detailed-route timing, repair and SPEF"},
     {"dr.spef", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
     {"rcx_rules", "", Synth_set_option::Kind::file,
      "PATH -- required with Liberty and LEF. Use --emit rcx-rules:FILE to generate or set empty to disable rules"},

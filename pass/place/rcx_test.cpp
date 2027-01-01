@@ -531,6 +531,17 @@ TEST(Rcx, ASnapshotThatIsDoneKeepsNamesAndReports) {
   out.fallback["unrouted"] = 1;
   out.failed.emplace_back("n1", "open");
   ASSERT_EQ(out.couplings(0).size(), 3U);
+  auto debug = out;
+  debug.nets[0].tree.nodes[0].capacitance_ff = 7;
+  debug.drop_coupling();
+  EXPECT_TRUE(debug.pairs.empty());
+  EXPECT_TRUE(debug.bundles.empty());
+  for (size_t i = 0; i < debug.nets.size(); ++i) {
+    EXPECT_TRUE(debug.couplings(i).empty());
+    EXPECT_EQ(debug.nets[i].tree.edges.size(), 5U);
+    EXPECT_EQ(debug.nets[i].parallel.size(), 1U);
+  }
+  EXPECT_DOUBLE_EQ(debug.nets[0].tree.nodes[0].capacitance_ff, 7);
   out.drop_rc();
   EXPECT_EQ(out.pairs.capacity(), 0U);
   EXPECT_EQ(out.bundles.capacity(), 0U);

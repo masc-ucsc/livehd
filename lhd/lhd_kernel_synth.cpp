@@ -2126,6 +2126,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   } else if (out.area_search) {
     out.requested_utilization = number("place.area_search.start", "0.8");
   }
+  out.density_from_utilization = out.area_search && (out.density <= 0 || opts.search_density);
   if (out.density <= 0) {
     out.density = out.legroute ? placement_search_density(out.utilization, terminal.max_density) : std::min(1.0, out.utilization + .05);
   }
@@ -4203,6 +4204,10 @@ static void synth_command_flow(Options& opts, Result& res) {
     area_feedback->macro_frame_cap = std::clamp(.65, lo, hi);
   }
   std::optional<Placement_trial> winner;
+  std::optional<Routed_trial> routed;
+  std::optional<Result> selected;
+  std::optional<lhd::steps::Workdir_steps> selected_steps;
+  decltype(opts.sets) selected_sets;
   bool learned_winner = false;
   const auto start_index = opts.sets.size();
   if (search) {
@@ -4263,6 +4268,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       opts.sets.emplace_back("synth.place.utilization", std::format("{:.4f}", u));
       // Four decimal places can round a computed target back up to the hard cap.
       opts.sets.emplace_back("synth.place.density", std::format("{:.17g}", density));
+      opts.search_density = search && given <= 0;
       opts.sets.emplace_back("synth.place.region.max_cells", std::format("{}", std::lround(base_cells * scale)));
       opts.sets.emplace_back("synth.place.mesh_variant", std::format("{}", variant));
     }
@@ -4413,6 +4419,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       hi = std::min(hi, cur);  // a failed point
     }
     const bool ok = attempt && attempt->complete;
+    bool new_winner = false;
     std::string wns = "n/a";
     if (ok) {
       lo = std::max(lo, cur);
@@ -4423,6 +4430,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       }
       if (!winner || (calibration ? calibration->prefer(point(trial), point(*winner)) : trial.rank() > winner->rank())) {
         winner = trial;
+        new_winner = true;
         learned_winner = can_learn && learn_phase->started;
       }
     }
@@ -4449,7 +4457,27 @@ static void synth_command_flow(Options& opts, Result& res) {
         fail_physical(opts, {"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
                              "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"});
       }
-      if (!ok || cur != winner->point) {
+      if (!new_winner && routed) {
+        // Repeating the winning utilization can give a different netlist
+        // or placement. Use the actual verified files and timing instead.
+        set_point(winner->point, 0, "core search: restore verified route");
+        routed->restore();
+        opts.sets = std::move(selected_sets);
+        if (selected_steps) {
+          *active_steps = std::move(*selected_steps);
+        }
+        // Keep the winning phase names and include the cost of subsequent
+        // attempts. set_point has collected all of them in attempt order.
+        const auto first = selected->phase_ms.size();
+        selected->phase_ms.insert(selected->phase_ms.end(), res.phase_ms.begin() + first, res.phase_ms.end());
+        for (const auto& row : res.phase_cpu_ms) {
+          if (row.first >= first) {
+            selected->phase_cpu_ms.push_back(row);
+          }
+        }
+        res = std::move(*selected);
+        res.recipe_steps.emplace_back("core_search.restored_verified_route");
+      } else if (!ok || cur != winner->point) {
         if (auto* steps = lhd::steps::current(); attempt && steps) {
           steps->set_attempt(restarts + 1);
         }
@@ -4488,6 +4516,21 @@ static void synth_command_flow(Options& opts, Result& res) {
         steps->stop_after("global_router");
       }
       return;
+    }
+    // Save at most one point, and only if another attempt is going to
+    // overwrite a completed detailed route. Keep the checkpoint records
+    // from the same attempt as their files.
+    if (new_winner) {
+      routed.reset();
+      if (detailed && !opts.workdir.empty() && fs::is_regular_file(fs::path(opts.workdir) / "synth/route/routed.def")) {
+        routed.emplace(opts.workdir);
+        routed->save(active_steps != nullptr, res.outputs);
+        selected = res;
+        selected_sets = opts.sets;
+        if (active_steps) {
+          selected_steps = *active_steps;
+        }
+      }
     }
     if (auto* steps = lhd::steps::current(); attempt && steps) {
       steps->set_attempt(restarts + 1);
@@ -15143,12 +15186,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const bool experimental_repair = bool(place_options.repair_trials);
       const bool terminal_resize = experimental_repair ? opts.gui_repair_mode.contains("sizing") || opts.gui_repair_mode.contains("buffering") : run_resize;
       const bool terminal_resynth = experimental_repair ? opts.gui_repair_mode.contains("resynthesis") : run_resynth;
-      // The sizer of the synthesis, on the wires of the placement. A routed run needs it as much: its later steps only correct
-      // single cells.
-      const auto sizes_placement = [&] {
-        return sizing_enabled && !experimental_repair && !place_options.mutation_policy().no_sizing && native_tmap && run_sta && fast_sta && !sdc.empty()
+      // Path trials use the physical timer and LEF footprints for either
+      // mapper. Only the whole-netlist sizer needs the native mapper.
+      const auto can_size_paths = [&] {
+        return sizing_enabled && !experimental_repair && !place_options.mutation_policy().no_sizing && run_sta && fast_sta && !sdc.empty()
                && wire_estimate().active();
       };
+      const auto sizes_placement = [&] { return native_tmap && can_size_paths(); };
       std::vector<std::vector<livehd::liberty::Dff_cell>> register_ladders;
       const auto sizing_setup = [&](const livehd::tmap::Match_library& cells) {
         livehd::Placed_sizing setup{.cells = cells};
@@ -16514,8 +16558,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.recipe_steps.emplace_back(std::format("global_router.{}.kept={}", name, next.accepted));
         };
         // Whether a step that was asked for can run. What a blocked gate leaves out needs no other message, nor does what nobody asked for.
-        const auto runs = [&](bool asked, std::string_view option, std::string_view obstacle, bool automatic = false) {
-          if (!sizes_placement() || !placed.graph || !placed.parasitics) {
+        const auto runs = [&](bool enabled, bool asked, std::string_view option, std::string_view obstacle, bool automatic = false) {
+          if (!enabled || !placed.graph || !placed.parasitics) {
             obstacle = "this run does not size the placement";
           }
           if (asked && !automatic && !late_gate_blocked && !obstacle.empty()) {
@@ -16523,7 +16567,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           return asked && !late_gate_blocked && obstacle.empty();
         };
-        if (runs(!limits_before_clock && limit_margin.has_value(), "meet_limits",
+        if (runs(sizes_placement(), !limits_before_clock && limit_margin.has_value(), "meet_limits",
                  placed.cells_legal ? "every cell has its sites already, with none for a wider one" : "", !synth_given(opts, "place.meet_limits"))) {
           resize_in_place("meet_limits", [&](livehd::Placed_sizing setup) {
             return livehd::meet_placed_limits(placed, *finalized.timing, place_options, evaluate, std::move(setup));
@@ -16532,11 +16576,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Every strength so far was chosen before the clock tree or for one new buffer.
         const std::string_view unrouted
             = place_options.buffers_after_gr && placed.stable_global_route ? "" : "it needs a global route with the data buffers after it";
-        runs(place_options.path_size_moves, "path_size.moves",
+        runs(can_size_paths(), place_options.path_size_moves, "path_size.moves",
              place_options.path_size_trials == 0u ? "synth.place.path_size makes no trials in this run"
              : placed.cells_legal                 ? "every cell has its sites already"
                                                   : unrouted);
-        if (runs(place_options.path_size_trials != 0u, "path_size", unrouted, !place_options.path_size_trials)) {
+        if (runs(can_size_paths(), place_options.path_size_trials != 0u, "path_size", unrouted, !place_options.path_size_trials)) {
           Phase_timer path_phase(res, "global_router.path_size");
           const auto delivered = evaluate(placed);
           auto sized = livehd::placement::size_worst_paths(placed, place_options, delivered, evaluate, route_check());
@@ -16554,7 +16598,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             deliver();
           }
         }
-        if (runs(recovery_margin.has_value(), "recover_area", "", !synth_given(opts, "place.recover_area"))) {
+        if (runs(sizes_placement(), recovery_margin.has_value(), "recover_area", "", !synth_given(opts, "place.recover_area"))) {
           resize_in_place("recover_area", [&](livehd::Placed_sizing setup) {
             return livehd::recover_placed_area(placed, *finalized.timing, place_options, evaluate, std::move(setup), *recovery_margin, recover_at_target);
           });
@@ -17526,6 +17570,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::optional<livehd::rcx::Snapshot> extracted;
         std::optional<livehd::rcx::Access> routed_access;
         const auto extraction_jobs = livehd::Job_manager::global().ceiling();
+        const bool disable_dr_coupling = truthy(synth_set(opts, "dr.debug_disable_coupling_capacitance", "false"));
         const auto extract_dr = [&](const livehd::physical::Floorplan& frame) {
           const auto& tech = place_options.technology().lef;
           auto model = livehd::placement::technology_route_rc(tech, place_options.liberty, place_options.tech_rc_file);
@@ -17544,6 +17589,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           extracted = livehd::rcx::detailed_route(frame, tech, stage_rc(), std::move(model), *routed_access, place_options.rcx_rules.get(), extraction_jobs);
+          if (disable_dr_coupling) {
+            extracted->drop_coupling();
+          }
           if (rcx_timing) {
             apply_rcx(*extracted, livehd::physical::Parasitics::Stage::detailed_route);
             keep_rc_text();
@@ -17610,6 +17658,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             std::optional<livehd::placement::Route_tracks> route_tracks;
             if (place_options.clock_coupling) {
               static_cast<livehd::placement::Wire_coupling&>(model) = *place_options.clock_coupling;
+              if (disable_dr_coupling && !rcx_timing) {
+                // The profile-only extractor has no explicit capacitor list.
+                // Preserve the ground term of each layer.
+                for (auto& [_, cap] : model.coupling_ff_um) {
+                  cap.second = 0;
+                }
+              }
               route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
             }
             const auto extract_routed_rc = [&] {
@@ -17736,7 +17791,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // profile's tracks) is rescaled per net by the switching windows of each coupled pair (pass/timing/si.hpp) in
             // this and every later evaluation (post-route sizing, hold repair). 0: off; 1 by default since 2026-12-11 (owner:
             // worse but more realistic).
-            const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10);
+            if (disable_dr_coupling) {
+              route_si_couplings.reset();
+            }
+            const auto si_rounds = disable_dr_coupling ? 0L : std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10);
             const auto extract_si = [&] {
               const auto si_start = std::chrono::steady_clock::now();
               if (extracted) {
@@ -17912,7 +17970,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (rcx_timing && build_pcrs_clock) {
               trial_rcx = [&](const livehd::physical::Floorplan& frame, livehd::physical::Parasitics& rc, const std::set<std::string>& changed) {
                 auto saved_access = livehd::rcx::take_changed_access(*routed_access, changed);
-                const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model, *routed_access, place_options.rcx_rules.get(), extraction_jobs);
+                auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model, *routed_access, place_options.rcx_rules.get(), extraction_jobs);
+                if (disable_dr_coupling) {
+                  snapshot.drop_coupling();
+                }
                 livehd::placement::Trial_rcx_result trial;
                 const auto expected_nets = rc.nets.size();
                 trial.comparable = snapshot.apply(rc, livehd::physical::Parasitics::Stage::detailed_route, extracted ? &*extracted : nullptr, &trial.conflicts);

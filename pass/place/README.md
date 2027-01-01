@@ -1114,6 +1114,13 @@ incident coupling once. Fast timing can then adjust that charge using the
 switching windows. The detailed SPEF keeps explicit two-node capacitors.
 Set `synth.timing=false` to request the files without the signoff report.
 
+For debugging, `synth.dr.debug_disable_coupling_capacitance=true` drops
+mutual capacitors between signal nets from detailed-route timing, repair
+trials and SPEF. The default is false. To compare identical routed metal,
+run `rcx_def` a second time with `--debug-disable-coupling-capacitance`
+before the DEF argument. Both extractions retain shielding, ground
+capacitance, supply interactions and resistance.
+
 During hold repair, a wire crossing an existing metal loop can change the
 loop's ground capacitance even when the two wires have no mutual capacitor.
 For each loop, extraction records nearby signals at the ends of its wire

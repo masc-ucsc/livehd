@@ -4002,6 +4002,10 @@ sh_test(
     name = "lhd_placed_sizing_smoke",
     size = "small",
     srcs = ["lhd_placed_sizing_smoke.py"],
+    args = select({
+        "//:without_abc": ["bsyn"],
+        "//conditions:default": ["abc"],
+    }),
     data = [
         "//tech/lhdfake2n:base",
         "//lhd",
@@ -4035,6 +4039,16 @@ sh_test(
     name = "lhd_placed_sizing_room_smoke",
     size = "small",
     srcs = ["lhd_placed_sizing_room_smoke.py"],
+    data = [
+        "//tech/lhdfake2n:sized",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "lhd_route_pin_capacity_smoke",
+    size = "small",
+    srcs = ["lhd_route_pin_capacity_smoke.py"],
     data = [
         "//tech/lhdfake2n:sized",
         "//lhd",

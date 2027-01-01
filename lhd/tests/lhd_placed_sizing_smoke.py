@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 root = Path(os.environ["TEST_TMPDIR"]) / "placed_sizing"
 root.mkdir()
@@ -231,6 +232,16 @@ def skipped():
     assert len(messages) == 1 and "path_size" in messages[0], messages
 
 
+def explicit_paths():
+    # The physical timer can size a placed path independently of which mapper made it.
+    mapper = sys.argv[1] if len(sys.argv) > 1 else "bsyn"
+    recipe, _, _ = synth("explicit_paths", *placement, f"synth.mapper={mapper}", "synth.place.path_size=20",
+                         "synth.route=true", until="global_router")
+    assert any(step.startswith("global_router.path_size.proposed=") for step in recipe), recipe
+    report = json.loads((root / "explicit_paths/synth/place/path_size.json").read_text())
+    assert 0 <= report["trials"] <= 20, report
+
+
 def not_asked():
     messages = warned("not_asked")
     assert not messages, messages
@@ -245,7 +256,7 @@ def refused():
 
 
 with ThreadPoolExecutor() as pool:
-    for case in [pool.submit(f) for f in (slow_ports, skipped, not_asked, refused)]:
+    for case in [pool.submit(f) for f in (slow_ports, skipped, explicit_paths, not_asked, refused)]:
         case.result()
 
 print("ok")

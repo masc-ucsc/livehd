@@ -83,7 +83,7 @@ constexpr std::string_view kCount = "the count needs a new named word, which the
 constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 101> kExcluded = {
+constexpr std::array<Excluded_rule, 102> kExcluded = {
     {
      {"or_factor_common", kAlt},
      {"or_consensus", kAlt},
@@ -110,6 +110,7 @@ constexpr std::array<Excluded_rule, 101> kExcluded = {
      {"div_mulshift8", kAlt},
      {"div_pow2_trunc", kAlt},
      {"eq_masked_diff_zero", kAlt},
+     {"eq_product_zero", kAlt},
      {"masked_wrap_difference", kAlt},
      {"eq_mask_enable_zero", kAlt},
      {"eq_mux_enable_zero", kAlt},

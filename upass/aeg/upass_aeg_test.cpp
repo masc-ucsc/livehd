@@ -257,7 +257,7 @@ TEST(TreeAegRules, AllowAndExcludePartitionTheRegistry) {
   }
   EXPECT_EQ(listed.size(), reg.size());
   EXPECT_EQ(upass::aeg::allowed_rules().size(), 56U);
-  EXPECT_EQ(upass::aeg::excluded_rules().size(), 101U);
+  EXPECT_EQ(upass::aeg::excluded_rules().size(), 102U);
 }
 
 // ── b. prescan ───────────────────────────────────────────────────────────────

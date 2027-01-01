@@ -117,6 +117,46 @@ TEST(RouteTech, ConnectedStackKeepsUpperTerminalAccessAboveEightRoutedLayers) {
   EXPECT_EQ(derive_tech_stack(tech, 1000, tracks, true, "M2:M7").signal_end, 6);
 }
 
+TEST(RouteTech, RowPinAccessChecksTheWholeSignalAgainstTheSiteFootprint) {
+  auto tech = staggered_like();
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  master.origin_x = .10;
+  auto& pin = master.pins["Y"];
+  pin.shapes = {
+      {"M5", {-.1, .20, .28, .40}}
+  };
+  livehd::routing::Row_pin_access access(tech, {});
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+  // Another legal landing cannot remove the metal outside the row.
+  pin.shapes.push_back({
+      "M5", {.35, .75, .50, 1.10}
+  });
+  EXPECT_NE(access.refusal(master, {{"Y"}}).find("footprint"), std::string::npos);
+  pin.shapes.back().rect = {.80, .75, .95, .95};
+  EXPECT_FALSE(access.allows(master, {"Y"}));
+  pin.shapes.back().rect = {.80, .75, .90, .95};
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+}
+
+TEST(RouteTech, AutomaticRowMasterNeedsAPortWithinTheTrackPitch) {
+  auto tech = staggered_like();
+  auto& layer = tech.layers.at("M5");
+  layer.pitch_x = layer.pitch_y = 1.2;
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  auto& pin = master.pins["Y"];
+  pin.shapes = {
+      {"M5", {.1, .2, .4, .4}}
+  };
+  livehd::routing::Row_pin_access access(tech, {});
+  EXPECT_NE(access.refusal(master, {{"Y"}}).find("pitch"), std::string::npos);
+  master.width = master.height = 1.2;
+  EXPECT_TRUE(access.allows(master, {"Y"}));
+}
+
 TEST(RouteTech, RowPinAccessUsesReachableMetalAndEachRequiredPort) {
   auto tech = staggered_like();
   livehd::physical::Macro master;

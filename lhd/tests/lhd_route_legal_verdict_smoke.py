@@ -223,7 +223,7 @@ if group not in ('detail', 'all'):
 # repairs that do not cut other nets.
 source.write_text(source.read_text().replace(
     'y <= ra + rb;', 'y <= (ra & {rb[3:0], rb[7:4]}) + (rb | {ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6], ra[7]});'))
-feedback = ['--set', 'synth.place.core_margin_tracks=3', '--set', 'synth.place.legroute.real_share=0.95', '--set', 'synth.place.gp_seed=2',
+feedback = ['--set', 'synth.place.core_margin_tracks=3', '--set', 'synth.place.legroute.real_share=0.95', '--set', 'synth.place.gp_seed=1',
             '--set', 'synth.place.area_search.start=0.79', '--set', 'synth.place.area_search.min=0.05',
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',
             '--set', 'synth.dr.gcell_repair=false', '--set', 'synth.dr.retry_frac=0',

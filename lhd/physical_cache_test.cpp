@@ -44,6 +44,56 @@ protected:
   }
 };
 
+TEST_F(PhysicalCache, CoreSearchRestoresOneCompleteRoutedAttempt) {
+  const std::vector<std::string> outputs
+      = {(root / "synth/route/routed.def").string(), (root / "export/layout.def").string(), (root / "place_calibration.json").string(),
+         (root / "place_lessons.json").string(),     (root / "synth/timing.json").string(), (root / "export").string(),
+         (root / "rtl").string()};
+  const auto saved = {"synth/net/graph",         "synth/place/out.def", "synth/route/routed.def",     "synth/timing.json",
+                      "steps/route/entry/index", "export/layout.def",   "export/library.txt",         "export/graph_1/body.bin",
+                      "rtl/top.v",               "rtl/top.v.map",       "physical_cache/manifest.json", "synth/qor.json.bsyn.json"};
+  // One word, so the content check below reads it back like the other files.
+  const std::string rtl_manifest = R"({"units":[{"name":"top","file":"top.v"}]})";
+  write("rtl/manifest.json", rtl_manifest);
+  const auto retained = {"place_calibration.json", "place_lessons.json", "export/other.txt", "synth/other.txt"};
+  for (auto path : saved) {
+    write(path, "selected");
+  }
+  for (auto path : retained) {
+    write(path, "first");
+  }
+  {
+    Routed_trial trial(root);
+    trial.save(true, outputs);
+    for (auto path : saved) {
+      write(path, "rejected");
+    }
+    write("rtl/manifest.json", "rejected");
+    write("synth/route/stale", "rejected");
+    for (auto path : retained) {
+      write(path, "both");
+    }
+    trial.restore();
+  }
+  for (auto path : saved) {
+    std::string content;
+    std::ifstream(root / path) >> content;
+    EXPECT_EQ(content, "selected") << path;
+  }
+  std::string manifest;
+  std::ifstream(root / "rtl/manifest.json") >> manifest;
+  EXPECT_EQ(manifest, rtl_manifest);
+  EXPECT_FALSE(fs::exists(root / "synth/route/stale"));
+  for (auto path : retained) {
+    std::string history;
+    std::ifstream(root / path) >> history;
+    EXPECT_EQ(history, "both") << path;
+  }
+  for (const auto& entry : fs::directory_iterator(root)) {
+    EXPECT_FALSE(entry.path().filename().string().starts_with(".routed."));
+  }
+}
+
 TEST_F(PhysicalCache, RestoresMeasuredCoverOnlyOnAValidatedHit) {
   const auto record = root / "mapper/physical_record.json";
   write(record, "measured");

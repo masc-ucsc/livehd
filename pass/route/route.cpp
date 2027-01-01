@@ -267,7 +267,7 @@ struct Cand {
   int cut = -1;     // cut layer of the via at (x, y) that joins the pin to this state; 0 with v1
   // A pin with one track to land on, between pins in the same position, cannot always go up from that track. With a
   // jog the via stays on the pin's track and a short piece of first-layer metal across the tracks takes the net to
-  // the next one, where the state is: track t is the via's track plus `jog` (+1 or -1).
+  // the exit track, where the state is: track t is the via's track plus `jog`.
   int jog = 0;
 };
 struct Pin {
@@ -277,7 +277,7 @@ struct Pin {
   int cx = 0, cy = 0;
   std::vector<Cand> cands;
   int used = -1;  // chosen candidate once connected
-  bool conn = false, extra_access = false;
+  bool conn = false, extra_access = false, crowded = false;
 };
 struct Via_rec {
   int cl, x, y;
@@ -364,7 +364,7 @@ struct Router {
   int pin_step = 18;               // spacing of the positions a pin via may take along the first layer
   int esc_min0 = 0, esc_min1 = 0;  // shortest reserved piece on the first two layers (it carries a via pad)
   bool any_bump = false;           // some layer's via pads are wider than its wire
-  bool esc_pad_only = false;       // a reserved pin holds its landing pad, not a way up
+  bool esc_pad_only = false;       // landing pads suffice except where nearby pins compete for access
   bool pin_one_track = false;      // the pin shapes run along the first layer: one landing track a pin
   bool esc_trace = false;          // explain why a cell's pins found no joint way up
   int esc_win = 108;               // reach along the first layer of a pin's reserved way up
@@ -1066,12 +1066,24 @@ struct Router {
     const auto& r = CL[0].upper_pad;
     return int(L[0].horiz ? std::max(-r.xl, r.xh) : std::max(-r.yl, r.yh));
   }
+  bool jog_notch(const Cand& c, int cut, int x, int y) const {
+    if (!c.jog || cut != 1 || !L[0].bump) {
+      return false;
+    }
+    const auto a = jog_bar(c, 0), b = pad_rect(cut, 0, x, y, 0);
+    const int64_t dx = std::max({0, a.xl - b.xh, b.xl - a.xh}), dy = std::max({0, a.yl - b.yh, b.yl - a.yh});
+    return (dx || dy) && dx * dx + dy * dy < int64_t(L[0].spacing) * L[0].spacing;
+  }
   bool jog_ok(int ni, const Cand& c) const {
     // The pad is shorter than a wire end past a via: free_range() keeps the latter's distance.
-    int fl, fh;
-    const int at = L[0].horiz ? c.x : c.y, slack = L[0].ext - jog_pad_half();
-    free_range(0, c.t - c.jog, ni, at, fl, fh);
-    return at >= fl - slack && at <= fh + slack && rect_clear(0, jog_bar(c, ni), ni);
+    const int at = L[0].horiz ? c.x : c.y;
+    const auto clear = [&](int t, int half) {
+      int fl, fh;
+      free_range(0, t, ni, at, fl, fh);
+      const int slack = L[0].ext - half;
+      return at >= fl - slack && at <= fh + slack;
+    };
+    return clear(c.t - c.jog, jog_pad_half()) && (std::abs(c.jog) < 2 || clear(c.t - c.jog / 2, L[0].w / 2)) && rect_clear(0, jog_bar(c, ni), ni);
   }
   // Metal of `net` on routed layer l that is not a wire on a track (a via pad, a jog): does it keep its distance?
   bool rect_clear(int l, const Cut& p, int net) const {
@@ -1649,8 +1661,10 @@ struct Router {
               continue;
             }
             for (const auto& o : it->second) {
-              if (o.net < 0 || o.net == net || skipped(o.net)) {
-                continue;  // cell, rail and fixed metal: the sites keep cells apart; its own net may touch it
+              // The clock routed in an earlier stage arrives as frame
+              // metal. Its via pads need the same clearance as live vias.
+              if (!is_wire(o.net) || o.net == net || skipped(o.net)) {
+                continue;
               }
               const int64_t dx = std::max({0, o.xl - xh, xl - o.xh}), dy = std::max({0, o.yl - yh, yl - o.yh});
               const int64_t s = wide_spacing(ly, std::min({phi - plo, as_wide, o.width()}));
@@ -2723,6 +2737,13 @@ struct Router {
       plan_rows();
     }
     stat["pin_footprint_cells"] = int64_t(roomy.size());
+    // The clock pass freezes its endpoints for the signal pass. A row
+    // plan that stranded one behind narrower data cells gets one more
+    // packing attempt before any clock metal is committed.
+    if (opt.clock_stage && stat["plan_cells_left_out"] > 0) {
+      stat.erase("plan_cells_without_row");
+      plan_rows(true);
+    }
     anim_header();  // before any cell takes its site, so the log shows the legalization
     // A cell with metal of its own above M1 cannot take a site under wires that are already there, so these take
     // their sites now, before anything is routed. Without a route only the drivers of the clock come first (seat_all).
@@ -2830,6 +2851,18 @@ struct Router {
     int64_t keeps_dropped = 0, merged_foreign = 0;
     for (int ni : adopted) {
       auto& net = nets[ni];
+      const auto hold = [&](int l, int t, int lo, int hi) {
+        const int reach = L[l].e2e;
+        auto& T = L[l].tr[t].s;  // a keep-out is advice for routes still to come: the wire takes its place
+        const auto near = std::lower_bound(T.begin(), T.end(), lo - reach, [](const Seg& sg, int v) { return sg.hi < v; });
+        const auto past = std::find_if(near, T.end(), [&](const Seg& sg) { return sg.lo > hi + reach; });
+        const auto left = std::remove_if(near, past, [](const Seg& sg) { return is_keep(sg.net); });
+        keeps_dropped += past - left;
+        merged_foreign += std::count_if(near, left, [&](const Seg& sg) { return sg.net != ni && sg.hi >= lo && sg.lo <= hi; });
+        T.erase(left, past);
+        block(l, t, lo, hi, ni);
+        tracks_for(ni, l).insert(t);
+      };
       for (const auto& w : fp.nets[ni].wires) {
         for (const auto& p : w.paths) {
           int l = layer_of(p.layer), x = 0, y = 0, ext = 0;
@@ -2846,15 +2879,7 @@ struct Router {
                 const int a0 = ly.horiz ? x : y, a1 = ly.horiz ? nx : ny;
                 if (t >= 0) {
                   const int lo = std::min(a0, a1) - (a0 <= a1 ? ext : next), hi = std::max(a0, a1) + (a0 <= a1 ? next : ext);
-                  auto& T = L[l].tr[t].s;  // a keep-out is advice for routes still to come: the wire takes its place
-                  const auto near = std::lower_bound(T.begin(), T.end(), lo - ly.e2e, [](const Seg& sg, int v) { return sg.hi < v; });
-                  const auto past = std::find_if(near, T.end(), [&](const Seg& sg) { return sg.lo > hi + ly.e2e; });
-                  const auto left = std::remove_if(near, past, [](const Seg& sg) { return is_keep(sg.net); });
-                  keeps_dropped += past - left;
-                  merged_foreign += std::count_if(near, left, [&](const Seg& sg) { return sg.net != ni && sg.hi >= lo && sg.lo <= hi; });
-                  T.erase(left, past);
-                  block(l, t, lo, hi, ni);
-                  tracks_for(ni, l).insert(t);
+                  hold(l, t, lo, hi);
                   ++stat["adopt_wires"];
                 } else if (l == 0 && (ly.horiz ? nx == x : ny == y) && ext == L[0].w / 2 && next == L[0].w / 2) {
                   // a pin jog (Cand::jog, written by write_def half a width past both centre lines): the net's bar
@@ -2863,6 +2888,12 @@ struct Router {
                   pad_metal(0, bar, true);
                   net.bars.push_back(bar);
                   ++stat["adopt_bars"];
+                  // A jog of two tracks has no wire on the one between: hold the crossing, as commit does.
+                  const int at = ly.horiz ? x : y, from = std::min(ly.horiz ? y : x, ly.horiz ? ny : nx),
+                            to = std::max(ly.horiz ? y : x, ly.horiz ? ny : nx);
+                  for (auto tc = std::upper_bound(ly.tc.begin(), ly.tc.end(), from); tc != ly.tc.end() && *tc < to; ++tc) {
+                    hold(l, int(tc - ly.tc.begin()), at - hw, at + hw);
+                  }
                 } else {
                   const int hw = ly.w / 2;
                   ph::Rect r;
@@ -4410,7 +4441,7 @@ struct Router {
   // two placed cells always fit. This is fixed-order row legalization with the positions left open: a cell picks its
   // site when a net first needs it, and the cells that come later keep their room.
   std::vector<int> abacus_x;  // plan_rows: each floating cell's Abacus position in its segment (INT32_MIN: none)
-  void plan_rows() {
+  void plan_rows(bool clocks_first = false) {
     struct Row_segment {
       int lo, hi, load = 0;
       std::vector<int> cells;
@@ -4470,6 +4501,13 @@ struct Router {
         return d;
       };
       std::stable_sort(todo.begin(), todo.end(), [&](int a, int b) { return off(a) < off(b); });
+    }
+    if (clocks_first) {
+      const auto priority = [&](int c) {
+        const auto& cell = cinfo[c];
+        return std::pair{cell.clock_sink || !cell.movable, cell.w};
+      };
+      std::stable_sort(todo.begin(), todo.end(), [&](int a, int b) { return priority(a) > priority(b); });
     }
     for (int round = 0; round < 60 && !todo.empty(); ++round) {
       std::set<int> dirty;
@@ -5970,7 +6008,10 @@ struct Router {
   }
   bool cand_usable(int ni, const Cand& cd) const { return cand_ok(ni, cd) && (!cd.v1 || pad_escapes(ni, cd)); }
   // Use LEF pin geometry to identify nearby signal columns competing for the same escape tracks.
-  bool is_shared_track_cell(int c) const {
+  // An interior pad with one landing track can be trapped by either
+  // neighbor, particularly on broadcasts that must reach many such pins.
+  std::vector<unsigned> interior_pins;
+  bool is_shared_track_cell(int c) {
     // A two-pin cell still needs enough landing choices for each pin.
     if (off_rows(c) || gap_width.contains(c) || (cinfo[c].pins.size() < 3 && !esc_pad_only && !pin_one_track)) {
       return false;
@@ -5990,6 +6031,7 @@ struct Router {
     struct Pin_col {
       int cx;
       std::vector<int> tracks;
+      int net, pin;
     };
     std::vector<Pin_col> cols;
     const auto& m2 = L[0];
@@ -6019,7 +6061,7 @@ struct Router {
       if (upper || rs.empty()) {
         continue;
       }
-      Pin_col pc{int((hull.xl + hull.xh) / 2), {}};
+      Pin_col pc{int((hull.xl + hull.xh) / 2), {}, ni, pi};
       auto t0 = std::lower_bound(m2.tc.begin(), m2.tc.end(), int(hull.yl));
       for (; t0 != m2.tc.end() && *t0 <= hull.yh; ++t0) {
         for (const auto& r : rs) {
@@ -6050,13 +6092,45 @@ struct Router {
         cols.push_back(std::move(pc));
       }
     }
-    if (scarce) {
-      return true;
-    }
-    if (cols.size() < 3) {
-      return false;
+    if (cols.size() < 3 || (scarce && !esc_pad_only)) {
+      return scarce;
     }
     std::sort(cols.begin(), cols.end(), [](const Pin_col& a, const Pin_col& b) { return a.cx < b.cx; });
+    if (scarce) {
+      // A free pad does not imply there is space for the extension
+      // to the next via. Look for an independent net on each side
+      // within a landing, an end spacing and one upper pitch.
+      const int reach = jog_pad_half() + m2.ext + m2.e2e + L[1].pitch;
+      for (const auto& p : cols) {
+        if (p.tracks.size() > 2) {
+          continue;
+        }
+        bool left = false, right = false;
+        for (const auto& other : cols) {
+          if (p.net == other.net || other.tracks.size() > 2 || std::abs(p.cx - other.cx) >= reach) {
+            continue;
+          }
+          if (std::ranges::any_of(p.tracks, [&](int t) { return std::ranges::contains(other.tracks, t); })) {
+            left |= other.cx < p.cx;
+            right |= other.cx > p.cx;
+          }
+        }
+        if (left || right) {
+          if (interior_pins.empty()) {
+            interior_pins.resize(nets.size());
+          }
+          if (left && right) {
+            ++interior_pins[p.net];
+          }
+          auto& pin = nets[p.net].pins[p.pin];
+          pin.crowded = true;
+          if (!pin.cands.empty()) {
+            pin_access(pin, pin.lef);
+          }
+        }
+      }
+      return true;
+    }
     const int tight_dx = 2 * L[1].pitch;
     for (size_t i = 0; i < cols.size(); ++i) {
       std::set<int> trs(cols[i].tracks.begin(), cols[i].tracks.end());
@@ -6081,6 +6155,7 @@ struct Router {
     int t2 = 0, lo2 = 0, hi2 = 0;
     int x1 = 0, y2 = 0;
     int t3 = -1, x3 = 0, lo3 = 0, hi3 = 0;
+    int jog_track = -1, jog_stop = 0;
   };
   struct Esc_active {
     std::vector<std::pair<int, int>> tracks;
@@ -6104,6 +6179,24 @@ struct Router {
     esc_keeps[ni].tracks.clear();
     esc_keeps[ni].cuts.clear();
   }
+  int escape_y(const Esc_item& e) const { return e.jog_track >= 0 ? L[0].tc[e.jog_track] : e.y2; }
+  // Hold space to leave an interior landing. The end and the pad are on
+  // different tracks. Neither alone guarantees room for a usable jog.
+  struct Undo;
+  bool keep_landing(const Esc_item& e, int owner, Undo& undo) {
+    if (!place(0, e.t2, e.lo2, e.hi2, owner, undo, esc_min0)) {
+      return false;
+    }
+    if (e.jog_track >= 0) {
+      const int lo = std::min(e.x1, e.jog_stop) - L[0].ext;
+      const int hi = std::max(e.x1, e.jog_stop) + L[0].ext;
+      const int mid = (e.t2 + e.jog_track) / 2, half = L[0].w / 2;
+      if (!place(0, mid, e.x1 - half, e.x1 + half, owner, undo, 2 * half) || !place(0, e.jog_track, lo, hi, owner, undo, L[0].minlen_up)) {
+        return false;
+      }
+    }
+    return e.t3 < 0 || place(1, e.t3, e.lo3, e.hi3, owner, undo, esc_min1);
+  }
   void restore_esc_keeps(int ni) {
     if (ni < 0 || size_t(ni) >= esc_saved.size() || nets[ni].routed || nets[ni].skip) {
       return;
@@ -6114,24 +6207,24 @@ struct Router {
       if (e.c < 0 || int(fp.components[e.c].place.x) != e.cell_x || int(fp.components[e.c].place.y) != e.cell_y) {
         continue;
       }
-      if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), ni) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), ni))) {
+      if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), ni) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), ni))) {
         continue;
       }
       Undo u;
-      bool ok = place(0, e.t2, e.lo2, e.hi2, owner, u, esc_min0);
-      if (ok && e.t3 >= 0) {
-        ok = place(1, e.t3, e.lo3, e.hi3, owner, u, esc_min1);
-      }
-      if (!ok) {
+      if (!keep_landing(e, owner, u)) {
         restore(u);
         continue;
       }
       add_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
       esc_keeps[ni].cuts.push_back({0, f0x(e.x1, e.y2), f0y(e.x1, e.y2)});
       esc_keeps[ni].tracks.emplace_back(0, e.t2);
+      if (e.jog_track >= 0) {
+        esc_keeps[ni].tracks.emplace_back(0, e.jog_track);
+        esc_keeps[ni].tracks.emplace_back(0, (e.jog_track + e.t2) / 2);
+      }
       if (e.t3 >= 0) {
-        add_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
-        esc_keeps[ni].cuts.push_back({1, f0x(e.x3, e.y2), f0y(e.x3, e.y2)});
+        add_cut(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), owner);
+        esc_keeps[ni].cuts.push_back({1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e))});
         esc_keeps[ni].tracks.emplace_back(1, e.t3);
       }
     }
@@ -6163,6 +6256,8 @@ struct Router {
     const auto& net = nets[ni];
     const auto& m2 = L[0];
     const auto& m3 = L[1];
+    // Index the upper cuts once on a broadcast, in routing order for ties.
+    std::optional<std::unordered_map<int, std::vector<int>>> risers;
     for (size_t pi = 0; pi < net.pins.size(); ++pi) {
       const auto& p = net.pins[pi];
       if (p.comp < 0 || !cinfo[p.comp].reserved || p.used < 0 || size_t(p.used) >= p.cands.size() || !p.cands[p.used].v1
@@ -6177,6 +6272,38 @@ struct Router {
         sv.erase(std::remove_if(sv.begin(), sv.end(), [&](const Esc_item& e) { return e.c == p.comp && e.pin == int(pi); }), sv.end());
         sv.push_back({p.comp, int(pi), int(fp.components[p.comp].place.x), int(fp.components[p.comp].place.y), cd.t - cd.jog, cx - half, cx + half, cx, cy, -1,
                       0, 0, 0});
+        if (p.crowded && (std::abs(cd.jog) == 2 || cd.jog == 0)) {
+          auto& saved = sv.back();
+          saved.jog_track = cd.jog ? cd.t : -1;
+          saved.jog_stop = m2.stops[cd.s];
+          const int y3 = m2.tc[cd.t];
+          if (!risers) {
+            risers.emplace();
+            for (const auto& v : net.vias) {
+              if (v.cl == 1) {
+                (*risers)[f0y(v.x, v.y)].push_back(f0x(v.x, v.y));
+              }
+            }
+          }
+          for (const int x3 : (*risers)[y3]) {
+            if (std::abs(x3 - cx) > m3.pitch || (saved.t3 >= 0 && std::abs(x3 - cx) >= std::abs(saved.x3 - cx))) {
+              continue;
+            }
+            const int t3 = find(m3.tc, x3);
+            if (t3 < 0) {
+              continue;
+            }
+            saved.jog_stop = x3;
+            if (!cd.jog) {
+              saved.lo2 = std::min(x3, cx) - m2.ext;
+              saved.hi2 = std::max(x3, cx) + m2.ext;
+            }
+            saved.t3 = t3;
+            saved.x3 = x3;
+            saved.lo3 = y3 - m3.ext;
+            saved.hi3 = y3 + m3.ext;
+          }
+        }
         continue;
       }
       const Seg* sg2 = nullptr;
@@ -6264,13 +6391,45 @@ struct Router {
       };
       std::vector<Scored> scored;
       for (const auto& cd : cands) {
-        if (cd.L != 0 || !cd.v1 || cd.jog != 0) {
+        const bool crowded = commit_keeps && nets[n2].pins[pi].crowded;
+        if (cd.L != 0 || !cd.v1 || (cd.jog != 0 && (!crowded || std::abs(cd.jog) != 2))) {
           continue;
         }
         const int cx = f0x(cd.x, cd.y), cy = f0y(cd.x, cd.y);  // the first layer's frame
         if (esc_pad_only) {
           const int half = jog_pad_half();
           int fl, fh;
+          if (crowded && cand_ok(n2, cd) && m2.tk_up[cd.t] >= 0) {
+            // A search stop is not necessarily a crossing with the next
+            // layer. Reserve a real riser on either side of the contact.
+            const int y3 = m2.tc[cd.t];
+            auto high = std::lower_bound(m3.tc.begin(), m3.tc.end(), cx);
+            for (auto it : {high, high == m3.tc.begin() ? m3.tc.end() : std::prev(high)}) {
+              if (it == m3.tc.end()) {
+                continue;
+              }
+              const int x3 = *it, t3 = int(it - m3.tc.begin());
+              if (jog_notch(cd, 1, f0x(x3, y3), f0y(x3, y3)) || pads_notch(0, cd.x, cd.y, 1, f0x(x3, y3), f0y(x3, y3))
+                  || !cut_ok(1, f0x(x3, y3), f0y(x3, y3), n2) || !free_range(1, t3, n2, y3, fl, fh) || fh - fl + 2 * m3.ext < esc_min1) {
+                continue;
+              }
+              if (std::ranges::any_of(
+                      scored, [&](const Scored& s) { return s.item.x1 == cx && s.item.t3 == t3 && escape_y(s.item) == y3 && s.item.t2 == cd.t - cd.jog; })) {
+                continue;
+              }
+              const int lo = cd.jog ? cx - half : std::min(cx, x3) - m2.ext;
+              const int hi = cd.jog ? cx + half : std::max(cx, x3) + m2.ext;
+              const int reach = has_m4 ? L[2].pitch : 0;
+              scored.push_back({
+                  std::abs(cx - x3) + (cd.jog ? m2.pitch : 0),
+                  {c, pi, cell_x, cell_y, cd.t - cd.jog, lo, hi, cx, cy, t3, x3, std::max(fl, y3 - reach) - m3.ext, std::min(fh, y3 + reach) + m3.ext,
+                                                            cd.jog ? cd.t : -1, x3}
+              });
+            }
+          }
+          if (cd.jog != 0) {
+            continue;
+          }
           free_range(0, cd.t, n2, cx, fl, fh);
           const bool room = cx >= fl - m2.ext + half && cx <= fh + m2.ext - half;
           if (!room || !cut_ok(0, cd.x, cd.y, n2)) {
@@ -6281,7 +6440,8 @@ struct Router {
           }
           if (std::none_of(scored.begin(), scored.end(), [&](const Scored& s) { return s.item.x1 == cx && s.item.t2 == cd.t && s.item.t3 < 0; })) {
             scored.push_back({
-                std::abs(cx - m2.stops[cd.s]), {c, pi, cell_x, cell_y, cd.t, cx - half, cx + half, cx, cy, -1, 0, 0, 0}
+                std::abs(cx - m2.stops[cd.s]) + (crowded ? 2 * m3.pitch + m2.pitch : 0),
+                {c, pi, cell_x, cell_y, cd.t, cx - half, cx + half, cx, cy, -1, 0, 0, 0}
             });
           }
           continue;
@@ -6358,6 +6518,12 @@ struct Router {
       }
       std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.cost < b.cost; });
       if (scored.size() > 14) {
+        if (esc_pad_only && scored[13].item.t3 >= 0) {
+          auto pad = std::find_if(scored.begin() + 14, scored.end(), [](const auto& s) { return s.item.t3 < 0; });
+          if (pad != scored.end()) {
+            scored[13] = *pad;
+          }
+        }
         scored.resize(14);
       }
       options[order_i].reserve(scored.size());
@@ -6370,6 +6536,7 @@ struct Router {
     std::vector<int> pick(idx.size(), -1);
     std::vector<Undo> undo(idx.size());
     int nodes = 0;
+    bool require_exit = esc_pad_only && commit_keeps && std::ranges::any_of(options, [](const auto& o) { return !o.empty() && o.front().t3 >= 0; });
     const std::function<bool(size_t)> dfs = [&](size_t depth) {
       if (depth == idx.size()) {
         return true;
@@ -6378,16 +6545,19 @@ struct Router {
       const int owner = pin_keep_of(n2);
       for (size_t k = 0; k < (*use)[depth].size() && nodes < 3000; ++k) {
         const auto& e = (*use)[depth][k];
+        if (require_exit && e.t3 < 0 && (*use)[depth].front().t3 >= 0) {
+          continue;
+        }
         ++nodes;
-        if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), n2) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), n2))) {
+        if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), n2) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), n2))) {
           continue;
         }
         undo[depth] = Undo{};
         add_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
         if (e.t3 >= 0) {
-          add_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
+          add_cut(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), owner);
         }
-        if (place(0, e.t2, e.lo2, e.hi2, owner, undo[depth], esc_min0) && (e.t3 < 0 || place(1, e.t3, e.lo3, e.hi3, owner, undo[depth], esc_min1))) {
+        if (keep_landing(e, owner, undo[depth])) {
           pick[depth] = int(k);
           if (dfs(depth + 1)) {
             return true;
@@ -6395,7 +6565,7 @@ struct Router {
         }
         restore(undo[depth]);
         if (e.t3 >= 0) {
-          del_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
+          del_cut(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), owner);
         }
         del_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
       }
@@ -6403,6 +6573,12 @@ struct Router {
     };
 
     bool ok = dfs(0);
+    if (!ok && require_exit) {
+      ++stat["escape_pad_fallbacks"];
+      require_exit = false;
+      nodes = 0;
+      ok = dfs(0);
+    }
     if (!ok && esc_trace) {
       std::cerr << "  no joint assignment for " << idx.size() << " pins after " << nodes << " nodes\n";
     }
@@ -6414,7 +6590,7 @@ struct Router {
           const auto& e = (*use)[depth][size_t(pick[depth])];
           restore(undo[depth]);
           if (e.t3 >= 0) {
-            del_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
+            del_cut(1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e)), owner);
           }
           del_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
         }
@@ -6426,10 +6602,16 @@ struct Router {
       const int n2 = pins_list[idx[depth]].first;
       const auto& e = (*use)[depth][size_t(pick[depth])];
       esc_keeps[n2].tracks.emplace_back(0, e.t2);
+      if (e.jog_track >= 0) {
+        esc_keeps[n2].tracks.emplace_back(0, e.jog_track);
+        esc_keeps[n2].tracks.emplace_back(0, (e.jog_track + e.t2) / 2);
+        ++stat["escape_jogs_reserved"];
+      }
       esc_keeps[n2].cuts.push_back({0, f0x(e.x1, e.y2), f0y(e.x1, e.y2)});
       if (e.t3 >= 0) {
+        ++stat["escape_risers_reserved"];
         esc_keeps[n2].tracks.emplace_back(1, e.t3);
-        esc_keeps[n2].cuts.push_back({1, f0x(e.x3, e.y2), f0y(e.x3, e.y2)});
+        esc_keeps[n2].cuts.push_back({1, f0x(e.x3, escape_y(e)), f0y(e.x3, escape_y(e))});
       }
       esc_saved[n2].push_back(e);
     }
@@ -6724,12 +6906,19 @@ struct Router {
           p.cands.push_back(cd);
           if (m2.bump > 0) {  // the same landing, leaving by the track above or below
             for (int jog : {1, -1}) {
-              if (adjacent(0, cd.t, cd.t + jog)) {
-                cd.jog = jog;
-                cd.t += jog;
-                jogged.push_back(cd);
-                cd.t -= jog;
-                cd.jog = 0;
+              if (!adjacent(0, cd.t, cd.t + jog)) {
+                continue;
+              }
+              auto exit = cd;
+              exit.jog = jog;
+              exit.t += jog;
+              jogged.push_back(exit);
+              // The pad above the adjacent track can still hit a
+              // neighboring pin. Try the next track on a blocked pin.
+              if (p.crowded && adjacent(0, exit.t, exit.t + jog)) {
+                exit.jog += jog;
+                exit.t += jog;
+                jogged.push_back(exit);
               }
             }
           }
@@ -6746,7 +6935,7 @@ struct Router {
       // each stop its nearest landing so both edges of a pin can escape.
       const auto distance = [&](const Cand& cd) { return std::abs(m2.stops[cd.s] - (h ? cd.x : cd.y)); };
       std::stable_sort(p.cands.begin(), p.cands.end(),
-                       [&](const Cand& a, const Cand& b) { return std::pair(a.jog != 0, distance(a)) < std::pair(b.jog != 0, distance(b)); });
+                       [&](const Cand& a, const Cand& b) { return std::pair(std::abs(a.jog), distance(a)) < std::pair(std::abs(b.jog), distance(b)); });
     }
   }
 
@@ -7042,7 +7231,7 @@ struct Router {
   bool goal_cut_clash(int64_t id) {
     const Cand* c = nullptr;
     for (const auto* g : goal_cands) {
-      if (sid(g->L, g->t, g->s) == (id & id_mask) && (!c || g->jog == 0 || c->jog != 0)) {
+      if (sid(g->L, g->t, g->s) == (id & id_mask) && (!c || std::abs(g->jog) < std::abs(c->jog))) {
         c = g;
       }
     }
@@ -7082,7 +7271,7 @@ struct Router {
           return true;
         }
       }
-      if (la != lb && pads_notch(c->cut, c->x, c->y, std::max(la, lb), xa, ya)) {
+      if (la != lb && (pads_notch(c->cut, c->x, c->y, std::max(la, lb), xa, ya) || jog_notch(*c, std::max(la, lb), xa, ya))) {
         return true;
       }
       if (la != lb && cross_cuts && own_cross_clash(c->cut, c->x, c->y, std::max(la, lb), xa, ya)) {
@@ -7355,7 +7544,7 @@ struct Router {
       int sx, sy;
       const int a = L[c.L].stops[c.s];
       xy(c.L, c.t, c.s, sx, sy);
-      float start = (c.jog != 0 ? via_cost : 0.0F) + cross_price(ni, c.L, c.t, c.s);
+      float start = (float(std::abs(c.jog)) * via_cost) + cross_price(ni, c.L, c.t, c.s);
       if (guard_on && opt.clock_stage && c.L <= 1) {
         start += float(opt.pin_guard) * landing_weight(c.L, c.t, a, a, ni) * float(L[c.L].pitch);
       }
@@ -7536,7 +7725,7 @@ struct Router {
                     const int64_t dx = std::max(0, std::abs(c.x - x) - 2 * cl.hx), dy = std::max(0, std::abs(c.y - y) - 2 * cl.hy);
                     clash = dx * dx + dy * dy < int64_t(cl.space) * cl.space;
                   }
-                  clash = clash || (c.cut >= 0 && pads_notch(c.cut, c.x, c.y, k, x, y));
+                  clash = clash || (c.cut >= 0 && pads_notch(c.cut, c.x, c.y, k, x, y)) || jog_notch(c, k, x, y);
                   clash = clash || (c.cut >= 0 && cross_cuts && own_cross_clash(c.cut, c.x, c.y, k, x, y));
                   break;
                 }
@@ -7977,9 +8166,15 @@ struct Router {
         continue;
       }
       const int at = L[0].horiz ? c->x : c->y, half = jog_pad_half();
-      if (!place(0, c->t - c->jog, at - half, at + half, ni, undo, 2 * half) || !rect_clear(0, jog_bar(*c, ni), ni)) {
+      // Reserve the crossing on the intermediate track in the same
+      // transaction. A later run on that track must see the jog.
+      const int mid = L[0].w / 2;
+      if (!place(0, c->t - c->jog, at - half, at + half, ni, undo, 2 * half)
+          || (std::abs(c->jog) == 2 && !place(0, c->t - c->jog / 2, at - mid, at + mid, ni, undo, 2 * mid)) || !rect_clear(0, jog_bar(*c, ni), ni)) {
         ++stat["reject_jog"];
-        ban_run(0, c->t, at, at);
+        // The landing can be between stops. Forbid the actual search
+        // state, or we rediscover the same rejected jog on every retry.
+        ban.at(sid(0, c->t, c->s)) = 1;
         return false;
       }
     }
@@ -7989,6 +8184,10 @@ struct Router {
         pad_metal(0, bar, true);
         net.bars.push_back(bar);
         tracks_for(ni, 0).insert(c->t - c->jog);
+        if (std::abs(c->jog) == 2) {
+          tracks_for(ni, 0).insert(c->t - c->jog / 2);
+          ++stat["pin_jogs_two_tracks"];
+        }
         ++stat["pin_jogs"];
       }
     }
@@ -9291,7 +9490,7 @@ struct Router {
         }
         if (first) {
           for (const auto* c : seeds) {
-            if (sid(c->L, c->t, c->s) == path.front() && (!dst || c->jog == 0 || dst->jog != 0)) {
+            if (sid(c->L, c->t, c->s) == path.front() && (!dst || std::abs(c->jog) < std::abs(dst->jog))) {
               dst = c;
             }
           }
@@ -10375,6 +10574,9 @@ struct Router {
       if (!hard_pri.empty() && hard_pri[size_t(a)] != hard_pri[size_t(b)]) {
         return hard_pri[size_t(a)] > hard_pri[size_t(b)];
       }
+      if (!interior_pins.empty() && interior_pins[a] != interior_pins[b]) {
+        return interior_pins[a] > interior_pins[b];
+      }
       const bool la = long_first[a], lb = long_first[b];
       if (la != lb) {
         return la;
@@ -10872,6 +11074,12 @@ struct Router {
           continue;
         }
         if (pass > 0 && opt.sat_repair > 0 && sat_this_pass && net.fail_why != "work_limit" && sat_window_repair(ni, net.pins[pin])) {
+          continue;
+        }
+        // A speculative shift would release the pin reservations of the
+        // whole cell. Defer it until the move can be undone atomically.
+        if (pass == 0 && opt.partial_ripup && !interior_pins.empty() && !esc_saved[ni].empty()) {
+          ++stat["deferred_escape_moves"];
           continue;
         }
         if (opt.shift > 0 && (access_blocked || net.fail_why == "no-path")) {
@@ -11963,6 +12171,9 @@ struct Router {
         join(wires + int(p), wire_at(s, c.L, c.t, along(c)));
         if (c.jog != 0) {
           join(wires + int(p), wire_at(s, 0, c.t - c.jog, along(c)));
+          if (std::abs(c.jog) == 2) {
+            join(wires + int(p), wire_at(s, 0, c.t - c.jog / 2, along(c)));
+          }
         }
       }
     }
@@ -12065,9 +12276,10 @@ struct Router {
           const auto& c = net.pins[p].cands[used[p]];
           const int a = along(c), w = at(c.L, c.t, a), w2 = c.jog != 0 ? at(0, c.t - c.jog, a) : w;
           const bool cut = c.cut < 0 || std::ranges::any_of(vias, [&](const Via_rec& v) { return v.cl == c.cut && v.x == c.x && v.y == c.y; });
-          if (w < 0 || w2 < 0 || !cut) {
+          const int mid = std::abs(c.jog) == 2 ? at(0, c.t - c.jog / 2, a) : w;
+          if (w < 0 || w2 < 0 || mid < 0 || !cut) {
             std::erase_if(vias, [&](const Via_rec& v) { return v.cl == c.cut && v.x == c.x && v.y == c.y; });
-            for (int e : {w, w2}) {
+            for (int e : {w, w2, mid}) {
               if (e >= 0) {
                 wires[e].changed = true;
               }
@@ -12079,6 +12291,9 @@ struct Router {
           attach(w, a, a, true);
           if (c.jog != 0) {
             attach(w2, a, a, true);
+            if (std::abs(c.jog) == 2) {
+              attach(mid, a, a, true);
+            }
           }
         }
         for (const auto& o : own[n]) {
@@ -12439,7 +12654,7 @@ struct Router {
             }
           }
           for (const auto* c : seeds) {
-            if (sid(c->L, c->t, c->s) == path.front() && (!dst || c->jog == 0 || dst->jog != 0)) {
+            if (sid(c->L, c->t, c->s) == path.front() && (!dst || std::abs(c->jog) < std::abs(dst->jog))) {
               dst = c;
             }
           }
@@ -14349,6 +14564,12 @@ struct Router {
         for (const auto& s : ly.tr[t].s) {
           if (s.net < 0 || !emit_route(s.net)) {
             continue;
+          }
+          if (l == 0 && s.hi - s.lo == ly.w && std::ranges::any_of(nets[s.net].bars, [&](const Cut& b) {
+                return ly.horiz ? s.lo == b.xl && s.hi == b.xh && ly.tc[t] > b.yl && ly.tc[t] < b.yh
+                                : s.lo == b.yl && s.hi == b.yh && ly.tc[t] > b.xl && ly.tc[t] < b.xh;
+              })) {
+            continue;  // middle track is entirely covered by the emitted jog
           }
           if (unused_pin_strap(s, int(l), int(t))) {
             ++stat["unused_pin_straps"];

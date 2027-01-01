@@ -74,6 +74,9 @@ struct Snapshot {
              std::set<std::string>* conflicts = nullptr) const;
   // Frees the trees and the capacitors, for a snapshot that outlives its last apply(). The names of the nets and the reports stay.
   void drop_rc();
+  // Debug comparison on identical metal. Keep shielding and ground
+  // capacitance, dropping only the mutual capacitors between nets.
+  void drop_coupling();
 };
 // The net of an unplaced estimate with this much metal, with the delays that the timer gives it. `way_um` is the way to each
 // sink of a net with repeaters. Without it they are all as far as the mean one.

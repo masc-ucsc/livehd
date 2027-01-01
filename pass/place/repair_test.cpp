@@ -6118,6 +6118,28 @@ protected:
   }
 };
 
+TEST_F(Automatic_path_sizing, FollowsTheNextFailingPathBeyondTheInitialWindow) {
+  for (int row : {0, 1}) {
+    const int y = row * 500;
+    const auto from = launch(500, y), gate = f.cell("inv", 900, y), to = flop("dff", 9500 - 1800 * row, y);
+    f.net({
+        {from, "Q"},
+        {gate, "A"}
+    });
+    f.net({
+        {gate, "Y"},
+        {  to, "D"}
+    });
+  }
+  f.port("clk", "INPUT", "CLOCK", clocks);
+  f.port("d", "INPUT", "SIGNAL", inputs);
+  std::vector<std::string> changed;
+  const auto initial = size(0, 40, changed);
+  const auto sized = size({}, 40, changed);
+  ASSERT_EQ(changed.size(), 2u) << sized.report;
+  EXPECT_GT(*sized.timing.wns, *initial.timing.wns);
+}
+
 // Only the 40th of 45 gates has a long wire, to another register.
 TEST_F(Automatic_path_sizing, ReachesTheOneGateThatHelps) {
   const auto long_one = f.fp.components[path(45, 15, 250).at(39)].name.str();

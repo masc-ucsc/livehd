@@ -10,6 +10,23 @@ namespace lhd {
 std::string physical_design_digest(const std::filesystem::path& compiled);
 std::string physical_file_digest(const std::filesystem::path& path);
 
+// One verified point of a running core search. Its files are private to
+// this invocation and live only until the next winner or the end of search.
+class Routed_trial {
+public:
+  explicit Routed_trial(const std::filesystem::path& workdir);
+  ~Routed_trial();
+  Routed_trial(const Routed_trial&) = delete;
+  Routed_trial& operator=(const Routed_trial&) = delete;
+
+  void save(bool steps, const std::vector<std::string>& outputs);
+  void restore() const;
+
+private:
+  std::filesystem::path workdir_, staging_;
+  std::vector<std::filesystem::path> trees_, files_;
+};
+
 // One completed physical generation: repaired color bodies, inter-color
 // buffers, placement/RC attributes and their final boundary feedback travel
 // together. A partial/edited input falls back to ordinary region mapping.

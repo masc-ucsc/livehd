@@ -341,6 +341,46 @@ std::string Row_pin_access::refusal(const ph::Macro& macro, std::span<const std:
   if (pins.empty() || tech.routing_layers.empty()) {
     return {};
   }
+  // A replacement row cell gets exactly its LEF site footprint. An
+  // accessible port does not make it safe to put signal metal in the
+  // neighboring cell's sites. Check every port, even optional ones.
+  if (macro.klass.starts_with("CORE") && macro.width > 0 && macro.height > 0) {
+    const auto dbu = [&](double x) { return std::llround(x * tech.dbu); };
+    for (const auto& [name, pin] : pins) {
+      if (pin->use == "POWER" || pin->use == "GROUND") {
+        continue;
+      }
+      for (const auto& shape : pin->shapes) {
+        if (!std::ranges::contains(tech.routing_layers, shape.layer)) {
+          continue;
+        }
+        const auto r = shape.rect.translated(macro.origin_x, macro.origin_y);
+        if (dbu(r.xl) < 0 || dbu(r.yl) < 0 || dbu(r.xh) > dbu(macro.width) || dbu(r.yh) > dbu(macro.height)) {
+          return std::string(name) + " extends beyond the cell footprint on " + shape.layer;
+        }
+      }
+      // An automatically inserted row master has no reserved track
+      // phase. A port confined to metal coarser than its footprint
+      // can miss every track. With an actual lattice, use it below.
+      for (size_t port = 0; !on_tracks && port < pin->access_count(); ++port) {
+        const auto shapes = pin->access_shapes(port);
+        bool coarse = false;
+        for (const auto& sh : shapes) {
+          if (!std::ranges::contains(tech.routing_layers, sh.layer)) {
+            continue;
+          }
+          const auto& layer = tech.layers.at(sh.layer);
+          coarse = layer.direction == "HORIZONTAL" ? dbu(layer.pitch_y) > dbu(macro.height) : dbu(layer.pitch_x) > dbu(macro.width);
+          if (!coarse) {
+            break;
+          }
+        }
+        if (coarse) {
+          return std::string(name) + " has no landing within one routing pitch of the cell footprint";
+        }
+      }
+    }
+  }
   // The wires on horizontal layers depend on the row of the cell, those on vertical layers on its site.
   const auto reachable = [&](const Row_pin_port& geometry, const Tracks_seen& seen, bool horizontal, Pin_refusal& why) {
     const auto visit = [&](const std::string& from, const std::string& wire, const Tech_cut* via) {
