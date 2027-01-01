@@ -230,6 +230,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   options.size = base_.sizing;
   options.post_fanout = ctx.options.post_fanout;
   options.virtual_data = ctx.options.virtual_data;
+  options.crossing_inputs = ctx.crossing_inputs;
   options.depth_max = base_.depth_max;
   options.depth_protect = base_.depth_protect;
   options.adaptive_cuts = base_.adaptive_cuts;

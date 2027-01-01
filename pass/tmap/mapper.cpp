@@ -479,23 +479,84 @@ bool subset(const Cut& a, const Cut& b) {  // leaves(a) within leaves(b); both s
   return true;
 }
 
-// Price only selected readers. The timer and mapper use the same balanced
-// topology. Placement can subsequently choose different strengths and shield
-// the root. Buffers contribute time but no logic depth.
+// Price selected readers before committing a cover. Only the load at the root
+// reaches the driver. The rest of the tree contributes delay but no logic depth.
 struct Driver_cost {
   float load, delay;
 };
-Driver_cost price_tree(const Match_library& lib, uint32_t cap, uint32_t readers, float pins, float wire) {
-  if (cap < 2 || readers <= cap || !lib.buffer() || !lib.timed()) {
-    return {pins + wire, 0};
+
+Driver_cost price_tree(const Match_library& lib, uint32_t cap, uint32_t readers, float pins, float wire, const Gate* driver) {
+  const Driver_cost direct{pins + wire, 0};
+  if (cap < 2 || !lib.buffer() || !lib.timed() || (readers <= cap && (!driver || readers < 3))) {
+    return direct;
   }
-  const auto tree = timing::fast::Virtual_tree::plan(readers, cap, true, 0, 6);
-  const auto& buffer = lib.gate(*lib.buffer());
-  float delay = 0;
-  for (size_t stage = 1; stage <= tree.levels; ++stage) {
-    delay += buffer.loaded_delay(0, lib.reference_slew_ps(), tree.load(stage, buffer.cap[0], pins, wire));
+  constexpr size_t max_levels = 6;
+  using timing::fast::Virtual_tree;
+  const auto shallow = Virtual_tree::plan(readers, cap, true, 0, max_levels);
+  const float slew = lib.reference_slew_ps();
+  const auto fits = [](const Gate& gate, double loads, float ff) {
+    return (!gate.max_fanout || loads <= *gate.max_fanout) && (!gate.max_capacitance_ff || *gate.max_capacitance_ff <= 0 || ff <= *gate.max_capacitance_ff);
+  };
+  const auto buffered = [&](const Gate& buffer, const Virtual_tree& tree, bool check) {
+    Driver_cost cost{tree.load(0, buffer.cap[0], pins, wire), 0};
+    for (size_t stage = 1; stage <= tree.levels; ++stage) {
+      const auto ff = tree.load(stage, buffer.cap[0], pins, wire);
+      if (check && !fits(buffer, tree.loads(stage), ff)) {
+        return Driver_cost{0, kInf};
+      }
+      cost.delay += buffer.loaded_delay(0, slew, ff);
+    }
+    return cost;
+  };
+  // Fixed trees and sources with no local drive arc keep the required topology.
+  if (!driver) {
+    return buffered(lib.gate(*lib.buffer()), shallow, false);
   }
-  return {tree.load(0, buffer.cap[0], pins, wire), delay};
+
+  // Each tighter fanout ceiling can add a level to the balanced tree. Compare
+  // those shapes directly, including the cost of driving their first level.
+  const auto path = [&](Driver_cost cost) {
+    float worst = 0;
+    for (unsigned pin = 0; pin < driver->pins; ++pin) {
+      worst = std::max(worst, driver->loaded_delay(pin, slew, cost.load));
+    }
+    return worst + cost.delay;
+  };
+  auto best = direct;
+  float fastest = readers <= cap && fits(*driver, readers, direct.load) ? path(direct) : kInf;
+  const auto consider = [&](Driver_cost cost, double loads) {
+    if (cost.delay == kInf || !fits(*driver, loads, cost.load)) {
+      return;
+    }
+    if (const auto delay = path(cost); delay < fastest) {
+      best = cost;
+      fastest = delay;
+    }
+  };
+  const auto sizes = lib.sizes(*lib.buffer());
+  if (readers <= cap) {
+    for (const auto id : sizes) {
+      const auto& buffer = lib.gate(id);
+      if (fits(buffer, readers, direct.load)) {
+        consider({buffer.cap[0], buffer.loaded_delay(0, slew, direct.load)}, 1);
+      }
+    }
+  }
+  auto tree = shallow;
+  for (;;) {
+    const auto branches = tree.loads(0);
+    for (const auto id : sizes) {
+      consider(buffered(lib.gate(id), tree, true), branches);
+    }
+    if (tree.branch <= 2 || tree.levels == max_levels) {
+      // If none fits, retain the mandatory tree estimate for design sizing.
+      if (fastest == kInf && readers > cap) {
+        return buffered(lib.gate(*lib.buffer()), shallow, false);
+      }
+      return best;
+    }
+    tree = Virtual_tree::plan(readers, cap, true, tree.levels + 1, max_levels);
+  }
 }
 
 class Mapper {
@@ -569,6 +630,10 @@ private:
   std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
   double wire_price_ = 0, branch_price_ = 0;
   uint32_t branch_cap_ = 0;
+
+  // The local timing of a register or a crossing uses proxy launch arcs
+  // and loads. Wait for design timing to choose optional trees there.
+  [[nodiscard]] bool choose_trees() const { return opt_.virtual_data && opt_.post_fanout >= 2 && !g_.latches && !opt_.crossing_inputs; }
 
   // Cover trials repeatedly visit the same fanouts. Cache the complete price, including partially filled stages.
   std::vector<double> tree_prices_;
@@ -1392,7 +1457,9 @@ void Mapper::refresh_prices() {
       placed_wire_[v] = cap;
       placed_delay_[v] = static_cast<float>(livehd::physical::Wire_sharing{}.delay(res, cap, pin_load_[v], refs_[v]));
     }
-    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, color_wire_ff_));
+    const auto& impl = impl_[v];
+    const auto* driver = impl.kind == Kind::gate ? &lib_.gate(impl.match->gate) : impl.kind == Kind::inverter ? &inv_ : nullptr;
+    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, color_wire_ff_), choose_trees() ? driver : nullptr);
     pin_load_[v] = price.load;
     branch_delay_[v] = price.delay;
   }
@@ -1760,7 +1827,8 @@ Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
 void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
   const bool recorded = !opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || !opt_.wire_by_fanout.empty();
   result.stats.wired = recorded ? std::ranges::count_if(wires.load, [](double load) { return load > 0; }) : 0;
-  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wires.load, wires.delay, opt_.post_fanout);
+  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wires.load, wires.delay, opt_.post_fanout, {},
+                                   nullptr, false, choose_trees());
   result.stats.depth = timing.depth;
   result.stats.delay = timing.delay;
   result.stats.worst_output = timing.worst_output;
@@ -1788,8 +1856,8 @@ void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
 Cover_stage Mapper::measure(const Map_result& result) const {
   const auto [wire, delays] = cover_wires(result);
   std::vector<Delay_parts> parts;
-  auto timing
-      = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, delays, opt_.post_fanout, opt_.input_depth, &parts);
+  auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, delays, opt_.post_fanout, opt_.input_depth,
+                             &parts, false, choose_trees());
   return {std::move(timing.arrival), std::move(timing.output_depth), std::move(parts)};
 }
 
@@ -2345,7 +2413,7 @@ Map_result map(const Subject& subject, const Match_library& library, const Map_o
 
 Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival, std::span<const double> output_load_ff,
                             std::span<const double> input_slew_ps, std::span<const double> wire_ff, std::span<const double> wire_delay_ps,
-                            uint32_t virtual_fanout, std::span<const uint32_t> input_depth, std::vector<Delay_parts>* parts, bool relieved) {
+                            uint32_t virtual_fanout, std::span<const uint32_t> input_depth, std::vector<Delay_parts>* parts, bool relieved, bool choose_trees) {
   using Cells = synth::Cell_netlist;
   const auto buffers = relieved && lib.timed() && lib.buffer() ? lib.sizes(*lib.buffer()) : std::span<const uint32_t>{};
   Netlist_timing timing;
@@ -2415,15 +2483,17 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   }
   std::vector<float> trees(buffers.empty() ? loads.size() : signals);
   for (size_t s = 0; s < loads.size(); ++s) {
-    if (loads[s] <= virtual_fanout) {
+    if (loads[s] <= virtual_fanout && (!choose_trees || loads[s] < 3)) {
       continue;
     }
     const auto c = net.signals[s].index;
-    const float wire = net.signals[s].kind == Cells::Kind::cell && c < wire_ff.size() ? wire_ff[c] : 0;
-    const auto cost = price_tree(lib, virtual_fanout, loads[s], load[s] - wire, wire);
+    const bool cell = net.signals[s].kind == Cells::Kind::cell;
+    const float wire = cell && c < wire_ff.size() ? wire_ff[c] : 0;
+    const auto* driver = choose_trees && cell && net.cells[c].type < lib.size() ? &lib.gate(net.cells[c].type) : nullptr;
+    const auto cost = price_tree(lib, virtual_fanout, loads[s], load[s] - wire, wire, driver);
     load[s] = cost.load;
     trees[s] = cost.delay;
-    if (net.signals[s].kind != Cells::Kind::cell) {
+    if (!cell) {
       arr[s] += cost.delay;
       if (parts) {
         costs[s].buffer = cost.delay;

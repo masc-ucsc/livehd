@@ -2637,6 +2637,35 @@ std::unique_ptr<fast::Engine> time_shield(Bench& b, const Shield_design& d, cons
 }
 }  // namespace
 
+TEST(FastEngine, CriticalTreeCanNarrowWithoutMovingAnySinksToTheRoot) {
+  // All sinks are equally late. Keeping one on the driver only slows the others.
+  // With no other tree in the design there is no second pass unless a width wins here.
+  Bench b({1.},
+          "cell(LIGHT) { area : 1; pin(A) { direction : input; capacitance : 0.5; } "
+          "pin(Y) { direction : output; function : \"A\"; "
+              + fast::test::comb("A", "positive_unate", 2, 2, 1) + " } }");
+  const auto d = build_shield(b, {"BUF", 64, 0, 16, 0, 0});
+  const auto net = b.netlist->net_of(d.nets.front().driver);
+  const auto evaluate = [&](uint32_t cap, fast::Tree_order order) {
+    fast::Wire_model wire;
+    wire.virtual_order = order;
+    wire.virtual_fanout.resize(b.types.types());
+    wire.net_virtual.resize(b.netlist->nets());
+    wire.net_virtual[net] = {b.types.find("LIGHT"), cap, true};
+    wire.net_virtual[net].region.endpoint_um2 = 1;
+    wire.estimate = std::make_shared<livehd::physical::Unplaced_wire>();
+    fast::Engine engine(*b.netlist, single_clock(1));
+    engine.set_wire(std::move(wire));
+    engine.evaluate();
+    EXPECT_EQ(engine.virtual_kept_sinks(), 0u);
+    return engine.wns();
+  };
+  const auto wide = evaluate(16, fast::Tree_order::balanced);
+  const auto narrow = evaluate(4, fast::Tree_order::balanced);
+  ASSERT_GT(narrow, wide);
+  EXPECT_GE(evaluate(16, fast::Tree_order::shield), narrow);
+}
+
 // Tree_order::shield. The late loads stay on the driver, and they and the loads behind the tree see what they see with the planned
 // cells in the netlist: the plan of a placement is the tree that the placement builds.
 TEST(FastEngine, AShieldedTreeTakesTheTimeOfARealOne) {

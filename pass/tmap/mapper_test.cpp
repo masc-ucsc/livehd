@@ -370,6 +370,83 @@ TEST(Mapper, VirtualTreeCountsPartialStagesAndReservesRootIsolation) {
   EXPECT_EQ(Virtual_tree::plan(65, 4, true, 0, 6).buffers(), 33U);  // 22 + 8 + 3
 }
 
+TEST(Mapper, VirtualFanoutPricesAUsefulTreeBelowTheLimit) {
+  const auto lib = test::timed_library_of(test::sized_library());
+  Subject g;
+  const auto a = g.add_source(), b = g.add_source();
+  g.outputs.assign(25, g.add_and(a, b) ^ 1U);
+  const auto measure = [&](unsigned limit, double load, bool virtual_data = true, bool crossing = false) {
+    Map_options options;
+    options.post_fanout = limit;
+    options.virtual_data = virtual_data;
+    options.crossing_inputs = crossing;
+    options.depth_protect = true;
+    options.output_load_ff.assign(g.outputs.size(), load);
+    const auto mapped = map(g, lib, options);
+    expect_equivalent(g, mapped, lib, 0);
+    EXPECT_EQ(mapped.stats.buffers, 0U);
+    // The delay cover sets its bounds with the same tree before area recovery.
+    EXPECT_DOUBLE_EQ(mapped.stats.fastest.arrival.at(0), mapped.stats.delay);
+    EXPECT_FALSE(mapped.stats.recovered.rejected);
+    return mapped.stats.delay;
+  };
+  // A single gate driving 25 unit loads takes 30 + 4*25 ps. With five
+  // branches of five the gate takes 50 ps and the buffers take 40 ps.
+  EXPECT_DOUBLE_EQ(measure(0, 1), 130);
+  EXPECT_DOUBLE_EQ(measure(32, 1, false), 130);
+  EXPECT_DOUBLE_EQ(measure(8, 1), 90);
+  EXPECT_DOUBLE_EQ(measure(32, 1), 90);
+  // The same number of lighter loads is faster directly. A hard limit
+  // still requires a tree even when it costs time.
+  EXPECT_DOUBLE_EQ(measure(32, .25), 55);
+  EXPECT_DOUBLE_EQ(measure(8, .25), 75);
+
+  // Two levels of buffers win over one level or a direct connection.
+  // The driver sees six branches and the fullest buffers each see seven loads.
+  g.outputs.resize(256, g.outputs.front());
+  for (const auto cap : {8U, 32U, 512U}) {
+    EXPECT_DOUBLE_EQ(measure(cap, 1), 150);
+  }
+
+  // A register or an incoming crossing needs design timing to see the
+  // launch arc. The local cover still prices mandatory trees.
+  g.outputs.resize(25);
+  EXPECT_DOUBLE_EQ(measure(32, 1, true, true), 130);
+  EXPECT_DOUBLE_EQ(measure(8, 1, true, true), 90);
+  g.latches = 1;
+  EXPECT_DOUBLE_EQ(measure(32, 1), 130);
+  EXPECT_DOUBLE_EQ(measure(8, 1), 90);
+}
+
+TEST(Mapper, VirtualFanoutCanChooseOneStrongBufferAndSkipsConstantDrivers) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("DRIVE", 6, 2, {"A"}, {20}, .25, "A"));
+  const auto lib = test::timed_library_of(text);
+  Subject g;
+  const auto a = g.add_source(), b = g.add_source();
+  g.outputs.assign(25, g.add_and(a, b) ^ 1U);
+  g.outputs.resize(50, 1U);  // a second broadcast with no Liberty drive arc
+  Map_options options;
+  options.post_fanout = 32;
+  options.virtual_data = true;
+  options.output_load_ff.assign(g.outputs.size(), 1);
+  const auto mapped = map(g, lib, options);
+  expect_equivalent(g, mapped, lib, 0);
+  ASSERT_EQ(mapped.stats.arrival.size(), g.outputs.size());
+  EXPECT_DOUBLE_EQ(mapped.stats.arrival.front(), 38 + 20 + .25 * 25);
+  EXPECT_DOUBLE_EQ(mapped.stats.arrival.back(), 0);
+  EXPECT_EQ(mapped.stats.buffers, 0U);
+
+  // If that buffer cannot legally drive a group, the five-way tree
+  // with the smaller cell is again the fastest legal distribution.
+  for (const auto* limit : {"max_capacitance : 0.5;", "max_fanout : 1;"}) {
+    auto limited = text;
+    limited.insert(limited.find("function", limited.find("cell(DRIVE)")), limit);
+    const auto constrained = test::timed_library_of(limited);
+    EXPECT_DOUBLE_EQ(map(g, constrained, options).stats.delay, 90);
+  }
+}
+
 TEST(Mapper, VirtualTreesCostAreaWithoutAWirePenalty) {
   const Compound c{"AO2222", "2222"};
   auto wide = c.cell();

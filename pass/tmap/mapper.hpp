@@ -90,6 +90,7 @@ struct Map_options {
   uint32_t max_fanout = 0;
   uint32_t post_fanout = 0;            // cap used to price trees when synthesis realizes them after mapping
   bool virtual_data = false;           // assembled design selects the tree strengths and input isolation
+  bool crossing_inputs = false;        // upstream region drives at least one input
   std::vector<double> output_load_ff;  // per output, for the final timing; empty: the library reference load
   // Per subject literal: the capacitance of the wire a cell that realizes the literal drives, as a placement of the
   // same logic measured it. It loads that cell in the sizing and in the final timing. Empty,
@@ -184,10 +185,11 @@ struct Netlist_timing {
 // then per latch output (empty: 0), `output_load_ff` per output then per latch input (empty: the reference load),
 // `wire_ff` per cell the wire its output drives besides (empty: none). `relieved`: each net with the buffer behind its driver
 // that helps most, when one does. Design sizing does as much for a net with many readers and nothing for a long chain, so two
-// structures compare this way and not at the loads of the mapping.
+// structures compare this way and not at the loads of the mapping. With `choose_trees` the virtual fanout is a
+// ceiling. Time the direct connection, a single buffer and balanced trees at the selected load of each gate.
 Netlist_timing time_netlist(const synth::Cell_netlist& netlist, const Match_library& library, std::span<const double> arrival,
                             std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {}, std::span<const double> wire_ff = {},
                             std::span<const double> wire_delay_ps = {}, uint32_t virtual_fanout = 0, std::span<const uint32_t> input_depth = {},
-                            std::vector<Delay_parts>* parts = nullptr, bool relieved = false);
+                            std::vector<Delay_parts>* parts = nullptr, bool relieved = false, bool choose_trees = false);
 
 }  // namespace livehd::tmap

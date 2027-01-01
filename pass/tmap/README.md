@@ -202,8 +202,20 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    nets outweigh the extra logic and upstream loads. This is a connectivity
    estimate. Measure the repaired, routed result separately. Automatic
    cover trials include a zero-wire-surcharge control when enabled.
-6. **Fanout.** Past `synth.fanout.max` cell readers a net is driven
-   through a balanced tree of the library buffer.
+6. **Fanout.** A positive `synth.fanout.max` sets a ceiling. With virtual
+   data buffers, the mapper times each combinational cover using the pins
+   it actually drives and the estimated wire load. For a gate driving three
+   or more readers it compares direct drive, one buffer and balanced trees
+   at the available drive strengths. Above the ceiling only trees compete.
+   The estimate includes the driver's delay into the first stage and checks
+   Liberty load and fanout limits. It does not insert cells. In regions with
+   registers or inputs driven by another region the mapper prices required
+   trees and leaves optional buffering to design timing, where the upstream
+   arcs and pin loads are available. The region cache records whether the
+   region has such an input.
+   With regional wire estimates the first timing pass also tries narrower
+   stages on critical trees over the limit when no reader benefits from
+   bypassing the tree.
 6b. **Peephole** (`synth.tmap_peephole`, on by default since 2026-12-11,
    `peephole.hpp`). After the cover, before the fanout trees and the sizing:
    from every cell (outputs first) cones of up to five neighbouring cells and six

@@ -1661,6 +1661,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       continue;
     }
     const bool input = gu::is_graph_input_pin(port.src_driver);
+    ctx.crossing_inputs |= !input;
     const auto key = [&] { return std::pair{rb.src->get_gid(), std::string{port.src_driver.get_pin_name()}}; };
     if (input && derived_ports_.contains(key())) {
       recipe += opts_.cache_numeric_ports && rb.pre_body ? std::format("|derived-id={}", rb.pre_body->get_input_pin(port.name).get_port_id())
@@ -1674,6 +1675,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       recipe += opts_.cache_numeric_ports && rb.pre_body ? std::format("|gated-id={}", rb.pre_body->get_input_pin(port.name).get_port_id())
                                                          : "|gated=" + port.name;
     }
+  }
+  if (opts_.virtual_data && ctx.crossing_inputs) {
+    recipe += "|crossing-inputs";
   }
   std::vector<std::string> local_hints;
   for (const auto& node : rb.nodes) {

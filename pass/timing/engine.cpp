@@ -3368,7 +3368,12 @@ bool Engine::shield_tree(uint32_t net, const Tree_limits &limits,
   for (size_t i = best.keep; i < marked; ++i) {
     virt_kept_[loads[i].pin] = 0;
   }
-  if (!tree && picks_widths(net)) {
+  // An over-limit tree with no useful bypass may never see a reorder
+  // pass. Compare narrower stages now. If a bypass won, the reorder pass
+  // will compare widths with the updated slacks of the remaining readers.
+  const bool fixed_root = !found && loads.size() > fanout &&
+                          loads.front().slack < limits.critical;
+  if (picks_widths(net) && (!tree || fixed_root)) {
     const auto keep = best.keep;
     for (const auto width : stage_widths) {
       if (width >= loads.size() - keep || width >= fanout) {

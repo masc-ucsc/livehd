@@ -212,6 +212,7 @@ struct Region_ctx {
   // A delay target anywhere in this run: the run level, this region, or any
   // region_opts (CLI or graph-embedded).
   bool timing_requested = false;
+  bool crossing_inputs = false;  // at least one input is driven by another region
   uint64_t input_ge = 0;
   float budget = -1.0f;    // ps, floored; <= 0: no budget
   double margin_ps = 0.0;  // the register margin folded into the budget
