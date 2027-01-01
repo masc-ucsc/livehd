@@ -536,6 +536,25 @@ TEST(Aegraph, SignedModularSumChainFlattensOnlyAcrossWideEnoughBoundaries) {
 }
 
 // `{{10{s}}, x} * y` read at 18 bits: the first factor is the 9-bit signed number {s, x}. Bit 18 of the pack is no copy.
+TEST(Aegraph, OnlyAFullProductCanTestItsFactorsForZero) {
+  for (const bool low_byte : {false, true}) {
+    hhds::GraphLibrary lib;
+    auto g = io_graph(lib, "zero_product", 2, 1);
+    auto product = binop(g, Ntype_op::Mult, g->get_input_pin("i0"), g->get_input_pin("i1"));
+    gu::set_ubits(product, 16);
+    if (low_byte) {
+      // Both factors can be nonzero, for example 16 times 16.
+      product = gu::create_get_mask(*g, product, 0, 8).create_driver_pin(0);
+      gu::set_ubits(product, 8);
+    }
+    auto eq = binop(g, Ntype_op::EQ, product, konst(g, 0));
+    gu::set_ubits(eq, 1);
+    eq.connect_sink(g->get_output_pin("o0"));
+    livehd::aegraph::optimize(g, {}, checked());
+    EXPECT_EQ(count_op(g, Ntype_op::Mult), low_byte ? 1u : 0u);
+  }
+}
+
 TEST(Aegraph, AFactorOfAWindowedProductDropsTheCopiesOfItsSign) {
   for (const int read : {18, 19}) {
     for (const bool shared : {false, true}) {

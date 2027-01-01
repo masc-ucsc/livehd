@@ -209,7 +209,9 @@ cc_test(
     copts = COPTS,
     deps = [
         ":liberty_dff",
+        ":liberty_text",
         ":scanner",
+        "//core",
         "@googletest//:gtest_main",
     ],
 )

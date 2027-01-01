@@ -298,8 +298,8 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
 // Bind the connectivity alone.
 static Fanout_audit inspect_structure(std::ostream* report, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
                                       const Design_fanout_options& options) {
-  const auto lib = liberty::timing::parse(inputs.liberty_text);
-  const std::array<const liberty::timing::Library*, 1> libraries{&lib};
+  const auto lib = liberty::timing::parse_shared(inputs.liberty_text);
+  const std::array<const liberty::timing::Library*, 1> libraries{lib.get()};
   const std::array<std::string, 1> names{"mapping"};
   const auto types = fast::Cell_types::build(libraries, names);
   fast::Fanout_binding binding;

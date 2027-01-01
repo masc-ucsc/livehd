@@ -6380,6 +6380,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "invalid synth.clock.icg_fanout", "expected auto, 0 or at least 2"};
   }
   const std::string liberty = resolve_liberty(opts);
+  // The native mapper already needs the full timing text. Keep its read-only
+  // index alive for every consumer, including the frontend on other threads.
+  const auto library_snapshot = bsyn && !liberty.empty() ? livehd::liberty::share_liberty_file(liberty) : nullptr;
   // The scans of the whole library that a mapping asks for start here, beside the first steps of the command. A step that needs
   // one finds it done or waits for it.
   livehd::Async_worker library_scans;

@@ -1265,8 +1265,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary &library,
       }
     } else {
       // No constraints, wire model, slack ranking or STA in a mapping-only run.
-      const auto lib = liberty::timing::parse(inputs.liberty_text);
-      const std::array<const liberty::timing::Library *, 1> libraries{&lib};
+      const auto lib = liberty::timing::parse_shared(inputs.liberty_text);
+      const std::array<const liberty::timing::Library *, 1> libraries{lib.get()};
       const std::array<std::string, 1> names{"mapping"};
       logic_types.emplace(fast::Cell_types::build(libraries, names));
       structural =

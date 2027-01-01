@@ -88,6 +88,15 @@ TEST(LibertyClockPath, ReadsInternalMacroLatencyByEdgeAndAnalysis) {
   EXPECT_DOUBLE_EQ(clock_tree_path(ck, Transition::fall, false)->lookup({}), 110);
 }
 
+TEST(TimingModel, SharedTablesRemainImmutableAcrossConsumers) {
+  const auto first = nldm::parse_shared(model);
+  const auto joined = nldm::parse_shared(model + "\n");
+  EXPECT_EQ(first.get(), joined.get());
+  auto owned = nldm::parse(model);
+  owned.cells.clear();
+  EXPECT_FALSE(first->cells.empty());
+}
+
 TEST(TimingModel, UnitsAxisOrderAndInterpolation) {
   const auto library = nldm::parse(model);
   const auto& cell = library.cells.at("INV");

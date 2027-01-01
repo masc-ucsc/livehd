@@ -960,9 +960,10 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
   return result;
 }
 }  // namespace
-Library parse(std::string_view text) {
-  return memo_text<Library>("timing", text, [&] { return parse_library(text, nullptr); });
+std::shared_ptr<const Library> parse_shared(std::string_view text) {
+  return memo_text<std::shared_ptr<const Library>>("timing", text, [&] { return std::make_shared<const Library>(parse_library(text, nullptr)); });
 }
+Library parse(std::string_view text) { return *parse_shared(text); }
 Library parse(std::string_view text, Clock_structures& clocks) {
   Clock_structures result;
   auto library = parse_library(text, &result);

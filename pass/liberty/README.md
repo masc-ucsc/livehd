@@ -74,16 +74,18 @@ Missing data never counts as zero. Without comparable power data the order
 is smaller area, no test pin, then cell name. The remaining rungs keep the
 first gate's pin names.
 
-No scan of `liberty_dff.cpp` holds a library in memory. `liberty_stream.hpp` reads a Liberty file (a `.gz` one
-decompressed) a block at a time, drops the comments on the way, and hands a visitor one `cell (name) { body }` at a
-time plus the library text that is not a cell (units, table templates, bus types, wire loads); a library with CCS
-tables is gigabytes and the largest thing in memory is one cell body. A visitor that names the cells it wants
-(`scan_logic_cells`) never stores the others, and one that needs no cell (`default_wire_load`) stops at the end of
-the first library. Every inventory a caller needs together is filled by ONE pass (`tech_proxy`, `Cell_library`). A
-library that states an attribute, a template or a bus type after one of its cells is read a second time with its
-whole header known, and an input that fails part way (a truncated `.gz`) contributes nothing, like an unreadable
-file. `Cell_library` is the one reader that still owns the text (`contents`: the placer's timers parse that
-snapshot), read with one allocation.
+Standalone inventory queries stream a Liberty file (including gzip) one block at a time.
+The reader holds one cell body and the library header. A query can skip unwanted cells.
+If a declaration follows a cell, the stream is read again with the complete header.
+An input that fails part way contributes nothing.
+
+BSYN already needs the full text for timing. The synthesis command holds it through
+`share_liberty_file`. The first inventory reader builds an immutable index in one scan.
+The index keeps the resolved cells, the final headers and the header length at each cell,
+so a late declaration needs no rewind. The mapper, register selection, memory interfaces,
+technology proxy and wire-load reader share that index across threads. The last holder
+releases the text and index. The separate timing parser shares its immutable NLDM tables
+through `timing::parse_shared`. Callers that need their own mutable copy use `timing::parse`.
 
 `liberty_abc_view.hpp` writes, from the same stream, the part of a library ABC's Liberty reader looks at: every
 statement and group whose key that reader has a lookup for (the header's units, templates and wire loads; per cell

@@ -71,6 +71,25 @@ TEST(Backseed, CompactReductions) {
   }
 }
 
+TEST(Backseed, WordParitiesShareNestedReductions) {
+  Lnet net;
+  const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c"), d = net.add_input("d");
+  // The three parities have no common subexpression as written.
+  const auto parity = [&](auto x, auto y) { return net.add_lut({x, y}, Lnet::kXor2); };
+  net.add_output(parity(a, b), "ab");
+  net.add_output(net.add_lut({parity(a, parity(b, c))}, Lnet::kNot), "nabc");
+  net.add_output(parity(parity(a, c), parity(b, d)), "abcd");
+  xag::Budget work{xag::unlimited_work};
+  std::string why;
+  const auto word = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::brent, {}, false, false, true);
+  ASSERT_TRUE(word) << why;
+  EXPECT_EQ(word->subject.nodes.size(), 8u);
+  const auto lib = tmap::test::library_of(tmap::test::rich_library());
+  const auto mapped = map(word->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+}
+
 TEST(Backseed, CompactEnabledUpdates) {
   for (bool invert : {false, true}) {
     Lnet net;

@@ -505,8 +505,8 @@ Cell_ports cell_ports(const std::string& cell) {
   return out;
 }
 
-double parse_area(const std::string& body) {
-  const std::string v = scalar_attr(top_level_only(body), "area");
+double area_from_attrs(const std::string& attrs) {
+  const std::string v = scalar_attr(attrs, "area");
   double a = 0;
   auto [p, ec] = std::from_chars(v.data(), v.data() + v.size(), a);
   if (ec != std::errc{} || a < 0) {
@@ -514,6 +514,8 @@ double parse_area(const std::string& body) {
   }
   return a;
 }
+
+double parse_area(const std::string& body) { return area_from_attrs(top_level_only(body)); }
 
 // The lightweight scan uses the Liberty defaults for an absent or unreadable unit.
 double time_unit_ps_default(std::string_view value) { return liberty::time_unit_ps(unquote_trim(value)).value_or(1000.0); }
@@ -1886,7 +1888,11 @@ public:
     std::string ignored;
     if (cell_is_dont_use(body) || find_group(body, "ff", 0, ignored) != std::string::npos || find_group(body, "latch", 0, ignored) != std::string::npos
         || find_group(body, "ff_bank", 0, ignored) != std::string::npos || find_group(body, "latch_bank", 0, ignored) != std::string::npos
-        || find_group(body, "statetable", 0, ignored) != std::string::npos || !scalar_attr(top_level_only(body), "clock_gating_integrated_cell").empty()) {
+        || find_group(body, "statetable", 0, ignored) != std::string::npos) {
+      return;
+    }
+    const auto own = top_level_only(body);
+    if (!scalar_attr(own, "clock_gating_integrated_cell").empty()) {
       return;
     }
     const auto& unit = units_.of(at);
@@ -1894,8 +1900,7 @@ public:
     cell.max_transition_ps = unit.slew;
     cell.max_fanout = unit.fanout;
     cell.name = unquote_trim(args);
-    cell.area = parse_area(body);
-    const auto own = top_level_only(body);
+    cell.area = area_from_attrs(own);
     cell.footprint = scalar_attr(own, "cell_footprint");
     bool clock = scalar_attr(own, "is_clock_cell") == "true";
     cell.physical_barrier
@@ -1964,12 +1969,16 @@ private:
 }  // namespace
 
 std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents, unsigned max_inputs) {
-  return memo_text<std::vector<Comb_cell>>(std::format("comb {}", max_inputs), contents, [&] {
+  // The pin limit is a filter on completed cells. The mapper and the
+  // technology proxy can take different subsets of the same inventory.
+  auto cells = memo_text<std::vector<Comb_cell>>("comb", contents, [&] {
     Comb_visitor scan;
-    scan.max_inputs = max_inputs;
+    scan.max_inputs = std::numeric_limits<unsigned>::max();
     scan_liberty_text(contents, scan);
     return std::move(scan.cells);
   });
+  std::erase_if(cells, [&](const auto& cell) { return cell.inputs.size() > max_inputs; });
+  return cells;
 }
 
 std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
@@ -2000,7 +2009,8 @@ public:
 
   void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
     std::string ignored;
-    if (cell_is_dont_use(body) || !scalar_attr(top_level_only(body), "clock_gating_integrated_cell").empty()) {
+    const auto own = top_level_only(body);
+    if (cell_is_dont_use(body) || !scalar_attr(own, "clock_gating_integrated_cell").empty()) {
       return;
     }
     for (const auto* state_kind : {"ff", "ff_bank", "latch", "latch_bank", "statetable"}) {
@@ -2014,8 +2024,7 @@ public:
     }
     Function_cell cell;
     cell.name = unquote_trim(args);
-    cell.area = parse_area(body);
-    const auto own = top_level_only(body);
+    cell.area = area_from_attrs(own);
     cell.physical_barrier
         = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true" || scalar_attr(own, "always_on") == "true";
     const auto known = [&](const std::string& name) {
@@ -2869,9 +2878,16 @@ Wire_load_library wire_load_library(const std::string& lib_files) {
 
 namespace {
 std::optional<Tech_proxy> scan_proxy(const std::string& lib_files) {
-  // ONE pass: the combinational inventory, the register pick and the supply.
+  // Reuse the mapper and register inventories in synthesis. A standalone
+  // proxy request still streams all three together in bounded memory.
   Each<Comb_visitor, Cell_scan_visitor, Voltage_visitor> scan;
-  scan_liberty_files(lib_files, scan);
+  if (const auto text = shared_liberty_text(lib_files)) {
+    scan.get<Comb_visitor>().cells = scan_comb_cells_text(*text, 1);
+    scan.get<Cell_scan_visitor>().out = scan_cells(lib_files);
+    scan_liberty_text(*text, scan.get<Voltage_visitor>());
+  } else {
+    scan_liberty_files(lib_files, scan);
+  }
   Tech_proxy proxy;
   // cell_truth repeats a one-input table over 64 bits: f(0)=1, f(1)=0.
   const Comb_cell* pick = nullptr;

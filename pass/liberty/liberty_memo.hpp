@@ -64,6 +64,27 @@ T remember(std::mutex& mutex, std::vector<Entry<T>>& entries, const std::string&
     throw;
   }
 }
+
+inline std::string file_key(const std::string& file) {
+  namespace fs = std::filesystem;
+  std::string key;
+  std::error_code ec;
+  const auto path = fs::canonical(file, ec);
+  const auto size = ec ? 0 : fs::file_size(path, ec);
+  const auto modified = ec ? fs::file_time_type{} : fs::last_write_time(path, ec);
+  if (ec) {
+    return {};
+  }
+  key += path.string();
+  key += '\0';
+  key += std::to_string(size);
+  key += ':';
+  // libc++ uses a 128-bit file clock. Keep the native ticks for this in-process key.
+  const auto ticks = modified.time_since_epoch().count();
+  key.append(reinterpret_cast<const char*>(&ticks), sizeof(ticks));
+  key += '\0';
+  return key;
+}
 }  // namespace memo_detail
 
 // `tag` names the parameters that select the result besides the text. Line ends after the last group mean nothing: a caller
@@ -86,7 +107,6 @@ template <class T, class Compute>
 T memo_files(std::string_view tag, const std::string& files, Compute&& compute) {
   static std::mutex mutex;
   static std::vector<memo_detail::Entry<T>> entries;
-  namespace fs = std::filesystem;
   auto key = std::string(tag);
   key += '\0';
   for (size_t at = 0; at < files.size();) {
@@ -96,21 +116,11 @@ T memo_files(std::string_view tag, const std::string& files, Compute&& compute) 
     }
     const auto to = files.find_first_of(" \t\r\n\f\v", from);
     at = to == std::string::npos ? files.size() : to;
-    std::error_code ec;
-    const auto path = fs::canonical(files.substr(from, at - from), ec);
-    const auto size = ec ? 0 : fs::file_size(path, ec);
-    const auto modified = ec ? fs::file_time_type{} : fs::last_write_time(path, ec);
-    if (ec) {
+    const auto part = memo_detail::file_key(files.substr(from, at - from));
+    if (part.empty()) {
       return compute();
     }
-    key += path.string();
-    key += '\0';
-    key += std::to_string(size);
-    key += ':';
-    // libc++ uses a 128-bit file clock. Keep the native ticks for this in-process key.
-    const auto ticks = modified.time_since_epoch().count();
-    key.append(reinterpret_cast<const char*>(&ticks), sizeof(ticks));
-    key += '\0';
+    key += part;
   }
   return memo_detail::remember(mutex, entries, key, std::forward<Compute>(compute));
 }

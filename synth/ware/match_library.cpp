@@ -602,30 +602,30 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
       it != libraries.end() && it->second.modified == modified && it->second.size == size && (!need_pairs || it->second.has_pairs)) {
     return it->second.library;
   }
-  const auto text = liberty::read_liberty_file(liberty);
+  const auto text = liberty::share_liberty_file(liberty);
   if (!text) {
     why = "cannot read the Liberty file";
     return nullptr;
+  }
+  // Parse timing while the other synthesis readers build the shared cell
+  // index. Starting with the combinational inventory would wait on them.
+  std::shared_ptr<const liberty::timing::Library> timing;
+  try {
+    timing = liberty::timing::parse_shared(*text);
+  } catch (const std::exception&) {
+    timing.reset();  // a library the timing parser rejects still maps, with unit delays
   }
   auto cells = liberty::scan_comb_cells_text(*text, kMaxGatePins);
   for (auto& cell : cells) {
     cell.clock_buffer |= lef_clock_buffers.contains(cell.name);
   }
-  std::optional<liberty::timing::Library> timing;
-  try {
-    timing = liberty::timing::parse(*text);
-  } catch (const std::exception&) {
-    timing.reset();  // a library the timing parser rejects still maps, with unit delays
-  }
-  auto library = Match_library::build(cells, timing ? &*timing : nullptr, why);
+  auto library = Match_library::build(cells, timing.get(), why);
   if (!library) {
     return nullptr;
   }
   if (need_pairs) {
-    library->pairs_ = paired_cells(*text, timing ? &*timing : nullptr, true);
-    if (timing) {
-      library->timing_ = std::make_shared<const liberty::timing::Library>(std::move(*timing));
-    }
+    library->pairs_ = paired_cells(*text, timing.get(), true);
+    library->timing_ = std::move(timing);
   }
   auto shared = std::make_shared<const Match_library>(std::move(*library));
   libraries.insert_or_assign(key, Cached_library{modified, size, need_pairs, shared});

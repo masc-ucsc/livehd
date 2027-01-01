@@ -529,7 +529,10 @@ this rewrite. The timer checks the whole change before accepting it.
 Outside [relaxed setup](#relaxed-setup), one critical-window sweep follows with
 [local sizing](#local-sizing-and-clock-requests), and up to four without it.
 A design that passes with `synth.timing.window_percent` of its period
-to spare by now recovers area instead, down to that window. For the direct
+to spare by now recovers area instead, down to that window. When an output
+buffer can go only by spending some of that port's spare slack, the bypass
+must preserve the worst loaded setup slack, including on side paths.
+Untimed outputs still have to preserve their loaded arrival. For the direct
 balanced delay objective, when all endpoints pass by less than that,
 removing a branch must preserve each affected endpoint's margin up to its
 setup budget. The sizer can still improve worst slack by changing drive

@@ -3,10 +3,18 @@
 
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 
 namespace livehd::liberty {
+
+// Hold a synthesis input for the lifetime of the command. Concurrent readers
+// share the immutable text and its lazily built cell index. The last owner
+// releases both. Other files keep using the bounded streaming reader.
+std::shared_ptr<const std::string> share_liberty_file(const std::string& path);
+// The current snapshot if a caller already holds this version of the file.
+std::shared_ptr<const std::string> shared_liberty_text(const std::string& path);
 
 // A Liberty file as text; a `.gz` one is decompressed (ABC, the mapper,
 // reads a gzipped Liberty natively, so every other reader must too). At most

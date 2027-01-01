@@ -176,10 +176,10 @@ void factor_masked_muxes(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Bu
 }
 
 // Output reductions often differ by one input, but independent balancing
-// buries the common result in different trees. For the compact cover only,
+// buries the common result in different trees. For the compact cover and for parity words,
 // reuse that output as one operand. The subsequent balance removes unused
 // nodes and treats the shared result as a boundary.
-void factor_reductions(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work) {
+void factor_reductions(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work, bool parity_only = false) {
   using Kind = xag::Xag::Kind;
   using Signal = xag::Xsignal;
   struct Reduction {
@@ -189,6 +189,9 @@ void factor_reductions(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budg
   };
   constexpr size_t limit = 64;
   for (auto op : {Kind::xor_gate, Kind::and_gate}) {
+    if (parity_only && op != Kind::xor_gate) {
+      continue;
+    }
     std::vector<Reduction> rows;
     for (size_t i = 0; i < roots.size(); ++i) {
       if (graph.node(roots[i].id).kind != op) {
@@ -506,6 +509,10 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     auto trial = work.slice(4000000);
     if (word) {
       seed->word_saved = factor_word(logic.graph, roots, trial);
+      // Expose nested parities as taps before building the shared prefix.
+      if (!factor && roots.size() <= 4096 && chains != xag::Chain_prefix::ripple) {
+        factor_reductions(logic.graph, roots, trial, true);
+      }
     } else {
       auto graph = logic.graph;
       auto ends = roots;

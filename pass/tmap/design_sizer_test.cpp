@@ -2715,6 +2715,38 @@ TEST(DesignSizer, FastOutputIsolationStaysWhereThePathNeedsIt) {
   }
 }
 
+TEST(DesignSizer, AreaRecoveryBypassesOnlyTheNoncriticalOutput) {
+  for (const bool recover : {false, true}) {
+    Design d(300, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+    d.inputs.io_load_ff = 12;
+    d.inputs.sdc_text += "set_input_delay -clock v 100 [get_ports b]\nset_output_delay -clock v 0 [all_outputs]\n";
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("y", 3);
+    io->add_output("z", 4);
+    const auto graph = io->create_graph();
+    for (const auto& [input, output] : {
+             std::pair{"a", "y"},
+             std::pair{"b", "z"}
+    }) {
+      const auto inv = d.cell(*graph, "INVx1", std::string(input) + "_INVx1");
+      const auto buf = d.cell(*graph, "BUFx4", std::string(output) + "_BUFx4");
+      graph->get_input_pin(input).connect_sink(inv.create_sink_pin("A"));
+      inv.create_driver_pin("Y").connect_sink(buf.create_sink_pin("A"));
+      buf.create_driver_pin("Y").connect_sink(graph->get_output_pin(output));
+    }
+    const auto sized
+        = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                            {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 16, .realized = true, .area_priority = recover, .size_output_buffers = true});
+    EXPECT_FALSE(sized.reverted);
+    EXPECT_EQ(has(*graph, "y_"), !recover);
+    EXPECT_TRUE(has(*graph, "z_"));
+    EXPECT_NEAR(sized.wns_after_ps, sized.wns_before_ps, .01);
+    EXPECT_EQ(sized.area_after < sized.area_before, recover);
+  }
+}
+
 TEST(DesignSizer, ADesignWithTimeToSpareRecoversArea) {
   // With 200 ps the slack is just short of the guard band of 20. The path gets faster first, and an area sweep then takes
   // back what it has beyond the band.

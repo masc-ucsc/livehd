@@ -98,106 +98,6 @@ bool Liberty_input::rewind() {
 
 namespace {
 
-// Comment-free text, whatever way the blocks cut the input. A quoted string
-// keeps its slashes; a line comment keeps its newline; an unfinished comment
-// takes the rest of the input.
-class Comment_filter {
-  enum class State { code, slash, quote, quote_escape, block, block_star, line };
-  State state_ = State::code;
-  bool separate_ = false, previous_word_ = false;
-
-public:
-  template <class Out>
-  void strip(std::string_view text, Out&& out) {
-    size_t i = 0;
-    while (i < text.size()) {
-      switch (state_) {
-        case State::code: {
-          const auto j = find_any<'"', '/'>(text, i);
-          if (j == npos) {
-            out(text.substr(i));
-            previous_word_ = ident_char(text.back()) || text.back() == '.';
-            return;
-          }
-          if (text[j] == '"') {
-            out(text.substr(i, j + 1 - i));
-            previous_word_ = false;
-            state_ = State::quote;
-          } else {
-            out(text.substr(i, j - i));
-            separate_ = j == 0 ? previous_word_ : ident_char(text[j - 1]) || text[j - 1] == '.';
-            previous_word_ = false;
-            state_ = State::slash;
-          }
-          i = j + 1;
-          break;
-        }
-        case State::slash:
-          if (text[i] == '*') {
-            state_ = State::block;
-            ++i;
-          } else if (text[i] == '/') {
-            state_ = State::line;
-            ++i;
-          } else {
-            out(std::string_view{"/"});
-            state_ = State::code;  // text[i] is read again as code
-          }
-          break;
-        case State::quote: {
-          const auto j = find_any<'"', '\\'>(text, i);
-          if (j == npos) {
-            out(text.substr(i));
-            return;
-          }
-          out(text.substr(i, j + 1 - i));
-          state_ = text[j] == '"' ? State::code : State::quote_escape;
-          i = j + 1;
-          break;
-        }
-        case State::quote_escape:
-          out(text.substr(i, 1));
-          state_ = State::quote;
-          ++i;
-          break;
-        case State::block: {
-          const auto j = text.find('*', i);
-          if (j == npos) {
-            return;
-          }
-          state_ = State::block_star;
-          i = j + 1;
-          break;
-        }
-        case State::block_star:
-          // A removed comment cannot join two number/identifier tokens.
-          if (text[i] == '/' && separate_) {
-            out(std::string_view{" "});
-          }
-          state_ = text[i] == '/' ? State::code : text[i] == '*' ? State::block_star : State::block;
-          ++i;
-          break;
-        case State::line: {
-          const auto j = text.find('\n', i);
-          if (j == npos) {
-            return;
-          }
-          state_ = State::code;
-          i = j;  // the newline stays
-          break;
-        }
-      }
-    }
-  }
-  template <class Out>
-  void end(Out&& out) {
-    if (state_ == State::slash) {
-      out(std::string_view{"/"});
-      state_ = State::code;
-    }
-  }
-};
-
 // `text` ends just before a '{'. When it ends with `keyword (args)` -- the
 // keyword a whole word, `args` up to the first ')' -- cut that head off the
 // text and return true.
@@ -237,48 +137,104 @@ public:
 
   [[nodiscard]] bool stopped() const { return stop_; }
 
-  // The next piece of comment-free text.
+  // Find comments and group delimiters in the same pass. Keep quoted
+  // tables in the pending span, including escaped quotes and braces.
+  // A block may end in any state, even between the bytes of a delimiter.
   void feed(std::string_view text) {
-    size_t i = 0;
+    size_t start = 0, i = 0;
     while (i < text.size() && !stop_) {
-      if (quote_ == Quote::escape) {
-        emit(text.substr(i, 1));
-        quote_ = Quote::open;
-        ++i;
-        continue;
-      }
-      if (quote_ == Quote::open) {
-        const auto j = find_any<'"', '\\'>(text, i);
-        if (j == npos) {
-          emit(text.substr(i));
-          return;
+      switch (state_) {
+        case State::code: {
+          const auto j = find_any<'"', '/', '{', '}'>(text, i);
+          if (j == npos) {
+            emit(text.substr(start));
+            previous_word_ = ident_char(text.back()) || text.back() == '.';
+            return;
+          }
+          i = j + 1;
+          if (text[j] == '"') {
+            previous_word_ = false;
+            state_ = State::quote;
+            break;
+          }
+          emit(text.substr(start, j - start));
+          start = i;
+          if (text[j] == '/') {
+            separate_ = j == 0 ? previous_word_ : ident_char(text[j - 1]) || text[j - 1] == '.';
+            state_ = State::slash;
+          } else if (in_cell_) {
+            cell_brace(text[j]);
+          } else {
+            scope_brace(text[j]);
+          }
+          previous_word_ = false;
+          break;
         }
-        emit(text.substr(i, j + 1 - i));
-        quote_ = text[j] == '"' ? Quote::none : Quote::escape;
-        i = j + 1;
-        continue;
+        case State::slash:
+          if (text[i] == '*') {
+            state_ = State::block;
+            ++i;
+          } else if (text[i] == '/') {
+            state_ = State::line;
+            ++i;
+          } else {
+            emit("/");
+            state_ = State::code;  // read text[i] again as code
+          }
+          start = i;
+          break;
+        case State::quote: {
+          const auto j = find_any<'"', '\\'>(text, i);
+          if (j == npos) {
+            emit(text.substr(start));
+            return;
+          }
+          state_ = text[j] == '"' ? State::code : State::quote_escape;
+          i = j + 1;
+          break;
+        }
+        case State::quote_escape:
+          state_ = State::quote;
+          ++i;
+          break;
+        case State::block: {
+          const auto j = text.find('*', i);
+          if (j == npos) {
+            return;
+          }
+          state_ = State::block_star;
+          start = i = j + 1;
+          break;
+        }
+        case State::block_star:
+          // A removed comment cannot join two number/identifier tokens.
+          if (text[i] == '/' && separate_) {
+            emit(" ");
+          }
+          state_ = text[i] == '/' ? State::code : text[i] == '*' ? State::block_star : State::block;
+          start = ++i;
+          break;
+        case State::line: {
+          const auto j = text.find('\n', i);
+          if (j == npos) {
+            return;
+          }
+          state_ = State::code;
+          start = i = j;  // the newline stays
+          break;
+        }
       }
-      const auto j = find_any<'"', '{', '}'>(text, i);
-      if (j == npos) {
-        emit(text.substr(i));
-        return;
-      }
-      emit(text.substr(i, j - i));
-      const char c = text[j];
-      i = j + 1;
-      if (c == '"') {
-        emit(std::string_view{"\""});
-        quote_ = Quote::open;
-      } else if (in_cell_) {
-        cell_brace(c);
-      } else {
-        scope_brace(c);
-      }
+    }
+    if (start < i) {
+      emit(text.substr(start, i - start));
     }
   }
 
   // The end of the input: a cell still open is dropped, as an unclosed one always was.
   stream_detail::Outcome finish() {
+    if (state_ == State::slash) {
+      emit("/");
+    }
     const bool unclosed = in_library_;
     in_cell_ = false;
     if (unclosed) {
@@ -293,7 +249,9 @@ public:
   stream_detail::Outcome take() { return std::move(outcome_); }
 
 private:
-  enum class Quote { none, open, escape };
+  enum class State { code, slash, quote, quote_escape, block, block_star, line };
+  State state_ = State::code;
+  bool separate_ = false, previous_word_ = false;
 
   void emit(std::string_view text) {
     if (in_cell_) {
@@ -403,7 +361,6 @@ private:
   const std::vector<std::string>* known_;
   stream_detail::Outcome outcome_;
   std::string file_, library_, body_, args_;
-  Quote quote_ = Quote::none;
   bool in_library_ = false, in_cell_ = false, store_ = false, visited_ = false, stop_ = false;
   size_t nest_ = 0, cell_depth_ = 0, opened_ = 0, mark_ = 0;
 };
@@ -414,14 +371,12 @@ namespace stream_detail {
 Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_before, const std::vector<std::string>* known) {
   LHD_BENCH("liberty", "liberty.scan");  // one pass over a library: `lhd --bench` shows how many a run makes
   Scanner scanner(visitor, libraries_before, known);
-  Comment_filter filter;
-  const auto feed = [&](std::string_view text) { scanner.feed(text); };
   while (!scanner.stopped()) {
     const auto block = input.read();
     if (block.empty()) {
       break;
     }
-    filter.strip(block, feed);
+    scanner.feed(block);
   }
   if (!input.ok()) {
     auto outcome = scanner.take();
@@ -431,7 +386,6 @@ Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_be
   if (scanner.stopped()) {
     return scanner.take();
   }
-  filter.end(feed);
   return scanner.finish();
 }
 }  // namespace stream_detail

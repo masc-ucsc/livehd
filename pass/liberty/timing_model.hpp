@@ -3,6 +3,7 @@
 
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -98,6 +99,8 @@ struct Library {
 // whose normalized model is identical (the same macro library loaded twice, e.g.
 // appended to a merged synth.liberty and also listed in synth.macro_liberty) does
 // not depend on order and is kept once. The error names the cell and both libraries.
+// Mapping, sizing and STA can use the same immutable tables across threads.
+std::shared_ptr<const Library> parse_shared(std::string_view text);
 Library parse(std::string_view text);
 // Optional structural metadata for clock synthesis, collected from the same parsed Liberty.
 struct Clock_structure {

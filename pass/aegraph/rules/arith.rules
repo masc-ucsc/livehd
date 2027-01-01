@@ -382,3 +382,9 @@
   => (Or (And (EQ x 0) down (EQ up 0)) (And (EQ x (k d)) up (EQ down 0)))
   :example (GT (Get_mask (Sum (as (Get_mask $x 0 5) (LT $u 0)) (bs (LT $d 0))) 0 6) 31)
   :doc "Detect either saturation boundary directly from the unsigned count and unit enables.")
+
+(alt eq_product_zero 30
+  (EQ (Mult x y) 0)
+  => (Or (EQ x 0) (EQ y 0))
+  :example (EQ (Mult $x $y) 0)
+  :doc "A full product is zero exactly when either factor is zero. A truncation between the product and the test prevents the match.")

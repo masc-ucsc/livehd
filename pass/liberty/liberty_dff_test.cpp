@@ -20,7 +20,9 @@
 #include <thread>
 #include <vector>
 
+#include "bench.hpp"
 #include "gtest/gtest.h"
+#include "liberty_text.hpp"
 #include "liberty_memo.hpp"
 
 namespace {
@@ -64,6 +66,37 @@ TEST(LibertyFunctionCells, RequiresACompleteLibraryFile) {
   EXPECT_FALSE(livehd::liberty::scan_function_cells(path));
   EXPECT_FALSE(livehd::liberty::scan_function_cells(write_lib("missing_group.lib", "library")));
   EXPECT_TRUE(livehd::liberty::scan_function_cells(write_lib("empty_group.lib", "library(x) {}")));
+}
+
+TEST(LibertyMemo, SynthesisReadersUseOneScanEvenWithLateDeclarations) {
+  using namespace livehd::liberty;
+  const auto path = write_lib("shared-inventory.lib", lib(q_cell("storage", 3) + "nom_voltage : 1.25;\n"));
+  const auto text = share_liberty_file(path);
+  ASSERT_TRUE(text);
+  const auto trace = path + ".json";
+  ASSERT_TRUE(livehd::bench::start({.path = trace, .process = "shared library", .min_slice_us = 0}));
+  {
+    std::jthread proxy([&] {
+      const auto p = tech_proxy(path);
+      ASSERT_TRUE(p);
+      EXPECT_EQ(p->voltage, 1.25);
+      EXPECT_EQ(p->flop_cell, "storage");
+    });
+    std::jthread mapper([&] {
+      EXPECT_EQ(scan_comb_cells_text(*text, 9).size(), 1u);
+      EXPECT_EQ(scan_function_cells_text(*text).size(), 1u);
+    });
+    EXPECT_EQ(scan_dff_cells(path).size(), 1u);
+    EXPECT_TRUE(scan_memory_cells(path).empty());
+    EXPECT_TRUE(scan_logic_cells(path, {"unused"}).empty());
+    (void)wire_load_library(path);
+  }
+  const auto report = livehd::bench::finish();
+  std::ifstream in(report.trace);
+  const std::string events{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  const auto start = events.find("liberty.scan");
+  ASSERT_NE(start, std::string::npos);
+  EXPECT_EQ(events.find("liberty.scan", start + 1), std::string::npos);
 }
 
 // A command starts the scans of its library ahead of the steps that need them.

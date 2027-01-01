@@ -11,10 +11,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "liberty_text.hpp"
 
 namespace {
 
@@ -123,6 +125,48 @@ TEST(LibertyStream, ALibraryThatStatesSomethingAfterACellIsReadWhole) {
   // Blank text after the cells is not a statement: one pass, the text as read.
   const auto plain = scan("library (L) { a : 1; cell (A) {}  \n }");
   EXPECT_EQ(plain[1], "cell A {} lib#1 in text=[ a : 1; ] sofar=[ a : 1; ]");
+}
+
+TEST(LibertyStream, SharedReadersSeeTheSameLateHeadersAndIndependentSelections) {
+  using namespace livehd::liberty;
+  const std::string text = R"(library(A) { k : 1; cell(x) { a : "/* }"; } k : 2; cell(y) {} }
+    /* separator */ library(B) { cell(z) { area : 3; } })";
+  const auto path = write_gz("shared.lib.gz", text);
+  const auto expected = scan(text, 3);
+  auto held = share_liberty_file(path);
+  ASSERT_TRUE(held);
+  EXPECT_EQ(*held, text);
+  EXPECT_EQ(read_liberty_file(path, 5), text.substr(0, 5));
+  auto other = std::async(std::launch::async, [&] {
+    Recorder r;
+    r.skip = "y";
+    scan_liberty_text(*held, r);
+    return r.events;
+  });
+  Recorder all;
+  EXPECT_EQ(scan_liberty_files(path, all), 1u);
+  EXPECT_EQ(all.events, expected);
+  Recorder skip;
+  skip.skip = "y";
+  EXPECT_EQ(other.get(), scan(text, 7, skip));
+  Recorder stop;
+  stop.stop_after = "x";
+  EXPECT_EQ(scan_liberty_files(path, stop), 1u);
+  EXPECT_EQ(stop.events.size(), 2u);
+  EXPECT_EQ(share_liberty_file(path).get(), held.get());
+
+  // Replacing a file must not affect readers of the previous revision.
+  const std::string replacement = "library(C) { cell(w) {} }";
+  write_gz("shared.lib.gz", replacement);
+  EXPECT_FALSE(shared_liberty_text(path));
+  auto changed = share_liberty_file(path);
+  ASSERT_TRUE(changed);
+  EXPECT_EQ(*changed, replacement);
+  Recorder old;
+  scan_liberty_text(*held, old);
+  EXPECT_EQ(old.events, expected);
+  changed.reset();
+  EXPECT_FALSE(shared_liberty_text(path));
 }
 
 TEST(LibertyStream, UnwantedBodiesAreSkippedAndDoneStopsTheRead) {

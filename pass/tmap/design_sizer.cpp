@@ -1658,7 +1658,16 @@ static std::optional<Design_size_stats> try_sizing(hhds::GraphLibrary& library, 
         size_output(engine, branch, pins);
       }
       const auto wns = engine.wns(), tns = total(), slack = output_slack(engine, pins);
-      const auto safe_bypass = [&](size_t mark) { return output_slack(engine, pins) >= slack - tie_ps && no_worse(mark, wns, tns); };
+      // In area recovery an off-path output can spend its slack down to
+      // the worst loaded endpoint. Keep the achieved WNS, including side
+      // paths. An untimed output still competes on its own arrival.
+      const bool spare = !pins.empty() && options.area_priority && wns >= window && slack > wns + tie_ps;
+      const auto safe_bypass = [&](size_t mark) {
+        const auto next = output_slack(engine, pins);
+        const bool preserves_port = next >= slack - tie_ps;
+        const bool spends_spare = spare && next >= wns - tie_ps && engine.wns() >= wns - tie_ps;
+        return (preserves_port || spends_spare) && no_worse(mark, wns, tns);
+      };
       // Different instantiations can have different drivers, including
       // registers without a sizing ladder. Try the existing strengths together.
       if (!common_driver) {

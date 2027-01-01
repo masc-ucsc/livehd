@@ -67,6 +67,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `eq_masked_diff_zero` | alt | 30 | EQ | generic | bv-swept | arith.rules:209 | (x - y) mod 2^n == 0 is x mod 2^n == y mod 2^n. |
 | `eq_masked_sum_const_add` | simplify | 30 | EQ | generic | bv-swept | arith.rules:161 | (x + c) mod 2^n == d is x mod 2^n == (d - c) mod 2^n: the wrapped counter compare without the adder. |
 | `eq_masked_sum_const_sub` | simplify | 30 | EQ | generic | bv-swept | arith.rules:168 | (x - c) mod 2^n == d is x mod 2^n == (d + c) mod 2^n. |
+| `eq_product_zero` | alt | 30 | EQ | generic | bv-swept | arith.rules:386 | A full product is zero exactly when either factor is zero. A truncation between the product and the test prevents the match. |
 | `eq_sum_const_add` | alt | 30 | EQ | generic | bv-swept | arith.rules:76 | (x + c) == d is x == d - c. |
 | `eq_sum_const_sub` | simplify | 30 | EQ | generic | bv-swept | arith.rules:82 | (x - c) == d is x == d + c. |
 | `gt_const_sum_add` | simplify | 30 | GT | generic | bv-swept | arith.rules:124 | d > (x + c) is d - c > x. |
@@ -203,7 +204,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `guarded_sum` | simplify | 24 | Mux | +bits | native-unverified | count.cpp:320 | `if (s) n = n + x` run after run: Mux(s2, h, h + x2) over h = Mux(s1, n, n + x1) is n + Mux(s1, 0, x1) + Mux(s2, 0, x2). The muxes hold one carry chain behind the other; the sum adds all terms at once. One conditional add stays as it is: its select may be late, and as a gate of the term it would have to pass the carries. A register with few such adds keeps its muxes too, which become its enable. The last link takes the whole run (Ctx::inner_link). |
 | `first_one_index` | simplify | 23 | Mux | +bits | native-unverified | count.cpp:861 | A run of `v[0] ? 0 : v[1] ? 1 : ..`, over distinct bits of one word and constants only, encodes the first bit that is set. With the bits in the order of the run, h & -h keeps that bit alone, and each bit of the result is an OR of some of its bits. The muxes pass every bit of the word in turn; one carry finds the first one. |
 
-Total: 157 rules.
+Total: 158 rules.
 
 ## Analyses
 

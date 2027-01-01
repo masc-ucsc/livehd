@@ -1517,16 +1517,16 @@ std::shared_ptr<const Cell_types> cell_types(const Report_inputs& inputs, Sdc_un
     }
     return cache->types;
   }
-  const auto liberty = liberty::timing::parse(inputs.liberty_text);
-  std::optional<liberty::timing::Library> hold;
+  const auto liberty = liberty::timing::parse_shared(inputs.liberty_text);
+  std::shared_ptr<const liberty::timing::Library> hold;
   if (!inputs.hold_liberty_text.empty()) {
-    hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
+    hold = liberty::timing::parse_shared(inputs.hold_liberty_text);
   }
-  const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
+  const std::array<const liberty::timing::Library*, 2> libraries{liberty.get(), hold.get()};
   const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
   const size_t corners = hold ? 2 : 1;
   auto types = std::make_shared<const Cell_types>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners), inputs.model));
-  const Sdc_units read{liberty.time_unit_ps, liberty.capacitance_unit_ff};
+  const Sdc_units read{liberty->time_unit_ps, liberty->capacitance_unit_ff};
   if (units) {
     *units = read;
   }
@@ -2033,8 +2033,8 @@ std::shared_ptr<const physical::Region_areas> Synth_timing::wire_regions() const
 const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
 
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs) {
-  const auto liberty = liberty::timing::parse(inputs.liberty_text);
-  const std::array corners{&liberty};
+  const auto liberty = liberty::timing::parse_shared(inputs.liberty_text);
+  const std::array corners{liberty.get()};
   const std::array names{inputs.corner_name};
   const auto types = Cell_types::build(corners, names);
   const auto io = library.find_io(top);

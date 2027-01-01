@@ -14,7 +14,9 @@
 // The text goes by a block at a time, comments are dropped on the way, and a
 // visitor is handed one `cell (name) { body }` at a time plus the little text
 // that is not a cell (the library header: units, templates, bus types). The
-// largest thing in memory is one cell body.
+// largest thing in memory is one cell body, except for a file a caller holds
+// through share_liberty_file() (liberty_text.hpp): its text and every cell
+// body stay in memory until the last holder releases them.
 namespace livehd::liberty {
 
 // The bytes of one Liberty file (a `.gz` one decompressed), or of a text the
@@ -98,6 +100,9 @@ struct Outcome {
 };
 // One pass. `known` (from an earlier pass over the same input) supplies each library's whole text from its start.
 Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_before, const std::vector<std::string>* known);
+// A file held by share_liberty_file, or a view of that exact text.
+bool visit_shared_file(const std::string& path, Liberty_visitor& visitor, size_t& libraries);
+bool visit_shared_text(std::string_view text, Liberty_visitor& visitor);
 }  // namespace stream_detail
 
 // Scan one input into `visitor`. The visitor is a value: it is updated only
@@ -128,6 +133,9 @@ bool scan_liberty(Liberty_input& input, Visitor& visitor, size_t& libraries) {
 // A text the caller owns.
 template <class Visitor>
 void scan_liberty_text(std::string_view text, Visitor& visitor) {
+  if (stream_detail::visit_shared_text(text, visitor)) {
+    return;
+  }
   Liberty_input input(text);
   size_t libraries = 0;
   scan_liberty(input, visitor, libraries);
@@ -148,7 +156,10 @@ size_t scan_liberty_files(const std::string& lib_files, Visitor& visitor) {
     if (visitor.done()) {
       break;
     }
-    if (auto input = Liberty_input::open(lib_files.substr(from, at - from))) {
+    const auto path = lib_files.substr(from, at - from);
+    if (stream_detail::visit_shared_file(path, visitor, libraries)) {
+      ++read;
+    } else if (auto input = Liberty_input::open(path)) {
       read += scan_liberty(*input, visitor, libraries) ? 1 : 0;
     }
   }

@@ -171,11 +171,8 @@ std::string_view lost(const Score& old, const Score& now) {
 Pair_stats pack_design_pairs(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
                              const Pair_options& options) {
   Pair_stats stats;
-  std::optional<liberty::timing::Library> timing;
-  if (options.timing) {
-    timing = liberty::timing::parse(inputs.liberty_text);
-  }
-  auto pairs = paired_cells(inputs.liberty_text, timing ? &*timing : nullptr);
+  const auto timing = options.timing ? liberty::timing::parse_shared(inputs.liberty_text) : nullptr;
+  auto pairs = paired_cells(inputs.liberty_text, timing.get());
   std::erase_if(
       pairs, [&](const auto& pair) { return !(pair.inputs.size() == 1 ? options.buffers : options.logic) || (options.available && !options.available(pair)); });
   if (pairs.empty()) {
