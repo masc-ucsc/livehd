@@ -863,6 +863,8 @@ inline constexpr std::string_view kDefaultFanoutClockMax = "24";
 inline constexpr std::string_view kDefaultChunkAdaptiveAspect = "auto";
 inline constexpr std::string_view kDefaultDrShortSearch = "true";
 inline constexpr std::string_view kDefaultDrBudgetRetryMult = "4";
+inline constexpr std::string_view kDefaultDrSoftSpacing = "true";
+inline constexpr std::string_view kDefaultDrCouplingWindowPercent = "5";
 inline constexpr std::string_view kDefaultClockGateMinBits = "4";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultWareDirect = "auto";
@@ -2086,6 +2088,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "changes of a cell tried on the timer per round at most in the sizing after the hold repair of the default flow "
      "(detail_router.final_size), for example 1000: the timer then chooses the changes, each on top of those before it, half of a refused "
      "batch is tried again, and dr.post_size_rounds is 4 and dr.post_size_cells 100 unless they are set. 0: estimates choose"},
+    {"dr.coupling_window_percent", kDefaultDrCouplingWindowPercent, Synth_set_option::Kind::file,
+     "after final sizing with routed extraction and a physical clock tree, try moving coupled signals next to paths within this "
+     "percentage of the worst delay. Keep the verified route only on a setup improvement. 0 disables the pass"},
     {"dr.post_size_target_percent", "0", Synth_set_option::Kind::file,
      "with dr.post_size: target routed setup slack for candidate selection, as a percentage of the critical path delay"},
     {"dr.post_size_cells", "100", Synth_set_option::Kind::file, "with dr.post_size: cells resized per round at most, by gain per touched net"},
@@ -2301,6 +2306,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: extra share of the price of a wire where every track of its layer in the gcell is taken (1: twice the price). It "
      "starts at half of the tracks, so nets move to the next layer before the pins below a full one are shut in. Clocks keep "
      "the plain price, and so do all nets without dr.gcell_repair; 0 is off"},
+    {"dr.soft_spacing", kDefaultDrSoftSpacing, Synth_set_option::Kind::boolean,
+     "during detailed routing, give tracks beside long clock wires and signals in the timing window second priority. "
+     "The search makes them available when a clear path would need a long detour"},
     {"dr.space_frac", "0", Synth_set_option::Kind::file,
      "with route: share of the nets, those with the worst slack, that keep the tracks beside their long wires empty where they are "
      "free (0.02: two of a hundred). The wires then couple to fewer neighbours; 0 is off"},

@@ -22,13 +22,48 @@ Dlop clear_unknown(const Dlop& c) {
   // `unsigned_result == false`: the MSB is the sign bit, as in the source value.
   return *Dlop::from_binary(text, false);
 }
+
+struct Rewire {
+  hhds::Pin_class sink;
+  hhds::Pin_class driver;
+};
+
+void collect(const hhds::Pin_class& sink, std::vector<Rewire>& todo) {
+  for (auto driver : sink.get_driver_pins()) {
+    if (driver.is_const() && gu::const_of(driver).has_unknowns() && gu::const_of(driver).is_integer()) {
+      todo.push_back({sink, driver});
+    }
+  }
+}
+
+size_t refine(hhds::Graph& g, std::vector<Rewire>& todo) {
+  for (auto sink : g.get_output_node().inp_sorted_pins()) {
+    collect(sink, todo);
+  }
+  for (const auto& r : todo) {
+    const auto refined = gu::create_const(g, clear_unknown(gu::const_of(r.driver)));
+    r.sink.del_sink(r.driver);
+    refined.connect_sink(r.sink);
+  }
+  return todo.size();
+}
 }  // namespace
 
+size_t refine_unknown_boundaries(hhds::Graph& g) {
+  std::vector<Rewire> todo;
+  for (auto node : g.body().nodes()) {
+    // Resolve don't-cares on RTL boundaries, including pass-through wrappers.
+    // Direct ties on opaque cells belong to the placement unknown_const policy.
+    if (gu::is_type_sub(node) && !node.is_loop_subnode() && node.get_subnode_graph()) {
+      for (auto sink : node.inp_sorted_pins()) {
+        collect(sink, todo);
+      }
+    }
+  }
+  return refine(g, todo);
+}
+
 size_t refine_unknown(hhds::Graph& g) {
-  struct Rewire {
-    hhds::Pin_class sink;
-    hhds::Pin_class driver;
-  };
   std::vector<Rewire> todo;
   for (auto node : g.body().nodes()) {
     const auto op = gu::type_op_of(node);
@@ -42,28 +77,10 @@ size_t refine_unknown(hhds::Graph& g) {
       if (op == Ntype_op::Flop && Ntype::get_sink_name(Ntype_op::Flop, sink.get_port_id()) != "din") {
         continue;
       }
-      for (auto driver : sink.get_driver_pins()) {
-        if (driver.is_const() && gu::const_of(driver).has_unknowns() && gu::const_of(driver).is_integer()) {
-          todo.push_back({sink, driver});
-        }
-      }
+      collect(sink, todo);
     }
   }
-  for (auto sink : g.get_output_node().inp_sorted_pins()) {
-    for (auto driver : sink.get_driver_pins()) {
-      if (driver.is_const() && gu::const_of(driver).has_unknowns() && gu::const_of(driver).is_integer()) {
-        todo.push_back({sink, driver});
-      }
-    }
-  }
-  size_t n = 0;
-  for (const auto& r : todo) {
-    const auto refined = gu::create_const(g, clear_unknown(gu::const_of(r.driver)));
-    r.sink.del_sink(r.driver);
-    refined.connect_sink(r.sink);
-    ++n;
-  }
-  return n;
+  return refine(g, todo);
 }
 
 }  // namespace livehd::sweep

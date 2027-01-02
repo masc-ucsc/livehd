@@ -47,6 +47,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -99,7 +100,7 @@ bool g_walls = true;
 std::vector<Prp2lnast::Contract_goal> g_list;
 std::set<std::string> g_opt_outs;
 std::string g_claim;
-std::set<std::string> g_reading;  // files whose imports are being followed
+thread_local std::set<std::string> g_reading;  // files on this worker's import stack
 std::vector<std::string> g_helpers;
 
 // What the caller of a lambda may read of it: its outputs, and the models its
@@ -119,6 +120,8 @@ struct File_info {
   std::map<std::string, std::vector<std::string>> tuples;  // type name -> its fields
 };
 std::map<std::string, File_info> g_files;
+std::mutex g_files_mutex;
+std::mutex g_records_mutex;  // g_list, g_opt_outs and g_claim: units are lowered in parallel
 
 std::string_view bytes(std::string_view src, const Ast* n) { return src.substr(n->start_byte, n->end_byte - n->start_byte); }
 
@@ -337,14 +340,19 @@ std::string wall_of(std::string_view file, std::string_view src, const Ast* lamb
 }
 
 const File_info& file_info(const std::string& file, std::string_view given) {
-  if (const auto it = g_files.find(file); it != g_files.end()) {
-    return it->second;
+  {
+    const std::lock_guard lock(g_files_mutex);
+    if (const auto it = g_files.find(file); it != g_files.end()) {
+      return it->second;
+    }
   }
+  // Imports can re-enter file_info. Build privately, then publish a complete
+  // entry. Map references stay valid until the workers finish the compile.
   std::string src(given);
   if (src.empty()) {
     src = Prp2lnast::contract_walls(file, livehd::prp_import::read_unit(file).value_or(std::string{}));
   }
-  auto& info = g_files[file];
+  File_info info;
   const auto name_of = [&](const Ast* n) { return std::string(str_tools::canonical_escaped_ident(bytes(src, n))); };
   try {
     prpparse::Source_buffer buf(file, src);
@@ -452,7 +460,8 @@ const File_info& file_info(const std::string& file, std::string_view given) {
   for (auto& [name, c] : info.lambdas) {
     c.closed = info.lambdas.contains(name + std::string(k_wall));
   }
-  return info;
+  const std::lock_guard lock(g_files_mutex);
+  return g_files.try_emplace(file, std::move(info)).first->second;
 }
 
 }  // namespace
@@ -494,7 +503,10 @@ void Prp2lnast::set_contract_goals(bool on, std::string_view top, std::vector<st
   }
   g_only = only;
   g_goals = on;
-  g_files.clear();
+  {
+    const std::lock_guard lock(g_files_mutex);
+    g_files.clear();
+  }
   g_top = top;
   g_helpers = std::move(helper_files);
 }
@@ -758,13 +770,15 @@ private:
   void list_goal(const std::string& unit, const std::string& name, const Ast* at, std::string_view why = {}) {
     const auto& src = p_.prp_file;
     const auto end = src.begin() + static_cast<long>(std::min<size_t>(at == nullptr ? 0 : at->start_byte, src.size()));
-    g_list.push_back({.unit = unit,
-                      .name = name,
-                      .file = std::filesystem::path(p_.src_filename).filename().string(),
-                      .line = 1 + static_cast<size_t>(std::count(src.begin(), end, '\n')),
-                      .open = !why.empty(),
-                      .why = std::string(why),
-                      .text = why.empty() ? std::string{} : reached_text(p_.src_filename, src)});
+    Prp2lnast::Contract_goal goal{.unit = unit,
+                                  .name = name,
+                                  .file = std::filesystem::path(p_.src_filename).filename().string(),
+                                  .line = 1 + static_cast<size_t>(std::count(src.begin(), end, '\n')),
+                                  .open = !why.empty(),
+                                  .why = std::string(why),
+                                  .text = why.empty() ? std::string{} : reached_text(p_.src_filename, src)};
+    const std::lock_guard lock(g_records_mutex);
+    g_list.push_back(std::move(goal));
   }
   void open(const Ast* at, const std::string& name, std::string_view why) {
     if (wall_) {
@@ -2018,6 +2032,7 @@ void Contract_goals::expand_protocol(const Ast* clause) {
     }
     found = true;
     if (at_top()) {
+      const std::lock_guard lock(g_records_mutex);
       g_claim += one_line(in(src, top)) + "\n";
     }
     const Ast* sig = kid(top, Kind::function_definition_decl);
@@ -2642,6 +2657,7 @@ void Contract_goals::lower_atomic(const Claim& c, Tok& t, const Read& m) {
     rs.cell = operand(c.cond, c.self, rs);
     cond_blank = render(c.cond, rs);
     if (!wall_) {
+      const std::lock_guard lock(g_records_mutex);
       g_opt_outs.insert(
           std::format("a cell of `{}` in `{}` that nothing wrote yet: `{}` takes what the token read for its value", state, lambda_name_, c.name));
     }
@@ -3883,6 +3899,7 @@ void Contract_goals::build() {
     }
   }
   if (g_goals && !wall_) {
+    const std::lock_guard lock(g_records_mutex);
     for (const auto* off : {"timecheck=false", "validcheck=false", "fluidcheck=false"}) {
       if (std::string_view(head).substr(0, code_->start_byte - lambda_->start_byte).contains(off) && !lambda_name_.contains("__ct_")) {
         g_opt_outs.insert(std::format("{} in `{}`", off, lambda_name_));

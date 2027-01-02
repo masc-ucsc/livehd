@@ -52,6 +52,8 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.gr.layer_adjustment").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.dr.spef").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.dr.seed").first_reader, "detail_router.route");
+  EXPECT_EQ(option_reader("synth.dr.soft_spacing").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.dr.coupling_window_percent").first_reader, "detail_router.hold_repair");
   EXPECT_EQ(option_reader("synth.dr.hold_repair").first_reader, "detail_router.hold_repair");
   EXPECT_EQ(option_reader("synth.place.legroute.plan.learn").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.place.meet_limits").first_reader, "global_router");

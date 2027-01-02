@@ -69,6 +69,8 @@ struct Settings {
   double watchdog_s = 0;
   double long_frac = 0;   // share of the data nets, by box, routed ahead of the others
   double space_frac = 0;  // worst-slack share of the nets whose long wires keep the next tracks empty
+  bool soft_spacing = false;  // clocks and signals in soft_window_ps of the worst slack, never a pin obstacle
+  double soft_window_ps = 0;
   int space_min_len = 5000, space_min_layer = 1;
   double crit_frac = 0;
   // Negotiated rip-up: a net that fails is routed dry with the nets that may be ripped left out, and the nets its
@@ -299,6 +301,10 @@ struct Frame {
   // The bars an earlier stage of this route (the clock stage) gave the macro edge pins. That stage routed its wires
   // around them, so this one takes them again as they were: fitted anew beside those wires, a bar can find no room.
   std::vector<Edge_stub> edge_stubs;
+  // For an already routed frame. Each protected signal lists the less
+  // critical neighbours the extractor found coupled to it. All other
+  // signals and every cell keep their original geometry.
+  std::map<std::string, std::set<std::string>> coupling_neighbors;
 };
 
 // Where a routed net's wires meet its pins: the label ("instance:pin", or the terminal name), the metal of the landing
@@ -336,6 +342,11 @@ struct Outcome {
     std::set<std::string> nets;
   };
   std::optional<Hard_gcell> hard_gcell;
+  // The clock pass freezes the selected sites and wires for the signal pass.
+  int64_t unsited_clock_cells = 0;
+  int64_t unrouted_clock_nets = 0;
+  int64_t coupling_attempts = 0;
+  std::set<std::string> coupling_changed;
 };
 
 // Settings::watchdog_s fired: a livelock guard, never a result. The message names the stage and the counters.

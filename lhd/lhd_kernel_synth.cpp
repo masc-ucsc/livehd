@@ -370,6 +370,58 @@ std::shared_ptr<Route_si> rcx_pairs(const livehd::rcx::Snapshot& snapshot) {
   out->pairs.shrink_to_fit();
   return out;
 }
+// Select by routed path delay, independently of the window used for sizing.
+// A neighbour must itself be a timed signal outside the protected window.
+std::map<std::string, std::set<std::string>> coupling_neighbors(const livehd::rcx::Snapshot& snapshot, const livehd::timing::Feedback& timing,
+                                                                double window_ps) {
+  std::map<std::string, std::set<std::string>> pairs;
+  if (!timing.wns || *timing.wns >= 0 || window_ps <= 0) {
+    return pairs;
+  }
+  // A loop is timed with one reduced tree. Changing even its neighbour's
+  // wire can change the reduction and invalidate the timing comparison.
+  std::vector<bool> frozen(snapshot.nets.size());
+  for (size_t i = 0; i < snapshot.nets.size(); ++i) {
+    if (!snapshot.nets[i].parallel.empty()) {
+      frozen[i] = true;
+      for (const auto& c : snapshot.couplings(i)) {
+        frozen[c.other_net] = true;
+      }
+    }
+  }
+  for (const auto& [node, adjacent] : snapshot.loop_context) {
+    for (const auto i : adjacent) {
+      frozen[i] = true;
+    }
+  }
+  const double limit = *timing.wns + window_ps / timing.time_unit_ps;
+  // A long trunk can have many extracted segments with the same neighbour.
+  // Resolve each driver once, regardless of how many segments touch it.
+  enum class Role : uint8_t { fixed, critical, movable };
+  std::vector<Role> role(snapshot.nets.size(), Role::fixed);
+  for (size_t i = 0; i < snapshot.nets.size(); ++i) {
+    const auto* pin = timing.find_label(snapshot.nets[i].tree.driver.str());
+    if (pin && !pin->clock && pin->slack) {
+      if (*pin->slack <= limit) {
+        role[i] = Role::critical;
+      } else if (!frozen[i]) {
+        role[i] = Role::movable;
+      }
+    }
+  }
+  for (size_t i = 0; i < snapshot.nets.size(); ++i) {
+    if (role[i] != Role::critical) {
+      continue;
+    }
+    for (const auto& c : snapshot.couplings(i)) {
+      if (role[c.other_net] == Role::movable && c.ff > 0) {
+        pairs[snapshot.nets[i].name].insert(snapshot.nets[c.other_net].name);
+      }
+    }
+  }
+  return pairs;
+}
+
 void save_route_si(const fs::path& path, const Route_si& si) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
@@ -1485,6 +1537,47 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
   return wire;
 }
 
+// The signal router cannot move an endpoint once its clock has metal. Respect a
+// GR decision to open the margins, but if the resulting clock is incomplete,
+// try once with the macro pin channels clear, before freezing any cells.
+livehd::routing::Outcome route_clock_frame(const livehd::routing::Frame& frame, const livehd::routing::Settings& settings, int open_clearance) {
+  namespace fs = std::filesystem;
+  const bool open = frame.gcell_hints ? frame.gcell_hints->open_margins : settings.open_margins;
+  if (!open_clearance || !open || (!settings.macro_halo_x && !settings.macro_halo_y)) {
+    return livehd::routing::route_frame(frame, settings);
+  }
+  auto relaxed = settings;
+  relaxed.macro_halo_x = relaxed.macro_halo_y = 0;
+  auto first = livehd::routing::route_frame(frame, relaxed);
+  if (!first.unrouted_clock_nets && !first.unsited_clock_cells) {
+    return first;
+  }
+
+  auto trial = frame;
+  trial.output_def += ".clear.def";
+  auto guard = settings;
+  guard.open_margins = false;
+  auto clear = livehd::routing::route_frame(trial, guard);
+  if (clear.unsited_clock_cells && (guard.macro_halo_x > open_clearance || guard.macro_halo_y > open_clearance || !guard.macro_halos.empty())) {
+    // A full halo can close an entire channel between two macros. Keep
+    // one row of pin access on each side, including asymmetric margins.
+    guard.macro_halo_x = std::min(guard.macro_halo_x, open_clearance);
+    guard.macro_halo_y = std::min(guard.macro_halo_y, open_clearance);
+    for (auto& [name, halo] : guard.macro_halos) {
+      for (auto* side : {&halo.left, &halo.bottom, &halo.right, &halo.top}) {
+        *side = std::min<int64_t>(*side, open_clearance);
+      }
+    }
+    clear = livehd::routing::route_frame(trial, guard);
+  }
+  if (!clear.unsited_clock_cells && (first.unsited_clock_cells || clear.unrouted_clock_nets < first.unrouted_clock_nets)) {
+    fs::rename(trial.output_def, frame.output_def);
+    return clear;
+  }
+  fs::remove(trial.output_def);
+  return first;
+}
+
 livehd::routing::Settings synth_route_settings(const Options& opts, std::vector<std::string> args, const livehd::placement::Options& placement) {
   args.insert(args.end(), {"--trunk-min-rows", synth_set(opts, "dr.trunk_min_rows", "32")});
   auto settings = livehd::routing::parse_settings(args);
@@ -1499,6 +1592,7 @@ livehd::routing::Settings synth_route_settings(const Options& opts, std::vector<
   }
   settings.abacus = truthy(synth_set(opts, "dr.abacus", "false"));
   settings.clock_trunk_spacing = truthy(synth_set(opts, "clock.route_trunk_spacing", "false"));
+  settings.soft_spacing = truthy(synth_set(opts, "dr.soft_spacing", kDefaultDrSoftSpacing));
   settings.clock_trunk_discount = placement_number(opts, "clock.route_trunk_discount", "0");
   settings.hi_cost = placement_number(opts, "dr.hi_cost", "1");
   settings.layers = synth_set(opts, "route.layers", "");
@@ -12136,6 +12230,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto via_reduce_slack = delay_option(opts, "dr.via_reduce_slack_percent", "0", true);
   const auto window_timing_margin = delay_option(opts, "dr.pin_window_timing_margin_percent", "0");
   const auto post_size_target = delay_option(opts, "dr.post_size_target_percent", "0", true);
+  const auto coupling_window = delay_option(opts, "dr.coupling_window_percent", kDefaultDrCouplingWindowPercent);
+  if (coupling_window.value > 100) {
+    throw Lhd_error{"usage", "synth.dr.coupling_window_percent exceeds 100%", "choose a percentage from 0 to 100"};
+  }
   std::optional<Lhd_error> unroutable_stop;  // the global router failed (B5): raised once the outputs are written
   const std::string clock_sdc_path = root + "/place/pcrs_clock.sdc";
   bool physical_clock_ready = false;
@@ -16090,13 +16188,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               cargs.emplace_back("--gcell-repair");
             }
           }
-          // Where the final solve runs again, the clocked cells are FIXED in it and its legality holds for them: they keep out of the
-          // macro halos. Otherwise the flops may stand there like the buffers of the tree.
-          if (const auto& rows = creq.floorplan->rows; !rows.empty() && !place_options.buffers_after_gr) {
+          // Clock routing freezes its cells even when buffers are realized late.
+          // A blocked clock pin in a macro halo cannot move during signal routing.
+          int open_clearance = 0;
+          if (const auto& rows = creq.floorplan->rows; !rows.empty()) {
             const auto& lef = place_options.technology().lef;
             const auto site = lef.sites.find(rows.front().site);
             if (site != lef.sites.end()) {
               const auto [hx, hy] = livehd::placement::placement_cell_halo(place_options, site->second, creq.floorplan->dbu);
+              if (place_options.buffers_after_gr) {
+                open_clearance = int(std::llround(site->second.height * creq.floorplan->dbu));
+              }
               if (hx > 0 || hy > 0) {
                 cargs.insert(cargs.end(), {"--macro-halo", std::format("{},{}", hx, hy)});
               }
@@ -16108,11 +16210,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           livehd::routing::Outcome cres;
           try {
-            cres = livehd::routing::route_frame(creq, synth_route_settings(opts, cargs, place_options));
+            cres = route_clock_frame(creq, synth_route_settings(opts, cargs, place_options), open_clearance);
           } catch (const std::exception& e) {
             fail_physical(opts, "clock stage routing", e, "see " + route_dir.string());
           }
           std::ofstream(route_dir / "clock_stats.json") << cres.stats << '\n';
+          // A clock net without wires can be retried during signal routing.
+          // A cell without a site would be frozen at its GP coordinates.
+          if (cres.unsited_clock_cells) {
+            const auto reason = std::format("clock legalization left {} cells without a site", cres.unsited_clock_cells);
+            if (place_options.allow_increase_area && place_options.generated_core) {
+              const double utilization = place_options.utilization * place_options.area_step;
+              std::fprintf(stderr, "lhd synth: %s, retrying placement at lower utilization\n", reason.c_str());
+              throw livehd::placement::Placement_area_restart(utilization, std::min(place_options.density, utilization + .05));
+            }
+            fail_physical(opts, {"unroutable", reason, "inspect the clock cell sites and macro margins in " + route_dir.string()});
+          }
           clock_stubs = std::move(cres.edge_stubs);
           auto clock_fp = livehd::physical::read_def(creq.output_def);
           std::unordered_map<std::string, const livehd::physical::Component*> sited;
@@ -17208,6 +17321,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               const auto& site = place_options.technology().lef.sites.at(placed.floorplan.rows.front().site);
               std::tie(settings.macro_halo_x, settings.macro_halo_y) = livehd::placement::placement_cell_halo(place_options, site, placed.floorplan.dbu);
               settings.macro_halos = place_options.legroute_options.macro_halos;
+              // Macro margins remove sites from the rows the signal cells can use.
+              // In the route handoff only the terminal legalizer sees those rows
+              // with the clock cells fixed. Keep the GR targets on unobstructed dies.
+              if (place_options.tile_spread && place_options.route_handoff && !settings.macro_halos.empty()) {
+                settings.spread = place_options.density;
+              }
             }
             seats = livehd::routing::legalize_frame(request, settings, legal);
           } catch (const std::invalid_argument& e) {
@@ -17478,6 +17597,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           fs::remove(route_dir / "unroutable.json");
           try {
             auto settings = synth_route_settings(opts, args, place_options);
+            settings.soft_window_ps = route_path_ps * target_policy.window_percent / 100;
             const int trials = std::stoi(synth_set(opts, "dr.pin_window_trials", "0"));
             const int probes = std::stoi(synth_set(opts, "dr.pin_window_probes", "0"));
             const int terminals = std::stoi(synth_set(opts, "dr.pin_window_terminals", "0"));
@@ -17563,6 +17683,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           area_feedback->observe(*request.floorplan, *request.gcell_hints, legal_stop ? fs::path{} : route_dir / "feedback.tsv");
         }
         std::ofstream(route_dir / "stats.json") << result.stats << '\n';
+        fs::remove(route_dir / "coupling_repair.json");  // a restart can disable the pass or have no eligible neighbours
         if (opts.difficulties && !legal_stop && route_state.from < 210) {
           opts.difficulties->routed(*request.floorplan, place_options.technology().lef, route_places(result, double(request.floorplan->dbu)), result.stats,
                                     res.routing_failed, component_colors(placed, *request.floorplan));
@@ -17967,6 +18088,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // Keep the published snapshot and its pairs until a trial wins.
             livehd::placement::Route_trial_rcx trial_rcx;
             auto active_repair_si = route_si_couplings;
+            std::optional<livehd::rcx::Snapshot> spacing_snapshot;
             if (rcx_timing && build_pcrs_clock) {
               trial_rcx = [&](const livehd::physical::Floorplan& frame, livehd::physical::Parasitics& rc, const std::set<std::string>& changed) {
                 auto saved_access = livehd::rcx::take_changed_access(*routed_access, changed);
@@ -18005,6 +18127,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 if (trial.comparable && active_repair_si) {
                   active_repair_si = rcx_pairs(snapshot);
                   fast_ranker->set_si(active_repair_si, {static_cast<unsigned>(si_rounds)});
+                }
+                if (spacing_snapshot) {
+                  *spacing_snapshot = std::move(snapshot);
                 }
                 return trial;
               };
@@ -18215,13 +18340,93 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (post_size_enabled && late_resize) {
               finish_sizing();
             }
-            if (rcx_timing && repaired_def && !clock_audit) {
+            const bool space_signals = coupling_window.value > 0 && trial_rcx && !disable_dr_coupling && !res.routing_failed && result.verify_findings.empty();
+            if (rcx_timing && repaired_def && (!clock_audit || space_signals)) {
               extract_routed_rc();
               if (route_si_couplings) {
                 extract_si();
               }
               fb = evaluate(placed);
               write_route_timing();
+            }
+            if (space_signals && extracted && fb.wns && *fb.wns < 0) {
+              Phase_timer coupling_phase(res, "detail_router.coupling_repair");
+              // Hold and final sizing may leave the incremental timer bound to
+              // a rejected candidate. Use the actual delivered clocks and nets.
+              active_repair_si = route_si_couplings;
+              if (active_repair_si && !repaired_def) {
+                fast_ranker->set_si(active_repair_si, {static_cast<unsigned>(si_rounds)});
+                fb = evaluate(placed);
+              }
+              livehd::routing::Frame frame;
+              frame.coupling_neighbors = coupling_neighbors(*extracted, fb, coupling_window.ps(fb.critical_path_ps()));
+              if (!frame.coupling_neighbors.empty()) {
+                frame.input_def = request.output_def;
+                frame.output_def = (route_dir / "spaced.def").string();
+                frame.lefs = request.lefs;
+                frame.drives = request.drives;
+                frame.pin_ff = request.pin_ff;
+                frame.edge_stubs = result.edge_stubs;
+                livehd::physical::Floorplan spaced;
+                auto trial
+                    = watched_route(frame, {"--via-cost", "120", "--pd-alpha", "0.3", "--budget", "10000", "--verify", "--watchdog-s", route_watchdog}, spaced);
+                const auto wns = *fb.wns;
+                bool accepted = false;
+                std::string reason = "no alternative";
+                if (!trial.verify_findings.empty()) {
+                  reason = "verification";
+                } else if (!trial.coupling_changed.empty()) {
+                  auto rc = std::make_shared<livehd::physical::Parasitics>(stage_rc());
+                  spacing_snapshot.emplace();
+                  auto extraction = trial_rcx(spaced, *rc, trial.coupling_changed);
+                  reason = "extraction";
+                  if (extraction.comparable) {
+                    auto original = std::exchange(placed.parasitics, std::move(rc));
+                    auto after = evaluate(placed);
+                    const double eps = 1e-4 * fb.critical_path_ps() / fb.time_unit_ps;
+                    const bool period_ok = !fb.period_limit || (after.period_limit && after.period_limit->needed_ps <= fb.period_limit->needed_ps);
+                    const bool setup_gain = after.wns && (*after.wns > wns + eps || (*after.wns >= wns && after.tns && fb.tns && *after.tns > *fb.tns + eps));
+                    // Less coupling capacitance also makes short paths faster: the hold repair's result must survive.
+                    const bool hold_ok
+                        = !fb.hold_wns
+                          || (after.hold_wns && *after.hold_wns >= std::min(*fb.hold_wns, hold_target_ps / fb.time_unit_ps) - eps
+                              && livehd::placement::hold_failing_pins(after, hold_target_ps) <= livehd::placement::hold_failing_pins(fb, hold_target_ps));
+                    reason = hold_ok ? "timing" : "hold";
+                    if (period_ok && setup_gain && hold_ok) {
+                      fs::copy_file(frame.output_def, request.output_def, fs::copy_options::overwrite_existing);
+                      routed_fp = std::move(spaced);
+                      fb = std::move(after);
+                      route_si_couplings = active_repair_si;
+                      repaired_def = accepted = true;
+                      extracted = std::move(spacing_snapshot);
+                      rc_text_due = true;
+                      keep_rc_text();
+                      if (route_si_couplings) {
+                        route_si_fp_pairs = route_si_couplings->pairs.size();
+                      }
+                      write_route_timing();
+                      reason = "improved";
+                    } else {
+                      placed.parasitics = std::move(original);
+                    }
+                  }
+                  if (!accepted) {
+                    extraction.rollback_rcx();
+                    spacing_snapshot.reset();
+                    if (extraction.comparable) {
+                      // Restore the timer's incremental state as well as RC and access.
+                      fb = evaluate(placed);
+                    }
+                  }
+                }
+                fs::remove(frame.output_def);
+                const auto report
+                    = std::format(R"({{"critical":{},"attempts":{},"rerouted":{},"accepted":{},"reason":"{}","wns_before_ps":{},"wns_after_ps":{}}})",
+                                  frame.coupling_neighbors.size(), trial.coupling_attempts, trial.coupling_changed.size(), accepted, reason,
+                                  wns * fb.time_unit_ps, *fb.wns * fb.time_unit_ps);
+                std::ofstream(route_dir / "coupling_repair.json") << report << '\n';
+                livehd::diag::outcome("pass.route", "coupling-repair", "time").msg("post-route signal spacing: {}", report).emit();
+              }
             }
             if (clock_audit) {
               // A rejected repair can leave the ranker on the last trial. Bind the delivered design again.

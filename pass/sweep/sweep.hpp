@@ -59,6 +59,9 @@ std::vector<std::shared_ptr<hhds::Graph>> reachable_closure(const std::vector<st
 // constant with the unknown bits cleared. Returns the number of sinks rewired.
 size_t refine_unknown(hhds::Graph& g);
 
+// Synthesis only. Constant outputs and instance inputs can bypass logic mapping.
+size_t refine_unknown_boundaries(hhds::Graph& g);
+
 struct State_options {
   bool unobserved = true;  // also remove state bits nothing can observe
   // A property marker instance (fproperty / lgassert / lgundef) observes the signals it

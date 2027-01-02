@@ -214,9 +214,14 @@ are a small number of unwired signals, the first round can retry them
 outside the global guides on the settled placement. A round that
 reconnects signals can retry the remaining ones within the same work
 and recovery budgets. A round without improvement stops the search.
-This needs partial
-rip-up, uses the remaining search budget and skips partial routes
-and pin-window handoffs. Clocks stay routed on their original tracks.
+This needs partial rip-up, uses the remaining search budget and skips
+partial routes and pin-window handoffs. Clocks stay on their original
+tracks. When several branches of a signal are still open, recovery first
+looks for free paths to branches connected later in the search. It can
+then cross a previously routed signal and reconnect the parts on either
+side. For adopted wires the router matches pin access to both the wire
+and its landing via. It reconnects pins without a matching contact and
+keeps fixed wires out of this search.
 With short search enabled, the first retry uses an unweighted distance
 bound. Further retries use the requested search weight. During the main
 route and recovery, a repair window with settled sites can save just
@@ -272,3 +277,34 @@ long clock net, DR reserves available neighboring tracks alongside runs of
 at least eight pitches, starting two layers above the first signal layer.
 Explicit net spacing rules take precedence. This option defaults to false.
 Check extracted hold as well as setup because changes to skew can hurt hold.
+
+## Reducing coupling
+
+During detailed routing, `lhd synth` gives second priority to steps on
+either track beside a parallel run of at least eight pitches. This
+applies to clock wires and signals in the `synth.timing.window_percent`
+setup window (15% by default). The clock router spaces trunks from each
+other. The signal router also accounts for the clock metal in the frame.
+Use `--set synth.dr.soft_spacing=false` to disable this preference.
+
+The first search for a connection defers those steps until it runs out
+of first choices, the estimated detour costs more than a layer change
+and back, or it reaches the last quarter of its expansion budget.
+Both priorities share the search state and budget.
+Pin access, explicit spacing rules and hard reservations still apply.
+When a search encounters a second choice and succeeds, the router counts
+it in `soft_spacing_clear` if it finished before releasing the deferred
+steps and in `soft_spacing_fallbacks` otherwise.
+
+After final sizing, the default flow repairs coupling when setup slack is
+negative and the design has routed extraction and a physical clock tree.
+It protects paths within 5% of the worst path delay. The router tries each
+less critical signal neighbor once, keeping the parallel section clear
+while it searches. Failed searches restore the original route. A batch
+must pass verification, preserve comparable extraction and improve setup
+timing without increasing the required period or adding hold failures. The
+clock tree stays fixed.
+
+Use `--set synth.dr.coupling_window_percent=0` to disable this repair.
+When there are candidates, `route/coupling_repair.json` records attempts,
+rerouted nets, the acceptance decision and slack.

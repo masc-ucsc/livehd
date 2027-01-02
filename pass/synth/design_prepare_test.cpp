@@ -8,6 +8,69 @@
 #include "node_util.hpp"
 
 namespace livehd::synth {
+TEST(DesignPrepare, ConstantOutputsBypassTheMapperWithKnownTies) {
+  hhds::GraphLibrary library;
+  auto child_io = library.create_io("readback");
+  child_io->add_output("word", 1);
+  child_io->set_bits("word", 4);
+  child_io->set_unsign("word", true);
+  child_io->add_input("write_data", 2);
+  child_io->set_bits("write_data", 8);
+  auto child = child_io->create_graph();
+  graph_util::create_const(*child, *Dlop::from_binary("1?01", true)).connect_sink(child->get_output_pin("word"));
+  auto io = library.create_io("top");
+  io->add_output("word", 1);
+  io->set_bits("word", 4);
+  io->set_unsign("word", true);
+  io->add_output("unused", 2);
+  io->set_bits("unused", 34);
+  io->set_unsign("unused", true);
+  auto graph = io->create_graph();
+  auto macro_io = library.create_io("store");
+  macro_io->add_input("write_data", 1);
+  macro_io->set_bits("write_data", 8);
+  macro_io->add_input("enable", 2);
+  macro_io->set_bits("enable", 1);
+  auto macro = graph_util::create_typed_node(*child, Ntype_op::Sub);
+  macro.set_subnode(macro_io);
+  child->get_input_pin("write_data").connect_sink(macro.create_sink_pin(1));
+  graph_util::create_const(*child, *Dlop::unknown()).connect_sink(macro.create_sink_pin(2));
+  auto instance = graph_util::create_typed_node(*graph, Ntype_op::Sub);
+  instance.set_subnode(child_io);
+  graph_util::create_const(*graph, *Dlop::unknown(8)).connect_sink(instance.create_sink_pin(2));
+  instance.create_driver_pin(1).connect_sink(graph->get_output_pin("word"));
+  graph_util::create_const(*graph, *Dlop::unknown()).connect_sink(graph->get_output_pin("unused"));
+
+  const std::array sources{graph};
+  const auto prepared = prepare_design(sources, false, "pass.bsyn", nullptr, false);
+  ASSERT_TRUE(prepared);
+  const auto value = [](const hhds::Graph& g, std::string_view name) { return graph_util::const_of(g.get_output_pin(name).get_driver_pin()); };
+  const auto mapped = prepared->library.find_io("readback")->get_graph();
+  bool saw_opaque = false;
+  for (const auto node : mapped->body().nodes()) {
+    if (graph_util::is_type_sub(node) && node.get_subnode_io()->get_name() == "store") {
+      saw_opaque = true;
+      EXPECT_TRUE(graph_util::const_of(node.get_sink_pin(2).get_driver_pin()).has_unknowns());
+    }
+  }
+  EXPECT_TRUE(saw_opaque);
+  EXPECT_EQ(value(*mapped, "word").to_just_i64(), 9);
+  EXPECT_TRUE(value(*prepared->roots.front(), "unused").is_known_zero());
+  EXPECT_TRUE(value(*child, "word").has_unknowns());
+  EXPECT_TRUE(value(*graph, "unused").has_unknowns());
+  bool saw_wrapper = false;
+  for (const auto node : prepared->roots.front()->body().nodes()) {
+    if (graph_util::is_type_sub(node) && node.get_subnode_io()->get_name() == "readback") {
+      saw_wrapper = true;
+      const auto data = node.get_sink_pin(2).get_driver_pin();
+      ASSERT_TRUE(data.is_const());
+      EXPECT_TRUE(graph_util::const_of(data).is_known_zero());
+    }
+  }
+  EXPECT_TRUE(saw_wrapper);
+  EXPECT_TRUE(graph_util::const_of(instance.get_sink_pin(2).get_driver_pin()).has_unknowns());
+}
+
 TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   hhds::GraphLibrary library;
   auto opaque_io = library.create_io("opaque");

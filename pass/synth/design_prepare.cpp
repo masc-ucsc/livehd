@@ -737,6 +737,9 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     if (!admit_preparation(budget, "resolve")) {
       return {};
     }
+    // Constant outputs and instance inputs can bypass both mappers. Resolve
+    // their don't-care bits on the private copy before partitioning.
+    sweep::refine_unknown_boundaries(*graph);
     if (listed.insert(graph->get_gid()).second) {
       result->resolve_graphs.push_back(graph);
     }

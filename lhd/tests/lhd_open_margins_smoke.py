@@ -135,6 +135,9 @@ def flow(name, *options, source="top.v", opens=True):
     opened = re.findall(r"(\d+) overflow tracks and (\d+) full gcells: from here on the macro margins are room for every cell", log)
     assert len(opened) == 2 * opens and all(int(full) > 0 for _, full in opened), (name, opened)
     assert placed["global_route"]["verdict"] == "passed", (name, placed["global_route"])
+    if "synth.clock.tree.after_gr=true" in options:
+        clock = json.loads((root / name / "synth/route/clock_stats.json").read_text())
+        assert clock["clock_stage_cells_unsited"] == 0 and clock["nets_failed"] == 0, (name, clock)
     memories, cells = cells_of((root / name / "synth/place/out.def").read_text())
     stuck = [cell for cell, x, y, w, _ in cells if any(touches(x, y, w, m) for m in memories.values())]
     assert not stuck, (name, stuck)  # the placer moves such cells into the margins once these are open
@@ -159,6 +162,19 @@ def closed():
     check_sites("closed", layout, {m: (MARGIN,) * 4 for m in ("m0", "m1")}, opened=False)
 
 
+def clock_clearance():
+    """Clock buffers become fixed before signal routing. Keep closed pin channels clear at that handoff."""
+    flow("clock_clearance", f"synth.place.halo_tracks={MARGIN / 24}", "synth.clock.tree=true",
+         "synth.clock.tree.after_gr=true", source="small.v", opens=False)
+    layout = (root / "clock_clearance/synth/route/clock.def").read_text()
+    _, cells = cells_of(layout)
+    clocks = [c for c in cells if c[0].startswith("__pcrs_")]
+    assert clocks
+    edge = MEMORY[0] + MARGIN
+    for name, x, _, w, _ in clocks:
+        assert edge <= x and x + w <= WIDTH - edge, (name, x, w)
+
+
 def automatic(name, *options):
     layout = flow(name, *options)
     margins = json.loads((root / name / "synth/place/flow.json").read_text())["macro_halos"]
@@ -173,7 +189,7 @@ def restarted():
 
 # A clock tree that comes after the global route leads to one more plan, and the registers get their sites before the other cells.
 with ThreadPoolExecutor() as pool:
-    for case in [pool.submit(given), pool.submit(closed), pool.submit(restarted),
+    for case in [pool.submit(given), pool.submit(closed), pool.submit(restarted), pool.submit(clock_clearance),
                  pool.submit(automatic, "late_clock", "synth.clock.tree=true", "synth.clock.tree.after_gr=true")]:
         case.result()
 

@@ -91,10 +91,12 @@ constexpr Prefix_rule kRules[] = {
     {                         "synth.dr.hi_cost",  true,             "global_router",    Option_class::semantic},
     {                  "synth.dr.trunk_min_rows",  true,             "global_router",    Option_class::semantic},
     {          "synth.clock.route_trunk_spacing",  true,             "global_router",    Option_class::semantic},
+    {                    "synth.dr.soft_spacing",  true,             "global_router",    Option_class::semantic},
     {         "synth.clock.route_trunk_discount",  true,             "global_router",    Option_class::semantic},
     {                  "synth.clock.route_stage",  true,             "global_router",    Option_class::semantic},
     {                           "synth.dr.hold_", false, "detail_router.hold_repair",    Option_class::semantic},
     {                       "synth.dr.post_size", false,   "detail_router.post_size",    Option_class::semantic},
+    {         "synth.dr.coupling_window_percent",  true, "detail_router.hold_repair",    Option_class::semantic},
     // Clock planning can consume the same coupling characterization before routing.
     {                    "synth.route.timing_si",  true,             "global_router",    Option_class::semantic},
     {                                "synth.gr.", false,  "fp_plan.boundary_resynth",    Option_class::semantic},

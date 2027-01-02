@@ -1543,6 +1543,47 @@ TEST(FastEngine, PublishedTrunksCanBeSeparatedByCascadedGatesWithLiveEnables) {
   EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(capture,"D"))));
 }
 
+TEST(FastEngine, CompoundClockSelectorBetweenPublishedBranchesPreservesBothEdges) {
+  using fast::test::comb;
+  const auto selector
+      = "cell(SELECT_BRANCH) { area : 1; pin(A) { direction : input; capacitance : 1; } "
+        "pin(B) { direction : input; capacitance : 1; } pin(C) { direction : input; capacitance : 1; } "
+        "pin(Y) { direction : output; function : \"!(A*B+C)\"; "
+        + comb("A", "negative_unate", 10, 15, 1) + comb("B", "negative_unate", 10, 15, 1) + comb("C", "negative_unate", 10, 15, 1) + " } }";
+  Bench b({1}, selector);
+  const auto clk = b.netlist->add_input_port("clk"), en = b.netlist->add_input_port("en"), other = b.netlist->add_input_port("other");
+  const auto trunk = b.cell("BUF"), select = b.cell("SELECT_BRANCH"), invert = b.cell("INV"), branch = b.cell("BUF");
+  const auto data = b.cell("BUF"), capture = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(trunk, "A"));
+  b.netlist->connect(b.port_pin(en), b.pin(select, "B"));
+  b.netlist->connect(b.port_pin(other), b.pin(select, "C"));
+  b.link(trunk, "Y", select, "A");
+  b.link(select, "Y", invert, "A");
+  b.link(invert, "Y", branch, "A");
+  b.link(branch, "Y", capture, "CLK");
+  b.netlist->connect(b.port_pin(en), b.pin(data, "A"));
+  b.link(data, "Y", capture, "D");
+  b.netlist->publish_clock_driver(b.port_pin(clk));
+  b.netlist->publish_clock_driver(b.pin(trunk, "Y"));
+  b.netlist->publish_clock_driver(b.pin(branch, "Y"));
+  b.netlist->finalize();
+  auto constraints = single_clock(200);
+  constraints.clocks.front().propagated = true;
+  fast::Engine timer(*b.netlist, constraints);
+  timer.evaluate();
+  EXPECT_TRUE(timer.clock_network(b.pin(select, "A")));
+  EXPECT_FALSE(timer.clock_network(b.pin(select, "B")));
+  EXPECT_FALSE(timer.clock_network(b.pin(select, "C")));
+  EXPECT_FALSE(timer.clock_network(b.pin(data, "Y")));
+  EXPECT_EQ(timer.report().unclocked_flops, 0u);
+  ASSERT_TRUE(timer.propagated_clock_sink(b.pin(capture, "CLK")));
+  for (unsigned edge : {0u, 1u}) {
+    const auto input = timer.clock_edge(b.pin(select, "A"), 0, edge, true).arrival;
+    EXPECT_GT(timer.clock_edge(b.pin(capture, "CLK"), 0, edge, true).arrival, input);
+  }
+  EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(b.pin(capture, "D"))));
+}
+
 TEST(FastEngine, UnpublishedClockBridgePreservesSkewAndLeavesDataAlone) {
   Bench b({1});
   const auto clk = b.netlist->add_input_port("clk");

@@ -2123,6 +2123,43 @@ TEST(RouteSites, ShiftCannotUseAnImportedPoseBetweenRows) {
   EXPECT_FALSE(r.probing);
 }
 
+TEST(RouteSites, ClockSpillTriesAnotherRowOnTheSameSideOfABlock) {
+  Router r;
+  r.opt.clock_stage = true;
+  r.tile_w = 100;
+  r.site = 1;
+  r.row_h = 10;
+  r.row_ys = {0, 10};
+  r.cinfo.resize(4);
+  r.fp.components.resize(4);
+  r.tech.macros.try_emplace("driver");
+  // Both wishes see room in the bin to their right, but only one cell fits in its 40 free sites.
+  for (int i : {0, 1}) {
+    const int y = r.row_ys[i];
+    r.row_span[y] = {0, 500};
+    r.row_orient[y] = ph::Orientation::N;
+    r.row_cells[y].push_back(i);
+    r.gap_width[i] = 370;
+    r.fp.components[i].place.x = 90;
+    r.fp.components[i].place.y = y;
+    r.cinfo[i].w = 370;
+    r.fp.components[i + 2].macro = "driver";
+    auto& clock = r.cinfo[i + 2];
+    clock.settled = false;
+    clock.w = 30;
+    clock.gx = 377 + i;
+  }
+  r.plan_rows();
+  EXPECT_NE(r.plan_y[2], r.plan_y[3]);
+  for (int c : {2, 3}) {
+    ASSERT_GE(r.plan_pos[c], 0);
+    int lo, hi;
+    r.plan_bounds(c, lo, hi);
+    EXPECT_GE(lo, 460);
+    EXPECT_GE(hi - lo, r.cinfo[c].w);
+  }
+}
+
 // The aims of a row's floating cells are not in the row's order: a cell may be planned past a placed neighbour that
 // its aim is short of. A cell that takes a site joins the plan between the placed cells on either side of that site,
 // and among the floating cells planned there by their aims. plan_bounds reads a cell's room from that order.
@@ -2867,6 +2904,177 @@ std::vector<std::array<int, 4>> sorted_segs(const Router& r, int n) {
   auto s = r.save_route(n).segs;
   std::sort(s.begin(), s.end());
   return s;
+}
+
+TEST(RouteSpacing, PreferClearTracksAndReleaseThePreferenceOnRipup) {
+  auto r = via_heavy_router("prefer.def");
+  const int a = net_index(r, "a");
+  const auto before = sorted_segs(r, a);
+  const auto longest = std::ranges::max_element(before, {}, [](const auto& s) { return s[3] - s[2]; });
+  ASSERT_NE(longest, before.end());
+  const auto [l, t, lo, hi] = *longest;
+  ASSERT_GE(hi - lo, 8 * r.L[l].pitch);
+  r.opt.soft_spacing = true;
+  const int next = t ? t - 1 : t + 1;
+  r.soft_slack = -10;
+  r.nets[a].slack = -9;
+  r.reserve_spacing(a);
+  ASSERT_TRUE(r.L[l].protected_runs.empty());
+  r.nets[a].slack = -10;
+  r.reserve_spacing(a);
+  EXPECT_TRUE(r.beside_protected_run(-1, l, next, lo, hi));
+  EXPECT_FALSE(r.beside_protected_run(a, l, next, lo, hi));
+  EXPECT_FALSE(r.beside_protected_run(-1, l, next, hi, hi + 1));
+  r.rip(a);
+  EXPECT_FALSE(r.beside_protected_run(-1, l, next, lo, hi));
+}
+
+TEST(RouteSpacing, SignalRouterProtectsTheDeliveredClockTrunk) {
+  auto r = via_heavy_router("clock_frame.def");
+  const int a = net_index(r, "a");
+  r.rip(a);
+  r.opt.soft_spacing = true;
+  r.nets[a].clock = true;
+  const int l = r.first_signal;
+  const auto& ly = r.L[l];
+  ASSERT_GE(ly.tc.size(), 2U);
+  const int lo = ly.stops.front(), hi = lo + 8 * ly.pitch;
+  const int edge = ly.tc[0] - ly.w / 2;
+  const ph::Rect wire
+      = ly.horiz ? ph::Rect{double(lo), double(edge), double(hi), double(edge + ly.w)} : ph::Rect{double(edge), double(lo), double(edge + ly.w), double(hi)};
+  r.obstacle(ly.name, wire, Router::frame_wire, INT32_MAX, a);
+  EXPECT_TRUE(r.beside_protected_run(-1, l, 1, lo, hi));
+  EXPECT_FALSE(r.beside_protected_run(-1, l, 1, hi, hi + ly.pitch));
+}
+
+TEST(RouteSpacing, BothClocksAndSignalsCanUseTheSecondPriority) {
+  for (bool clock : {false, true}) {
+    auto r = via_heavy_router("fallback.def");
+    const int a = net_index(r, "a");
+    r.rip(a);
+    r.nets[a].clock = clock;
+    r.opt.soft_spacing = true;
+    // Cover every path with a spacing preference. There is still ample
+    // physical space and the ordinary search must reach both pins.
+    const int trunk = int(r.nets.size());
+    r.nets.emplace_back().clock = true;
+    r.resize_touched();
+    for (int l = 0; l < int(r.L.size()); ++l) {
+      for (int t = 0; t < int(r.L[l].tc.size()); ++t) {
+        const auto span = 16 * r.L[l].pitch;
+        r.protect_run(l, t, {-span, r.L[l].stops.back() + span, trunk});
+      }
+    }
+    EXPECT_TRUE(r.route_net(a)) << r.nets[a].fail_why;
+    EXPECT_GT(r.stat["soft_clock_runs"], 0);
+    EXPECT_GT(r.stat["soft_spacing_retries"], 0);
+    EXPECT_GT(r.stat["soft_spacing_fallbacks"], 0);
+    EXPECT_TRUE(r.nets[a].routed);
+  }
+}
+
+TEST(RouteRepair, CoupledSignalMovesOnceOrKeepsItsOriginalWire) {
+  for (std::string_view mode : {"free", "blocked", "clock", "fixed"}) {
+    SCOPED_TRACE(mode);
+    auto r = via_heavy_router("coupled.def");
+    const int a = net_index(r, "a");
+    const auto before = sorted_segs(r, a);
+    const auto vias = r.nets[a].vias;
+    const auto long_run = std::ranges::max_element(before, {}, [](const auto& s) { return s[3] - s[2]; });
+    ASSERT_NE(long_run, before.end());
+    const auto [l, t, lo, hi] = *long_run;
+    ASSERT_GE(hi - lo, 8 * r.L[l].pitch);
+    const int next = t ? t - 1 : t + 1;
+    ASSERT_TRUE(r.adjacent(l, t, next));
+    // The protected net has a straight wire alongside a's longest run.
+    const int slow = int(r.nets.size());
+    r.nets.emplace_back().name = "slow";
+    r.resize_touched();
+    r.block(l, next, lo, hi, slow);
+    r.tracks_for(slow, l).insert(next);
+    const auto protected_wire = sorted_segs(r, slow);
+    r.nets[a].routed_by = rb_adopted;
+    r.adopted.push_back(a);
+    r.fp.nets[a].wires.push_back({mode == "fixed" ? "FIXED" : "ROUTED", {}});
+    r.nets[a].clock = mode == "clock";
+    const bool fail = mode == "blocked";
+    if (fail) {
+      r.nets[a].pins[1].cands.clear();
+    }
+    r.separate_neighbors({
+        {"slow", {"a"}}
+    });
+    EXPECT_EQ(sorted_segs(r, slow), protected_wire);
+    ASSERT_TRUE(r.nets[a].routed);
+    if (mode == "free") {
+      EXPECT_EQ(r.stat["coupling_attempts"], 1);
+      EXPECT_TRUE(r.coupling_changed.contains("a"));
+      EXPECT_GT(r.stat["coupling_parallel_saved_dbu"], 0);
+      EXPECT_NE(sorted_segs(r, a), before);
+    } else {
+      EXPECT_EQ(r.stat["coupling_attempts"], fail ? 1 : 0);
+      EXPECT_TRUE(r.coupling_changed.empty());
+      EXPECT_EQ(sorted_segs(r, a), before);
+      EXPECT_EQ(r.nets[a].routed_by, rb_adopted);
+      ASSERT_EQ(r.nets[a].vias.size(), vias.size());
+      for (size_t i = 0; i < vias.size(); ++i) {
+        EXPECT_EQ(std::tie(r.nets[a].vias[i].cl, r.nets[a].vias[i].x, r.nets[a].vias[i].y), std::tie(vias[i].cl, vias[i].x, vias[i].y));
+      }
+    }
+    EXPECT_FALSE(std::ranges::any_of(r.L[l].tr[t].s, [&](const Seg& s) { return s.net == Router::keep_of(slow); }));
+  }
+}
+
+TEST(RouteRepair, RecoverContactsRequiresBothTheWireAndTheLandingVia) {
+  Router r;
+  r.L.emplace_back().horiz = true;
+  auto& pin = r.nets.emplace_back().pins.emplace_back();
+  pin.cands.push_back({.L = 0, .t = 2, .x = 20, .y = 40, .cut = 0});
+  Router::Saved_route saved;
+  saved.net = 0;
+  saved.pins.emplace_back(-1, false);
+  saved.vias.push_back({0, 20, 40});
+  r.recover_contacts(saved);
+  EXPECT_EQ(saved.pins.front().first, -1);
+  saved.segs.push_back({0, 2, 10, 30});
+  saved.vias.front().x = 30;
+  r.recover_contacts(saved);
+  EXPECT_EQ(saved.pins.front().first, -1);
+  saved.vias.front().x = 20;
+  r.recover_contacts(saved);
+  EXPECT_EQ(saved.pins.front().first, 0);
+  EXPECT_TRUE(saved.pins.front().second);
+  EXPECT_EQ(pin.used, -1);
+}
+
+TEST(RouteRepair, PartialRecoveryCanCrossOnlyEditableSignalWires) {
+  auto before = mux_router();
+  before.run();
+  const auto path = (tmp_dir() / "adopt_signal.def").string();
+  before.write_def(write("adopt_source.def", frame(kMux, kNets)), path);
+  auto delivered = ph::read_def(path);
+  const auto a = net_index(before, "a2");
+  const auto b = net_index(before, "s0");
+  ASSERT_GE(a, 0);
+  ASSERT_GE(b, 0);
+  ASSERT_FALSE(delivered.nets[a].wires.empty());
+  ASSERT_FALSE(delivered.nets[b].wires.empty());
+  for (const std::string_view mode : {"signal", "clock", "fixed", "plain"}) {
+    SCOPED_TRACE(mode);
+    auto trial = delivered;
+    if (mode == "fixed") {
+      trial.nets[a].wires.edit().front().type = "FIXED";
+    } else if (mode == "clock") {
+      trial.nets[a].use = "CLOCK";
+    }
+    Router r;
+    r.opt.adopt = r.opt.recovery_only = true;
+    r.opt.partial_ripup = mode != "plain";
+    r.setup(lefs(), path, &trial);
+    EXPECT_EQ(r.nets[a].adopted_signal, mode == "signal");
+    EXPECT_EQ(r.nets[b].adopted_signal, mode != "plain");
+    EXPECT_EQ(r.nets[b].routed_by, rb_adopted);
+  }
 }
 
 TEST(RouteRepair, PartialRipupDiscardsDetachedWireLoops) {

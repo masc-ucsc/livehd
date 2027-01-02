@@ -1244,11 +1244,10 @@ std::vector<uint8_t> Engine::mark_clock_network() {
     return latch_clock(pin) || (netlist_->pin_type(pin).clock &&
                                 type.sequential && !type.clock_gate);
   };
-  // PCRS owns the branches it builds. A gate already in the netlist, or a
-  // buffer inserted afterwards, can bridge two of those branches without
-  // carrying the publication attribute. Recover only clock-facing outputs.
-  // Walking forward through every buffer would also take data fanouts of
-  // the clock port out of data timing.
+  // PCRS publishes the branches it builds. A clock selector between them
+  // may span several ordinary combinational cells. Trace the fanin of clock
+  // sinks here, then walk forward from the actual clock sources below. The
+  // intersection keeps selector controls and sibling data paths in data timing.
   std::vector<uint8_t> bridges;
   if (netlist_->has_published_clock()) {
     bridges.resize(netlist_->pins());
@@ -1278,12 +1277,10 @@ std::vector<uint8_t> Engine::mark_clock_network() {
       const auto cell = netlist_->cell_of(out);
       const auto id = netlist_->type_of(cell);
       const auto& type = types_.type(id);
-      const auto& shape = type.clock_shape;
+      if (type.sequential && !type.clock_gate) {
+        continue;
+      }
       const auto discrete = netlist_->discrete_clock_gates().find(out);
-      // Existing published cells still need their input branches traced.
-      // Never infer a clock through arbitrary logic or an enable input.
-      const bool wire = shape.kind == liberty::Clock_cell_kind::wire && shape.output == netlist_->local_of(out);
-      const bool gate = shape.kind == liberty::Clock_cell_kind::gate && shape.output == netlist_->local_of(out);
       for (const auto& arc : types_.arcs_into(id, netlist_->local_of(out))) {
         if (arc.kind != Arc_kind::combinational) {
           continue;
@@ -1297,11 +1294,6 @@ std::vector<uint8_t> Engine::mark_clock_network() {
           if (discrete->second.clock != in) {
             continue;
           }
-        } else if (!wire && !gate && !netlist_->published_clock_driver(out)) {
-          // A chain of ordinary clock gates can have live enables.
-          // This reverse walk only marks possible bridges. The forward
-          // walk from actual clock sources selects the clock inputs.
-          continue;
         }
         bridges[out] = 1;
         pending.push_back(in);

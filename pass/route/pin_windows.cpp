@@ -506,6 +506,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   opt.rc_liberty = base.rc_liberty;
   opt.via_cap_ff = base.via_cap_ff;
   opt.hi_cost = base.hi_cost;
+  opt.soft_spacing = base.soft_spacing;
+  opt.soft_window_ps = base.soft_window_ps;
   opt.verify = true;
   opt.watchdog_s = base.watchdog_s;
   opt.budget_retry_mult = base.budget_retry_mult;

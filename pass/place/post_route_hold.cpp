@@ -680,7 +680,10 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     return true;
   };
   bool timer_stale = false;  // the timer describes a rejected graph
+  // A passing shared batch gives way once to a direct capture-side one. If that one fails, the shared one is built again.
+  bool capture_tried = false, capture_next = false;
   for (unsigned round = 0; round < round_limit; ++round) {
+    const bool capturing = std::exchange(capture_next, false);
     if (timer_stale && io.starts && retry_fixes.empty()) {
       static_cast<void>(evaluate(placed));  // the start nets come from the timer; score is the accepted timing
       timer_stale = false;
@@ -916,6 +919,10 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     report += std::format(R"(,"fixes":{},"shared":{},"cells":{})", fixes.size(), shared, planned_cells);
     if (planned_cells == 0) {
       report += R"(,"stop":"no fix with setup room"})";
+      if (capturing) {
+        --round;
+        continue;
+      }
       if (last_resort(round + 1)) {
         continue;
       }
@@ -1222,6 +1229,10 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
                               fresh[i].xh, fresh[i].yh);
       }
       report += R"(],"kept":false,"stop":"route"})";
+      if (capturing) {
+        --round;
+        continue;
+      }
       if (last_resort(round + 1)) {
         block_batch();
         continue;
@@ -1410,7 +1421,43 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     const bool hold_up
         = std::isfinite(hold_gain) && (hold_gain > eps || h_after > h_before + eps) && (!plan.last_resort || (hold_gain >= -eps && h_after >= h_before - eps));
     const bool setup_ok = extract_error.empty() && (!score.wns || (after.wns && wns_after >= floor));
-    const bool keep = hold_up && setup_ok;
+    // Delaying a common launch can expose another short path to every
+    // capture pin. Only when allowed to spend setup slack, check whether
+    // delaying the captures directly can close all paths within budget.
+    if (!io.keep_wns && shared && !retrying && !capture_tried && !plan.last_resort && retries_left && hold_up && setup_ok
+        && std::isfinite(area_budget) && estimate > 0) {
+      std::map<size_t, double> residual;
+      for (const auto& e : ends) {
+        const auto* pin = after.find_label(e.label);
+        if (pin && pin->hold_slack) {
+          const auto missing = plan.target_ps - ps(after, *pin->hold_slack);
+          if (missing > 0) {
+            residual[e.net] = std::max(residual[e.net], missing);
+          }
+        }
+      }
+      double projected = added_area + round_area;
+      for (const auto& [net, missing] : residual) {
+        projected += std::ceil(missing / estimate) * buffer->area;
+      }
+      if (projected > area_budget) {
+        for (auto& e : ends) {
+          e.starts.clear();
+        }
+        auto direct = plan_post_route_hold(pnets, ends, delay_cells, plan);
+        size_t covered = 0;
+        for (auto& fix : direct) {
+          fix.net = frame_net[fix.net];
+          if (fix.delay_ps >= fix.need_ps) {
+            covered += fix.endpoints.size();
+          }
+        }
+        if (covered == ends.size()) {
+          retry_fixes = std::move(direct);
+        }
+      }
+    }
+    const bool keep = hold_up && setup_ok && retry_fixes.empty();
     report += std::format(R"(,"added_cells":{},"added_area_um2":{:.3f},"star_rc_nets":{})", round_cells, round_area, star_nets);
     if (extract_error.empty()) {
       report += std::format(R"(,"hold_wns_after_ps":{:.2f},"hold_tns_after_ps":{:.1f},"setup_wns_after_ps":{:.2f},"failing_after":{})",
@@ -1436,6 +1483,17 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       placed.parasitics = saved_rc;
       if (extraction.rollback_rcx) {
         extraction.rollback_rcx();
+      }
+      if (!retry_fixes.empty()) {
+        report += std::format(R"(,{{"retry_at_capture":{}}})", retry_fixes.size());
+        capture_tried = capture_next = true;
+        --retries_left;
+        --round;
+        continue;
+      }
+      if (capturing) {  // back to the shared batch that passed
+        --round;
+        continue;
       }
       // A single unextractable change can discard the whole batch. Retry a smaller
       // one only if the original extraction was complete, sharing the setup retry
