@@ -430,8 +430,14 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      critical window. The source sees the new input capacitance of each
      candidate. The timer checks the best two estimates and chooses the
      earliest legal output, with no area charge for the final drive.
-     When a direct connection could replace the buffer, it must match
-     or beat the sized stage at the port, even if both meet the clock.
+     When optimizing for speed, a direct connection must match or beat
+     the sized buffer at the port. During area recovery a timed output
+     with more slack than the worst endpoint can spend the difference.
+     If area sweeps are enabled and there is more than a path delay of
+     slack, the port and internal readers of the same net can spend that
+     excess too. The sizer estimates the path delay as the longest clock
+     period minus the current worst slack. The setup guard, fanout and
+     electrical limits still apply. Untimed ports compete on arrival.
    - *Hierarchy.* The occurrences of one cell of a module instantiated several
      times change together, judged on all of them. The cell keeps its node and
      its connections; only its type and its `g<n>_<cell>` name change.

@@ -1658,14 +1658,16 @@ static std::optional<Design_size_stats> try_sizing(hhds::GraphLibrary& library, 
         size_output(engine, branch, pins);
       }
       const auto wns = engine.wns(), tns = total(), slack = output_slack(engine, pins);
-      // In area recovery an off-path output can spend its slack down to
-      // the worst loaded endpoint. Keep the achieved WNS, including side
-      // paths. An untimed output still competes on its own arrival.
+      // Off-path ports can trade slack for area. On a shared net the load
+      // also slows internal readers. Let both spend excess slack during an
+      // area sweep, keeping a full path delay in reserve beyond setup.
+      // With less margin preserve WNS. Untimed ports compete on arrival.
       const bool spare = !pins.empty() && options.area_priority && wns >= window && slack > wns + tie_ps;
+      const auto floor = spare && options.area_sweeps ? std::clamp(longest - wns, window, wns) : wns;
       const auto safe_bypass = [&](size_t mark) {
         const auto next = output_slack(engine, pins);
         const bool preserves_port = next >= slack - tie_ps;
-        const bool spends_spare = spare && next >= wns - tie_ps && engine.wns() >= wns - tie_ps;
+        const bool spends_spare = spare && next >= floor - tie_ps && engine.wns() >= floor - tie_ps;
         return (preserves_port || spends_spare) && no_worse(mark, wns, tns);
       };
       // Different instantiations can have different drivers, including

@@ -2747,6 +2747,44 @@ TEST(DesignSizer, AreaRecoveryBypassesOnlyTheNoncriticalOutput) {
   }
 }
 
+TEST(DesignSizer, SharedOutputLoadCanSpendExcessSlackOnInternalReaders) {
+  // The isolated port arrives at 25 ps, the other path at 76 ps.
+  // Connecting the load directly gives 62 and 120 ps. Even the largest
+  // driver cannot recover 76 ps, though the port alone would qualify.
+  for (const auto& [period, sweeps, bypass] : {
+           std::tuple{130, 1u, false},
+           std::tuple{300, 0u, false},
+           std::tuple{300, 1u,  true}
+  }) {
+    SCOPED_TRACE(std::format("period {} sweeps {}", period, sweeps));
+    Design d(period, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+    d.inputs.io_load_ff = 12;
+    d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    io->add_output("z", 3);
+    const auto graph = io->create_graph();
+    const auto source = d.cell(*graph, "INVx1", "g0_INVx1");
+    const auto buf = d.cell(*graph, "BUFx4", "g1_BUFx4");
+    const auto reader = d.cell(*graph, "INVx1", "g2_INVx1");
+    graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+    const auto net = source.create_driver_pin("Y");
+    net.connect_sink(buf.create_sink_pin("A"));
+    net.connect_sink(reader.create_sink_pin("A"));
+    buf.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    reader.create_driver_pin("Y").connect_sink(graph->get_output_pin("z"));
+    const auto sized
+        = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                            {.delay_sweeps = 0, .area_sweeps = sweeps, .max_fanout = 16, .realized = true, .area_priority = true, .size_output_buffers = true});
+    EXPECT_FALSE(sized.reverted);
+    EXPECT_EQ(has(*graph, "g1_"), !bypass);
+    EXPECT_NEAR(sized.wns_before_ps, period - 76, .01);
+    EXPECT_NEAR(sized.wns_after_ps, period - (bypass ? 120 : 76), .01);
+    EXPECT_EQ(sized.area_before - sized.area_after, bypass ? 3 : 0);
+  }
+}
+
 TEST(DesignSizer, ADesignWithTimeToSpareRecoversArea) {
   // With 200 ps the slack is just short of the guard band of 20. The path gets faster first, and an area sweep then takes
   // back what it has beyond the band.
