@@ -637,7 +637,17 @@ void semdiff_command(Options& opts, Result& res) {
   // --stats / lhd.stats selects reporting across passes. hier is on by default
   // (like every hier option): sweep the whole def DAG; hier=false compares one
   // top pair.
-  const bool stats = opts.stats;
+  using livehd::semdiff::Input_usage_mode;
+  const auto usage = label("input_usage", "off");
+  auto usage_mode = Input_usage_mode::off;
+  if (usage == "all") {
+    usage_mode = Input_usage_mode::all;
+  } else if (usage == "changes" || usage == "true" || usage == "1") {
+    usage_mode = Input_usage_mode::changes;
+  } else if (usage != "off" && usage != "false" && usage != "0" && !usage.empty()) {
+    throw Lhd_error{"usage", "--set pass.semdiff.input_usage expects off|changes|all", ""};
+  }
+  const bool stats = opts.stats || usage_mode != Input_usage_mode::off;
   const bool hier = truthy("hier", "1");
   // --set pass.semdiff.fflop=true: every instance of a fluid-flop module (the
   // Verilog fflop of tech/rtl/fluid, its translation, a Pyrope fluid stage's
@@ -657,6 +667,7 @@ void semdiff_command(Options& opts, Result& res) {
   }
 
   livehd::semdiff::Semdiff_options o;
+  o.input_usage = usage_mode;
   o.matching_names = truthy("matching_names", stats ? "true" : "false");
   // --set pass.semdiff.match=ref=impl,... or @FILE: explicit state pairs (the
   // formal.lec.match spelling), tier-1 anchors like a name match.
@@ -799,9 +810,24 @@ void semdiff_command(Options& opts, Result& res) {
                clean ? "designs fully correspond" : "DIFFERENCES present (grep the `match=0` nodes: `lhd tool grep match=0 lg:<impl>`)");
   };
 
+  struct Definition_inputs {
+    std::string ref, impl;
+    livehd::semdiff::Input_usage inputs;
+  };
+  std::vector<Definition_inputs> reports;
+  auto note_inputs = [&](std::string_view ref, std::string_view impl, livehd::semdiff::Match_result& r) {
+    if (usage_mode == Input_usage_mode::off) {
+      return;
+    }
+    if (!opts.quiet) {
+      r.input_usage.print(ref);
+    }
+    reports.push_back({std::string(ref), std::string(impl), std::move(r.input_usage)});
+  };
+
   // The same totals as the envelope's "qor" member (kind "semdiff"), so a caller never reads them from the log.
-  auto record_stats = [&res](uint32_t def_pairs, uint32_t ref_only, uint64_t a_matched, uint64_t a_total, uint64_t b_matched, uint64_t b_total,
-                             const livehd::semdiff::State_stats& st) {
+  auto record_stats = [&res, &reports, usage_mode](uint32_t def_pairs, uint32_t ref_only, uint64_t a_matched, uint64_t a_total, uint64_t b_matched,
+                                                   uint64_t b_total, const livehd::semdiff::State_stats& st) {
     rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
     const auto side = [&w](std::string_view name, uint64_t matched, uint64_t total) {
@@ -849,6 +875,56 @@ void semdiff_command(Options& opts, Result& res) {
     unpaired("ref", st.a_unpaired, st.a_lowered_mems, st.a_bank_bits, st.a_clock_gates, st.a_other, st.a_ambiguous);
     unpaired("impl", st.b_unpaired, st.b_lowered_mems, st.b_bank_bits, st.b_clock_gates, st.b_other, st.b_ambiguous);
     w.EndObject();
+    if (usage_mode != Input_usage_mode::off) {
+      uint64_t compared = 0, changed = 0;
+      auto field = [&](const char* key, const std::string& value) {
+        w.Key(key);
+        w.String(value.c_str());
+      };
+      auto inputs = [&](const char* key, const auto& values) {
+        w.Key(key);
+        w.StartArray();
+        for (const auto& v : values) {
+          w.String(v.c_str());
+        }
+        w.EndArray();
+      };
+      w.Key("input_usage");
+      w.StartObject();
+      w.Key("cones");
+      w.StartArray();
+      for (const auto& report : reports) {
+        compared += report.inputs.compared;
+        changed += report.inputs.changed;
+        for (const auto& c : report.inputs.cones) {
+          w.StartObject();
+          field("ref_def", report.ref);
+          field("impl_def", report.impl);
+          field("ref", c.a_sink);
+          field("impl", c.b_sink);
+          inputs("ref_only", c.a_only);
+          inputs("impl_only", c.b_only);
+          if (usage_mode == Input_usage_mode::all) {
+            w.Key("shared");
+            w.StartArray();
+            for (const auto& [a, b] : c.shared) {
+              w.StartObject();
+              field("ref", a);
+              field("impl", b);
+              w.EndObject();
+            }
+            w.EndArray();
+          }
+          w.EndObject();
+        }
+      }
+      w.EndArray();
+      w.Key("compared");
+      w.Uint64(compared);
+      w.Key("changed");
+      w.Uint64(changed);
+      w.EndObject();
+    }
     w.EndObject();
     res.qor_json = buffer.GetString();
   };
@@ -920,6 +996,7 @@ void semdiff_command(Options& opts, Result& res) {
       o2.explain_noise = explain_left;
       auto r = livehd::semdiff::structural_match(ref_g, impl_g, o2);
       explain_left -= std::min(explain_left, r.state.explained);
+      note_inputs(ref_g->get_name(), impl_g->get_name(), r);
       note_open(r);
       agg += r.state;
       agg_a_matched += r.a_matched;
@@ -972,6 +1049,7 @@ void semdiff_command(Options& opts, Result& res) {
   auto ref_g = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "pass semdiff", "pass.semdiff");
   auto impl_g = pick_top_graph(impl_var, opts.impl_top, opts.top, "impl", "pass semdiff", "pass.semdiff");
   auto r = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), o);
+  note_inputs(ref_g->get_name(), impl_g->get_name(), r);
   if (stats) {
     record_stats(1, 0, r.a_matched, r.a_matched + r.a_unmatched, r.b_matched, r.b_matched + r.b_unmatched, r.state);
   }

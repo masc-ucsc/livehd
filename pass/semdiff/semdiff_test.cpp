@@ -653,6 +653,156 @@ std::shared_ptr<hhds::Graph> build_pipe2(const std::string& dir, const std::stri
   return g;
 }
 
+TEST(Semdiff, InputUsageResolvesRenamedStagesWithoutCrossingThem) {
+  auto a = build_pipe2("lgdb_usage_ra", "first", "last");
+  auto b = build_pipe2("lgdb_usage_rb", "p0", "p1");
+  livehd::semdiff::Semdiff_options o;
+  o.matching_names = o.state_pairing = true;
+  o.stamp_matches = false;
+  const auto plain = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  EXPECT_EQ(plain.input_usage.compared, 0u);
+  o.input_usage = livehd::semdiff::Input_usage_mode::all;
+  const auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  EXPECT_EQ(plain.state.full_pairs, r.state.full_pairs);
+  EXPECT_EQ(plain.cut_discharged, r.cut_discharged);
+  EXPECT_EQ(r.input_usage.compared, 3u);
+  EXPECT_EQ(r.input_usage.changed, 0u);
+  const auto& rows = r.input_usage.cones;
+  ASSERT_EQ(rows.size(), 3u);
+  for (const auto& row : rows) {
+    ASSERT_EQ(row.shared.size(), 1u);
+  }
+  EXPECT_EQ(rows[0].a_sink, "out:q");
+  EXPECT_EQ(rows[0].shared[0].first, "state:last");
+  EXPECT_EQ(rows[0].shared[0].second, "state:p1");
+  EXPECT_EQ(rows[1].shared[0].first, "in:d");
+  EXPECT_EQ(rows[2].a_sink, "state:last");
+  EXPECT_EQ(rows[2].b_sink, "state:p1");
+  EXPECT_EQ(rows[2].shared[0].first, "state:first");
+  EXPECT_EQ(rows[2].shared[0].second, "state:p0");
+}
+
+TEST(Semdiff, InputUsageDetectsAddedBypassAndEnableButSkipsClock) {
+  auto build = [](const std::string& dir, bool bypass) {
+    auto io = livehd::Hhds_graph_library::instance(dir).create_io("m");
+    io->add_input("clk", 0);
+    io->add_input("d", 1);
+    io->add_input("en", 2);
+    io->add_output("q", 3);
+    auto g = io->create_graph();
+    auto f = create_typed_node(*g, Ntype_op::Flop);
+    f.set_name(bypass ? "renamed" : "old");
+    g->get_input_pin("d").connect_sink(setup_sink_pid(f, 3));
+    auto q = f.create_driver_pin(0);
+    auto r = create_typed_node(*g, Ntype_op::Flop);
+    r.set_name("sink");
+    if (bypass) {
+      auto op = create_typed_node(*g, Ntype_op::Or);
+      q.connect_sink(setup_sink_pid(op, 0));
+      g->get_input_pin("d").connect_sink(setup_sink_pid(op, 0));
+      op.create_driver_pin(0).connect_sink(setup_sink_pid(r, 3));
+      g->get_input_pin("clk").connect_sink(setup_sink_pid(r, 0));
+      g->get_input_pin("en").connect_sink(setup_sink_pid(r, 4));
+    } else {
+      q.connect_sink(setup_sink_pid(r, 3));
+    }
+    r.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
+    return g;
+  };
+  auto a = build("lgdb_usage_bypass_a", false);
+  auto b = build("lgdb_usage_bypass_b", true);
+  livehd::semdiff::Semdiff_options o;
+  o.matching_names = true;
+  o.input_usage = livehd::semdiff::Input_usage_mode::changes;
+  const auto unresolved = livehd::semdiff::structural_match(a.get(), b.get(), o).input_usage;
+  ASSERT_EQ(unresolved.cones.size(), 1u);
+  EXPECT_EQ(unresolved.cones[0].a_only, (std::vector<std::string>{"unpaired:state:old"}));
+  o.seed_pairs.emplace_back("old", "renamed");
+  const auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  EXPECT_EQ(r.input_usage.compared, 3u);
+  EXPECT_EQ(r.input_usage.changed, 1u);
+  ASSERT_EQ(r.input_usage.cones.size(), 1u);
+  const auto& row = r.input_usage.cones.front();
+  EXPECT_EQ(row.a_sink, "state:sink");
+  EXPECT_TRUE(row.a_only.empty());
+  EXPECT_EQ(row.b_only, (std::vector<std::string>{"in:d", "in:en"}));
+  EXPECT_TRUE(row.shared.empty());
+  EXPECT_GT(r.cut_violated, 0u);
+}
+
+TEST(Semdiff, InputUsageStopsAtCutInstancePorts) {
+  auto build = [](const std::string& dir, bool swap) {
+    auto& lib = livehd::Hhds_graph_library::instance(dir);
+    auto child = lib.create_io("child");
+    child->add_input("x", 0);
+    child->add_output("y", 1);
+    auto io = lib.create_io("parent");
+    io->add_input("a", 0);
+    io->add_input("b", 1);
+    io->add_output("z", 2);
+    auto g = io->create_graph();
+    auto sub = create_typed_node(*g, Ntype_op::Sub);
+    sub.set_subnode(child);
+    sub.set_name("u");
+    g->get_input_pin(swap ? "b" : "a").connect_sink(setup_sink_pid(sub, 0));
+    sub.create_driver_pin(1).connect_sink(g->get_output_pin("z"));
+    return g;
+  };
+  auto a = build("lgdb_usage_sub_a", false);
+  auto b = build("lgdb_usage_sub_b", true);
+  livehd::semdiff::Semdiff_options o;
+  o.matching_names = o.blackbox_subs = true;
+  o.input_usage = livehd::semdiff::Input_usage_mode::all;
+  const auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  EXPECT_EQ(r.input_usage.changed, 1u);
+  ASSERT_EQ(r.input_usage.cones.size(), 2u);
+  const auto& out = r.input_usage.cones[0];
+  ASSERT_EQ(out.shared.size(), 1u);
+  EXPECT_EQ(out.shared[0].first, "u:u.y");
+  const auto& in = r.input_usage.cones[1];
+  EXPECT_EQ(in.a_sink, "u:u.x");
+  EXPECT_EQ(in.a_only, (std::vector<std::string>{"in:a"}));
+  EXPECT_EQ(in.b_only, (std::vector<std::string>{"in:b"}));
+}
+
+TEST(Semdiff, InputUsageTreatsADecomposedBusAsOneState) {
+  // Ref keeps the 2-bit register `x`. Impl splits it into `x[0]` and `x[1]`.
+  auto build = [](const std::string& dir, bool split) {
+    auto io = livehd::Hhds_graph_library::instance(dir).create_io("m");
+    io->add_input("d", 1);
+    io->add_output("q", 2);
+    auto g = io->create_graph();
+    auto flop = [&](const char* name, int bits, const hhds::Pin_class& din) {
+      auto f = create_typed_node(*g, Ntype_op::Flop);
+      f.set_name(name);
+      din.connect_sink(setup_sink_pid(f, 3));
+      auto q = f.create_driver_pin(0);
+      livehd::graph_util::set_bits(q, bits);
+      return q;
+    };
+    auto r = create_typed_node(*g, Ntype_op::Flop);
+    r.set_name("sink");
+    if (split) {
+      auto op = create_typed_node(*g, Ntype_op::Or);
+      flop("x[0]", 1, g->get_input_pin("d")).connect_sink(setup_sink_pid(op, 0));
+      flop("x[1]", 1, g->get_input_pin("d")).connect_sink(setup_sink_pid(op, 0));
+      op.create_driver_pin(0).connect_sink(setup_sink_pid(r, 3));
+    } else {
+      flop("x", 2, g->get_input_pin("d")).connect_sink(setup_sink_pid(r, 3));
+    }
+    r.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
+    return g;
+  };
+  auto a = build("lgdb_usage_bus_a", false);
+  auto b = build("lgdb_usage_bus_b", true);
+  livehd::semdiff::Semdiff_options o;
+  o.matching_names = true;
+  o.input_usage = livehd::semdiff::Input_usage_mode::changes;
+  const auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  EXPECT_EQ(r.input_usage.compared, 3u);  // x, sink, q
+  EXPECT_EQ(r.input_usage.changed, 0u);
+}
+
 // Renamed pipeline flops: tier-1 (name) pairs nothing, the full-match signature
 // pass pairs both — the chain stages are told apart by anchor DISTANCE.
 TEST(Semdiff, StatePairingRenamedPipeline) {

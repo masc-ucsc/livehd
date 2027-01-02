@@ -35,6 +35,11 @@ void Pass_semdiff::setup() {
                        "lost unread bits is a partial bank, a name relation only. Unpaired impl state is explained as "
                        "lowered-memory bits, inserted clock gates, or other",
                        "false");
+  m.add_label_optional("input_usage",
+                       "compare data and control sources at matched state and outputs (off, changes or all). Implies --stats. "
+                       "Changes lists ref-only and impl-only inputs. All includes shared source pairs. Clock and reset pins are not "
+                       "compared. Diagnostic only",
+                       "off");
   m.add_label_optional("dump_state", "print per-state-cell pairing outcome (matcher iteration aid)", "false");
   m.add_label_optional("hier", "sweep every def pair (entity-paired; --top scopes to its subtree) and aggregate state stats (false = one top pair)", "true");
   m.add_label_optional("save", "save both lg: libraries back (default: on; off under stats iteration sweeps)", "");
@@ -70,11 +75,25 @@ void Pass_semdiff::semdiff(Eprp_var& var) {
   semdiff::Semdiff_options o;
   o.matching_names = parse_bool(var.get("matching_names", "false"));
   o.state_pairing = parse_bool(var.get("state_pairing", "false"));
+  auto usage = var.get("input_usage", "off");
+  if (usage != "off" && parse_bool(usage)) {
+    if (usage != "all" && usage != "changes" && usage != "true" && usage != "1") {
+      livehd::diag::err("pass.semdiff", "semdiff-bad-input-usage", "usage")
+          .msg("pass.semdiff input_usage expects off|changes|all, got '{}'", usage)
+          .fatal();
+      return;
+    }
+    o.input_usage = usage == "all" ? semdiff::Input_usage_mode::all : semdiff::Input_usage_mode::changes;
+    o.matching_names = o.state_pairing = true;
+  }
   o.dump_state = parse_bool(var.get("dump_state", "false"));
   o.id_granularity = std::string{var.get("id_granularity", "pair")};
   o.name_noise = std::strtod(std::string{var.get("name_noise", "0")}.c_str(), nullptr);
   o.noise_seed = std::strtoull(std::string{var.get("noise_seed", "1")}.c_str(), nullptr, 10);
   o.synalign_maxiter = static_cast<uint32_t>(std::strtoul(std::string{var.get("synalign_maxiter", "64")}.c_str(), nullptr, 10));
 
-  semdiff::structural_match(var.graphs[0].get(), var.graphs[1].get(), o);
+  auto result = semdiff::structural_match(var.graphs[0].get(), var.graphs[1].get(), o);
+  if (o.input_usage != semdiff::Input_usage_mode::off) {
+    result.input_usage.print(var.graphs[0]->get_name());
+  }
 }

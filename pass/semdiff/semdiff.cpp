@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -472,18 +473,31 @@ struct State_cell {
                             // kind fold (op/init — the pair precondition)
 };
 
+struct Support {
+  std::vector<uint32_t> cells;
+  std::vector<uint64_t> ins;
+};
+
 struct State_side {
+  // Retain output cones only on request. Structural pairing normally needs
+  // just their transpose (out_anchors), which loses direct input->output arcs.
+  std::map<std::string, Support> outputs;
+  std::vector<hhds::Node_class> sub_cuts;
+  absl::flat_hash_set<uint64_t> ambiguous_ins;  // cut-Sub output tokens shared by several instances
+  absl::flat_hash_map<uint64_t, uint32_t> input_ids;
   std::vector<State_cell> cells;
   absl::flat_hash_map<hhds::Class_index, uint32_t> index;  // node -> cells[] slot
   absl::flat_hash_map<uint64_t, std::string> label;        // explain only: RP token -> name
 };
 
 State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl) {
-  const bool want_labels = opts.explain_noise > 0;
   State_side ss;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
     auto op = gu::type_op_of(node);
     if (!is_persistent_state(node)) {
+      if (opts.input_usage != Input_usage_mode::off && op == Ntype_op::Sub && is_cut(node, opts.blackbox_subs)) {
+        ss.sub_cuts.push_back(node);
+      }
       continue;
     }
     State_cell c;
@@ -559,6 +573,17 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
     ss.cells.push_back(std::move(c));
   }
 
+  return ss;
+}
+
+// Most reports reuse the pairing walk directly. The matcher conservatively
+// looks through Sub nodes. For a definition containing a cut Sub only, rerun
+// this same walk after pairing with its interface as a boundary, so a child
+// register cannot look like a bypass. Never feed the diagnostic back into
+// SRP/ERP pairing or the proof.
+void collect_support(hhds::Graph* g, State_side& ss, const Semdiff_options& opts, bool report_only = false) {
+  const bool report = opts.input_usage != Input_usage_mode::off && (report_only || ss.sub_cuts.empty());
+  const bool want_labels = opts.explain_noise > 0 || report;
   // Immediate sequential neighbors: BFS through comb nodes only, so each cell
   // records the state cells / graph IOs one comb hop away in the state graph.
   //
@@ -570,10 +595,6 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
   // stop there and take it whole. The entries stay within a budget; past it
   // every walk is the plain one. The union is the same set the plain walk
   // finds either way; only the work changes.
-  struct Support {
-    std::vector<uint32_t> cells;
-    std::vector<uint64_t> ins;
-  };
   constexpr size_t memo_budget = size_t{1} << 27;  // cell + input entries
   size_t memo_used = 0;
   absl::flat_hash_map<hhds::Class_index, Support> memo;
@@ -600,6 +621,24 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
       return true;
     });
   };
+  // Match a cut instance by the same key as its compare point. Resolve
+  // ports by declared name, since their numeric ids are library-local.
+  absl::flat_hash_map<hhds::Class_index, absl::flat_hash_map<hhds::Port_id, std::string>> sub_ports;
+  // Unnamed stateful instances of one def share a key: none of them is identified.
+  absl::flat_hash_map<std::string, uint32_t> sub_keys;
+  if (report_only) {
+    for (const auto& node : ss.sub_cuts) {
+      ++sub_keys[cut_point_key(g, node)];
+    }
+    for (const auto& node : ss.sub_cuts) {
+      auto& ports = sub_ports[node.get_class_index()];
+      if (auto io = node.get_subnode_io()) {
+        for (const auto& p : io->get_output_pin_decls()) {
+          ports.emplace(p.port_id, cut_point_key(g, node) + "." + std::string(p.name));
+        }
+      }
+    }
+  }
   // memoize=false (a memo entry being computed) reads entries but makes none.
   auto walk = [&](auto& self, std::vector<hhds::Pin_class>& work, Support& out, bool memoize) -> void {
     Marks& marks = memoize ? outer_marks : memo_marks;
@@ -627,6 +666,9 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
         uint64_t t = hcombine(hstr("\x01in"), hstr(drv.get_pin_name()));
         if (want_labels) {
           ss.label.try_emplace(t, "in:" + std::string{drv.get_pin_name()});
+          if (report && !opts.matching_io_names) {
+            ss.input_ids.try_emplace(t, static_cast<uint32_t>(drv.get_port_id()));
+          }
         }
         add_in(t);
         continue;
@@ -636,6 +678,19 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
       if (auto it = ss.index.find(ci); it != ss.index.end()) {
         add_cell(it->second);
         continue;
+      }
+      if (report_only) {
+        if (auto it = sub_ports.find(ci); it != sub_ports.end()) {
+          const auto port = it->second.find(drv.get_port_id());
+          auto label = port == it->second.end() ? std::format("{}.{}", cut_point_key(g, m), static_cast<uint32_t>(drv.get_port_id())) : port->second;
+          auto t = hcombine(hstr("\x01sub-out"), hstr(label));
+          ss.label.try_emplace(t, std::move(label));
+          if (sub_keys.at(cut_point_key(g, m)) > 1) {
+            ss.ambiguous_ins.insert(t);
+          }
+          add_in(t);
+          continue;
+        }
       }
       if (!seen.insert(ci).second) {
         continue;
@@ -687,9 +742,11 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
   // whose fan-in reaches it. Walking each cell's fan-out instead floods the
   // whole downstream cone once per cell: every storage bit of a memory lowered
   // to registers re-walks the same read mux tree and everything it feeds.
-  for (uint32_t x = 0; x < ss.cells.size(); ++x) {
-    for (uint32_t p : ss.cells[x].preds) {
-      ss.cells[p].succs.push_back(x);  // x ascending: each succs list is sorted and unique
+  if (!report_only) {
+    for (uint32_t x = 0; x < ss.cells.size(); ++x) {
+      for (uint32_t p : ss.cells[x].preds) {
+        ss.cells[p].succs.push_back(x);  // x ascending: each succs list is sorted and unique
+      }
     }
   }
   if (auto onode = g->get_output_node(); !onode.is_invalid()) {
@@ -704,8 +761,14 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
       }
       Support sup;
       walk(walk, work, sup, true);
-      for (uint32_t i : sup.cells) {
-        ss.cells[i].out_anchors.push_back(t);
+      if (!report_only) {
+        for (uint32_t i : sup.cells) {
+          ss.cells[i].out_anchors.push_back(t);
+        }
+      }
+      if (report) {
+        auto key = opts.matching_io_names ? ss.label.at(t) : std::format("out:#{}", static_cast<uint32_t>(sink.get_port_id()));
+        ss.outputs.emplace(std::move(key), std::move(sup));
       }
     }
     for (auto& c : ss.cells) {
@@ -714,7 +777,27 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts, bool impl)
     }
   }
 
-  return ss;
+  if (report_only) {
+    for (const auto& node : ss.sub_cuts) {
+      if (sub_keys.at(cut_point_key(g, node)) > 1) {
+        continue;  // merging their cones would hide a swap between them
+      }
+      if (auto io = node.get_subnode_io()) {
+        for (const auto& port : io->get_input_pin_decls()) {
+          const auto sink = node.try_get_sink_pin(port.port_id);
+          if (sink.is_invalid()) {
+            continue;
+          }
+          std::vector<hhds::Pin_class> work;
+          for (const auto& drv : sink.get_driver_pins()) {
+            work.push_back(drv);
+          }
+          auto& sup = ss.outputs[cut_point_key(g, node) + "." + std::string(port.name)];
+          walk(walk, work, sup, true);
+        }
+      }
+    }
+  }
 }
 
 // Transitive closure over the state graph (SRP/ERP accumulate ALL resolved
@@ -1946,6 +2029,114 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   coverage(sb, st.b_mems, st.b_paired, st.b_paired_mems);
 }
 
+// Compare support sets using the matcher's resolved points, never local node
+// ids. One token may represent an entire decomposed bus. It cannot justify
+// pairing an arbitrary pair of leaves, so the bus is one logical state: one
+// source, and one sink whose support is the union over its leaves.
+void compare_inputs(const State_side& a, const State_side& b, Input_usage_mode mode, Input_usage& result) {
+  const auto index = [](const State_side& side) {
+    absl::flat_hash_map<uint64_t, std::vector<uint32_t>> by_token;
+    for (uint32_t i = 0; i < side.cells.size(); ++i) {
+      if (side.cells[i].token != 0) {
+        by_token[side.cells[i].token].push_back(i);
+      }
+    }
+    return by_token;
+  };
+  const auto ia = index(a);
+  const auto ib = index(b);
+  const auto paired = [&](uint64_t t) { return ia.contains(t) && ib.contains(t); };
+  const auto name = [](const State_cell& c) {
+    const auto& label = c.physical_key.empty() ? c.key : c.physical_key;
+    return std::string(c.is_mem ? "mem:" : "state:") + (label.starts_with("n:") ? label.substr(2) : label);
+  };
+  // A decomposed bus is named after the bus, not after whichever leaf came first.
+  const auto state_name = [&](const auto& by_token, const State_cell& c) {
+    if (by_token.at(c.token).size() > 1 && !c.aggregate_key.empty()) {
+      return std::string(c.is_mem ? "mem:" : "state:") + c.aggregate_key;
+    }
+    return name(c);
+  };
+  // Distinct key spaces for state, IO and positional IO. A source without a
+  // unique partner stays on its own side, even if a name happens to coincide.
+  using Key = std::pair<char, uint64_t>;
+  const auto sources = [&](const State_side& side, const auto& by_token, const auto& cells, const auto& inputs, char unpaired) {
+    std::map<Key, std::string> set;
+    for (auto i : cells) {
+      const auto& c = side.cells[i];
+      if (paired(c.token)) {
+        set.emplace(Key{'s', c.token}, state_name(by_token, c));
+      } else {
+        set.emplace(Key{unpaired, i}, "unpaired:" + name(c));
+      }
+    }
+    for (auto t : inputs) {
+      auto id = side.input_ids.find(t);
+      auto key = id == side.input_ids.end() ? Key{'i', t} : Key{'p', id->second};
+      if (side.ambiguous_ins.contains(t)) {
+        key = Key{static_cast<char>(std::toupper(unpaired)), t};
+      }
+      set.emplace(key, side.label.at(t));
+    }
+    return set;
+  };
+  const auto compare = [&](std::string an, std::string bn, const auto& as, const auto& bs) {
+    ++result.compared;
+    Cone_inputs row;
+    for (const auto& [key, label] : as) {
+      if (auto it = bs.find(key); it == bs.end()) {
+        row.a_only.push_back(label);
+      } else if (mode == Input_usage_mode::all) {
+        row.shared.emplace_back(label, it->second);
+      }
+    }
+    for (const auto& [key, label] : bs) {
+      if (!as.contains(key)) {
+        row.b_only.push_back(label);
+      }
+    }
+    if (!row.a_only.empty() || !row.b_only.empty()) {
+      ++result.changed;
+    } else if (mode != Input_usage_mode::all) {
+      return;
+    }
+    row.a_sink = std::move(an);
+    row.b_sink = std::move(bn);
+    std::sort(row.a_only.begin(), row.a_only.end());
+    std::sort(row.b_only.begin(), row.b_only.end());
+    std::sort(row.shared.begin(), row.shared.end());
+    result.cones.push_back(std::move(row));
+  };
+  const auto support = [](const State_side& side, const std::vector<uint32_t>& leaves) {
+    Support sup;
+    for (auto i : leaves) {
+      const auto& c = side.cells[i];
+      sup.cells.insert(sup.cells.end(), c.preds.begin(), c.preds.end());
+      sup.ins.insert(sup.ins.end(), c.in_anchors.begin(), c.in_anchors.end());
+    }
+    return sup;
+  };
+  for (uint32_t i = 0; i < a.cells.size(); ++i) {
+    const auto& ca = a.cells[i];
+    if (!paired(ca.token) || ia.at(ca.token).front() != i) {
+      continue;
+    }
+    const auto& cb = b.cells[ib.at(ca.token).front()];
+    const auto sup_a = support(a, ia.at(ca.token));
+    const auto sup_b = support(b, ib.at(ca.token));
+    compare(state_name(ia, ca), state_name(ib, cb), sources(a, ia, sup_a.cells, sup_a.ins, 'a'), sources(b, ib, sup_b.cells, sup_b.ins, 'b'));
+  }
+  for (const auto& [key, sa] : a.outputs) {
+    if (auto it = b.outputs.find(key); it != b.outputs.end()) {
+      const auto& sb = it->second;
+      compare(key, key, sources(a, ia, sa.cells, sa.ins, 'a'), sources(b, ib, sb.cells, sb.ins, 'b'));
+    }
+  }
+  std::sort(result.cones.begin(), result.cones.end(), [](const auto& x, const auto& y) {
+    return std::tie(x.a_sink, x.b_sink) < std::tie(y.a_sink, y.b_sink);
+  });
+}
+
 // Per-side analysis: forward/backward signatures + node order.
 struct Side {
   hhds::Graph* g = nullptr;
@@ -2269,23 +2460,36 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
   };
   using Cut_id_map = absl::flat_hash_map<hhds::Class_index, Cut_id>;
   Cut_id_map cut_ids_a, cut_ids_b;
-  if (opts.matching_names || opts.state_pairing) {
+  if (opts.matching_names || opts.state_pairing || opts.input_usage != Input_usage_mode::off) {
     // Tier-1 (name) + tier-2 (full-match) state pairing first; the resolved
     // tokens seed the structural analysis so structure flows through paired
     // state in both directions. One-sided-key cells keep the plain name seed
     // under matching_names (bit-for-bit the pre-state_pairing behavior).
     State_side ssa = collect_state(a, opts, false);
     State_side ssb = collect_state(b, opts, true);
+    collect_support(a, ssa, opts);
+    collect_support(b, ssb, opts);
     pair_state(a, b, ssa, ssb, opts, res);
+    if (opts.input_usage != Input_usage_mode::off) {
+      if (!ssa.sub_cuts.empty()) {
+        collect_support(a, ssa, opts, true);
+      }
+      if (!ssb.sub_cuts.empty()) {
+        collect_support(b, ssb, opts, true);
+      }
+      compare_inputs(ssa, ssb, opts.input_usage, res.input_usage);
+    }
     using Seed_map = absl::flat_hash_map<hhds::Class_index, uint64_t>;
     Seed_map seeds_a, seeds_b;
+    // input_usage alone pairs state for its report only: it must not seed the match.
+    const bool seed_state = opts.matching_names || opts.state_pairing;
     auto build_seeds = [&](State_side& ss, Seed_map& seeds, Cut_id_map& cut_ids) {
       for (auto& c : ss.cells) {
         uint64_t s = c.token;
         if (s == 0 && opts.matching_names) {
           s = hcombine(hstr("\x01state"), hstr(c.key));
         }
-        if (s != 0) {
+        if (seed_state && s != 0) {
           seeds.emplace(c.node.get_class_index(), s);
           std::string label = c.key;
           if (!c.physical_key.empty() && c.physical_key != c.key) {
@@ -2479,6 +2683,22 @@ void common_values(const Side& sa, const Side& sb, absl::flat_hash_set<uint64_t>
 }
 
 }  // namespace
+
+void Input_usage::print(std::string_view definition) const {
+  std::print("semdiff[inputs] {}: {} of {} matched cones differ\n", definition, changed, compared);
+  for (const auto& cone : cones) {
+    std::print("  {} <-> {}\n", cone.a_sink, cone.b_sink);
+    for (const auto& s : cone.a_only) {
+      std::print("    ref-only {}\n", s);
+    }
+    for (const auto& s : cone.b_only) {
+      std::print("    impl-only {}\n", s);
+    }
+    for (const auto& [a, b] : cone.shared) {
+      std::print("    shared {} <-> {}\n", a, b);
+    }
+  }
+}
 
 bool is_persistent_state(const hhds::Node_class& node) {
   const auto op = gu::type_op_of(node);

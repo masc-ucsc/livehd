@@ -262,6 +262,40 @@ got=$(stats5e two5e gone5e)
 echo "PASS: a module variant only one side has is compared in its caller on both sides"
 
 # ---------------------------------------------------------------------------
+# A missing stage changes one next-state input. Keeping the first stage
+# visible on another output lets semdiff pair both flops in either version.
+cat > "$W/pipe.v" <<'EOF'
+module pipe(input clock, input d, output reg first, output reg last);
+  always @(posedge clock) begin
+    first <= d;
+    last <= first;
+  end
+endmodule
+EOF
+sed 's/last <= first/last <= d/' "$W/pipe.v" > "$W/bypass.v"
+compile "$W/pipe.v" "$W/pipe"
+compile "$W/bypass.v" "$W/bypass"
+for mode in changes all; do
+  "$LHD" pass semdiff --ref lg:"$W/pipe" --impl lg:"$W/bypass" --top pipe \
+    --set pass.semdiff.input_usage="$mode" --set pass.semdiff.hier="$([ "$mode" = all ] && echo 0 || echo 1)" \
+    --result-json "$W/report.json" --workdir "$W/wpipe" -q || fail "input_usage=$mode"
+  python3 - "$W/report.json" "$mode" <<'PYTHON' || fail "wrong input usage report"
+import json, sys
+report = json.load(open(sys.argv[1]))["qor"]["input_usage"]
+assert (report["compared"], report["changed"]) == (4, 1), report
+rows = {r["ref"]: r for r in report["cones"]}
+assert rows["state:last"]["ref_only"] == ["state:first"], rows
+assert rows["state:last"]["impl_only"] == ["in:d"], rows
+if sys.argv[2] == "all":
+    assert len(rows) == 4
+    assert rows["out:last"]["shared"] == [{"ref": "state:last", "impl": "state:last"}]
+else:
+    assert len(rows) == 1 and "shared" not in rows["state:last"]
+PYTHON
+done
+echo "PASS: input usage identifies a bypass in both hierarchy modes"
+
+# ---------------------------------------------------------------------------
 # 6. usage guards: non-lg sides and same dir are rejected.
 # ---------------------------------------------------------------------------
 "$LHD" pass semdiff --ref "$W/g1.prp" --impl "$W/o1.prp" -q --workdir "$W/w6" >/dev/null 2>&1 && fail "#6 expected non-lg sides to be rejected"

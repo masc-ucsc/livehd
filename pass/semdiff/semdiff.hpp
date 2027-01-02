@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,24 @@ namespace livehd::semdiff {
 // arrays; it is structurally a loop-last boundary but is not a state anchor and
 // must not appear in register/memory correspondence statistics.
 [[nodiscard]] bool is_persistent_state(const hhds::Node_class& node);
+
+// Diagnostic only. A shared set of inputs says nothing about the function
+// computed over those inputs and never discharges a compare-point obligation.
+enum class Input_usage_mode { off, changes, all };
+
+struct Cone_inputs {
+  std::string a_sink, b_sink;
+  std::vector<std::string> a_only, b_only;
+  // Only materialized in all mode. A renamed source retains both labels.
+  std::vector<std::pair<std::string, std::string>> shared;
+};
+
+struct Input_usage {
+  uint32_t compared = 0;
+  uint32_t changed = 0;
+  std::vector<Cone_inputs> cones;
+  void print(std::string_view definition) const;
+};
 
 struct Semdiff_options {
   bool matching_names = false;  // anchor internal flops/mems by hier name
@@ -77,17 +96,18 @@ struct Semdiff_options {
   // signatures build on the user's certain pairs. Unresolvable names are
   // ignored (the consumer validates its own inputs).
   std::vector<std::pair<std::string, std::string>> seed_pairs;
-  std::string id_granularity = "pair";  // pair | region
-  bool verbose = false;                 // print per-side statistics
-  bool dump_state = false;              // per-state-cell listing (algorithm iteration aid)
-  bool list_state = false;              // fill Match_result::a_cells/b_cells (`lhd tool diff --memory|--register`)
-  double name_noise = 0.0;              // NL2NL-style experiment: destroy this fraction of
-                                        // impl-side state keys before tier-1 (0 = off)
-  uint64_t noise_seed = 1;              // selects WHICH keys are destroyed (deterministic)
-  uint32_t synalign_maxiter = 64;       // tier-2 fixed-point round cap (64 ~ run to
-                                        // convergence; 1 = single pass, no propagation)
-  uint32_t explain_noise = 0;           // deep-dump up to N noised-but-unrecovered cells:
-                                        // ground-truth twin's vs the cell's SRP/ERP with
+  std::string id_granularity = "pair";                   // pair | region
+  bool verbose = false;                                  // print per-side statistics
+  Input_usage_mode input_usage = Input_usage_mode::off;  // compare one-hop data support at paired state and outputs
+  bool dump_state = false;                               // per-state-cell listing (algorithm iteration aid)
+  bool list_state = false;                               // fill Match_result::a_cells/b_cells (`lhd tool diff --memory|--register`)
+  double name_noise = 0.0;                               // NL2NL-style experiment: destroy this fraction of
+                                                         // impl-side state keys before tier-1 (0 = off)
+  uint64_t noise_seed = 1;                               // selects WHICH keys are destroyed (deterministic)
+  uint32_t synalign_maxiter = 64;                        // tier-2 fixed-point round cap (64 ~ run to
+                                                         // convergence; 1 = single pass, no propagation)
+  uint32_t explain_noise = 0;                            // deep-dump up to N noised-but-unrecovered cells:
+                                                         // ground-truth twin's vs the cell's SRP/ERP with
   // named anchors + distances, set diff, bucket members
 };
 
@@ -256,6 +276,7 @@ struct Match_result {
   // has the same SRP/ERP but a different op/bits/init fold — the pair
   // precondition refuses), or `no full match` (no cross-side counterpart).
   std::vector<State_pair> state_pairs;
+  Input_usage input_usage;
   // Shape candidates for retained bits of renamed registers; never identity proofs.
   std::vector<livehd::state_match::Register_projection> state_projections;
   std::vector<livehd::state_match::Memory_projection> memory_projections;
