@@ -52,7 +52,7 @@ if sys.argv[1:] == ["preview"]:
     settings.append("synth.place.cell_repulsion.start=0.3")
 
 
-def launch(work, early, limit, reserve, steps, preview=False, data=False):
+def launch(work, early, limit, hold_percent, steps, preview=False, data=False):
     """Route the bank with one early arrival: the controls or, with data, the first edge of d0."""
     # The data of bank 1 arrives last, and so little later than d0 that a delay
     # cell on one pin of the other bank would cost the clock its slack.
@@ -70,7 +70,7 @@ def launch(work, early, limit, reserve, steps, preview=False, data=False):
     cmd.extend(["--set", f"synth.place.iterations={steps}", "--set", "synth.place.grid.density=9", "--set", "synth.clock.tree.leaf_pull=1"])
     # Repair to a small positive target, then apply the independent
     # reserve when choosing between the routed alternatives.
-    cmd.extend(["--set", "synth.dr.hold_target_percent=0.07", "--set", f"synth.clock.fallback.hold_percent={reserve / 30}"])
+    cmd.extend(["--set", "synth.dr.hold_target_percent=0.07", "--set", f"synth.clock.fallback.hold_percent={hold_percent}"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
     return subprocess.run(
@@ -92,13 +92,17 @@ class Layout:
         # Try a grid with the needed slack separation first. Other builds
         # may place the bank differently, so still check the full range.
         for self.steps in dict.fromkeys([first_steps, *range(96, 224, 4)]):
-            proc = launch(root / f"relaxed_{data}_{self.steps}", self.relaxed, 3, 1000, self.steps, data=data)
+            # Reserve a whole critical path so the calibration measures all three alternatives.
+            proc = launch(root / f"relaxed_{data}_{self.steps}", self.relaxed, 3, 100, self.steps, data=data)
             assert proc.stdout.strip(), proc.stderr
             path = Path(proc.stdout.strip())
             trials = {t["mode"]: t for t in json.loads(path.read_text())["trials"]}
             assert list(trials) == ["keep", "local", "bypass"] and all(t["reject"] == ["hold"] for t in trials.values()), trials
             self.hold = {mode: t["hold_ps"] for mode, t in trials.items()}
             keep = trials["keep"]
+            # Scale the requested ps reserve to the measured reference path. Each alternative
+            # applies that same percentage to its own critical path.
+            self.ps_per_percent = driver["delay_ps"]("1%", keep)
             self.early, self.slow = keep["limiting_hold"][1].split("[")[0], keep["worst_path"][-1].split("[")[0]
             slacks = json.loads((path.parent / "keep/timing.json").read_text())["designs"][0]["endpoint_slacks"]
             first, second = sorted(1000 * e["hold"] for e in slacks if e.get("hold") is not None)[:2]
@@ -117,7 +121,7 @@ def search(layout, early, limit, expected, warm=False, reserve=10, preview=False
     work = root / f"{layout.steps}_{early}"
     link = work / "clock_fallback/selected"
     prior = link.resolve()
-    proc = result or launch(work, early, limit, reserve, layout.steps, preview, data)
+    proc = result or launch(work, early, limit, reserve / layout.ps_per_percent, layout.steps, preview, data)
     assert proc.stdout.strip(), proc.stderr
     path = Path(proc.stdout.strip())
     report = json.loads(path.read_text())
@@ -163,7 +167,7 @@ if sys.argv[1:] == ["preview"]:
         if layout.hold["local"] < layout.hold["keep"] + 14:
             return False
         early = layout.arrival(-4)
-        layout.forecast = launch(root / f"{layout.steps}_{early}", early, 4, 10, layout.steps, preview=True, data=True)
+        layout.forecast = launch(root / f"{layout.steps}_{early}", early, 4, 10 / layout.ps_per_percent, layout.steps, preview=True, data=True)
         reference, bypass = json.loads(Path(layout.forecast.stdout.strip()).read_text())["previews"]
         return not reference["risks"] and "hold" in bypass["risks"]
 

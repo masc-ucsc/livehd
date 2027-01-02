@@ -128,7 +128,10 @@ for flag in ('false', '0'):
 # The GUI pauses before handing wished positions to the router, then shows the delivered placement.
 gui_log = root / 'gui.log'
 with gui_log.open('w') as log:
+    # The GUI keeps a fixed placement without the headless learning trials. Give the router
+    # enough search budget to finish repairing blocked pins on that placement.
     proc = subprocess.Popen(base + ['--set', 'synth.rcx_rules=', '--set', f'synth.lef={default_lefs}', '--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
+                                    '--set', 'synth.dr.recover_expansion_ratio=3',
                                     '--set', 'synth.place.gui.break=route', '--workdir', str(root / 'gui'),
                                     '--result-json', str(root / 'gui.json')], stdout=log, stderr=log)
 try:
