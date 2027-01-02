@@ -13249,12 +13249,12 @@ struct Router {
         candidates.insert(it->second.begin(), it->second.end());
       }
     }
-    struct Run {
+    struct Coupling_run {
       int layer, track, lo, hi, owner;
     };
     // Count all adjacent runs after a move, including coupling to a
     // different protected net. Only long, extracted runs merit a search.
-    const auto parallel = [&](int n, std::vector<Run>* block) {
+    const auto parallel = [&](int n, std::vector<Coupling_run>* block) {
       int64_t total = 0;
       for (int l = 0; l < int(L.size()); ++l) {
         const auto& ly = L[l];
@@ -13293,7 +13293,7 @@ struct Router {
           || std::ranges::any_of(fp.nets[i].wires, [](const auto& wire) { return wire.type != "ROUTED"; })) {
         continue;
       }
-      std::vector<Run> runs;
+      std::vector<Coupling_run> runs;
       const auto before = parallel(i, &runs);
       if (runs.empty()) {
         continue;
@@ -13302,7 +13302,7 @@ struct Router {
       const auto length = net_wire(i);
       rip_reason = "signal spacing";
       rip(i);
-      std::erase_if(runs, [&](const Run& r) { return !keep_piece(r.layer, r.track, r.lo, r.hi, std::midpoint(r.lo, r.hi), r.owner); });
+      std::erase_if(runs, [&](const Coupling_run& r) { return !keep_piece(r.layer, r.track, r.lo, r.hi, std::midpoint(r.lo, r.hi), r.owner); });
       if (!runs.empty()) {
         ++stat["coupling_attempts"];
         net.failed = false;
