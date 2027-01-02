@@ -60,10 +60,11 @@ def mapping(recipe):
     return steps[first:last + 1]
 
 
-placement = ("synth.place=true", "synth.place.grid.density=8", "synth.place.iterations=80")
+# Leave a move for the final solve so the test exercises both sizing stages.
+placement = ("synth.place=true", "synth.place.grid.density=8", "synth.place.iterations=40")
 # The checks of removal and recovery need real synthesis buffers going into placement.
 early = "synth.place.virtual_data_buffers.realize=true"
-# Keep the same mapped implementation in both runs. This fanout leaves removable branches and a move for the final solve.
+# Keep the same mapped implementation in both runs. This fanout leaves removable branches.
 mapping_options = (early, "synth.ware.direct=false", "synth.fanout.max=12")
 placed = (*placement, *mapping_options)
 sized_once = ("synth.place.meet_limits=off", "synth.place.recover_area=off")  # these steps have runs of their own below

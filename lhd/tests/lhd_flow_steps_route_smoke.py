@@ -186,13 +186,20 @@ lib = root / 'tight.lib'
 lib.write_text(re.sub(r'(max_capacitance : )([.0-9]+);', lambda m: m[1] + str(round(float(m[2]) / 6, 7)) + ';',
                       (data / 'cells.lib').read_text()))
 clock = root / 'tight.sdc'
-clock.write_text('create_clock -name clk -period 0.055 [get_ports clk]\n')
+clock.write_text('create_clock -name clk -period 0.060 [get_ports clk]\n')
 replace = {str(w): str(tight), f'synth.liberty={data}/cells.lib': f'synth.liberty={lib}', f'synth.sdc={sdc}': f'synth.sdc={clock}'}
 run([replace.get(a, a) for a in full] + [
     '--set', 'synth.dr.post_size_cells=1', '--set', 'synth.dr.hold_repair=false',
     '--set', 'synth.place.utilization=0.25', '--set', 'synth.place.allow_increase_area=false',
     '--set', 'synth.dr.short_search=true'], 'tight')
-trial = json.loads((tight / 'synth/route/post_size.json').read_text())['rounds'][0]
+route = tight / 'synth/route'
+# A missed target should protect both the clock frame and critical data.
+# The same route needs both priorities to connect the design.
+spacing = json.loads((route / 'stats.json').read_text())
+assert spacing['soft_clock_runs'] > 0 and spacing['soft_signal_runs'] > 0, spacing
+assert spacing['soft_spacing_clear'] > 0 and spacing['soft_spacing_fallbacks'] > 0, spacing
+trial = json.loads((route / 'post_size.json').read_text())['rounds'][0]
+assert trial['wns_before'] < 0, trial
 assert trial['cells'] == trial['setup'] == 1 and trial.get('route_calls', 0) > 0, trial
 assert trial['new_findings'] == 0 and trial['unrouted_after'] == 0, trial
 
