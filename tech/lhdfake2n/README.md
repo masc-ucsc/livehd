@@ -15,7 +15,7 @@ In a Bazel test, add `//tech/lhdfake2n:base` to `data` and open
 Read the technology LEF first. For an independent copy with another naming seed,
 run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 
-| Target | Masters | Intended use |
+| Target | Logic masters | Intended use |
 | --- | ---: | --- |
 | `base` | 61 | Single-height cells, four usable buffer strengths, two timing engines and full flow replay |
 | `sized` | 544 | Longer drive-strength ladders, clock gates and sequential cells for synthesis and placement |
@@ -24,6 +24,11 @@ run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 | `tracks` | 64 | One placement row equals one 28 nm M2 pitch. AND2 and B99 span two rows, BANK4 three, XOR2 four and B06 eight. Other logic spans six rows and ties span one. |
 | `mixed` | 63 | B06 spans two reed rows and FD2 spans two fern rows. Both sites have the same dimensions. Only M1 through M3 have a one-via stack limit. |
 | `renamed` | 63 | The mixed case with seed 19. Master and site names change and cell declarations are reordered. |
+
+The detailed cell LEF of each lane profile also includes STRIP2, a two-row
+spacer with local M2 ground strips. In 168 nm rows the I32 output is a short
+M2 bar at the row edge. A uniform grid reaches it directly. With the interior
+tracks of `mixed`, a via to M3 extends the pin by one database unit.
 
 Every profile has the AO, AOI, OA and OAI gates of the groups 2222, 332 and 333,
 with eight and nine inputs, for the paths that a six-input truth table cannot hold.
@@ -175,9 +180,12 @@ real capacity independently of the step status.
   fanout tree exercises three-row buffers inserted after global routing
   and checks every occupied site in the routed DEF.
 - `clocks_smoke` follows inverter paths from all 32 sinks to the clock
-  input. It checks a single-size library, a missing site, a forbidden
-  master and a tree with both two-row and eight-row buffers. In `tall`,
+  input. It routes a named `dont_use` buffer, checks the fallback when its
+  LEF is missing, and exercises a missing site, a single-size library and
+  a tree with both two-row and eight-row buffers. In `tall`,
   eight FD2 clock pins total 40 fF before wire load.
+- `icg_smoke` checks that a gated register bank uses the available gate
+  strength and that a missing gate LEF only blocks designs needing the gate.
 - `startup_smoke` maps four initialized bits through each enabled mapper,
   tests a missing startup guarantee, exercises explicit init dropping and
   checks failures for missing physical and timing pins.

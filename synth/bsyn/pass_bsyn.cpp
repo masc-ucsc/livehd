@@ -625,6 +625,10 @@ void Pass_bsyn::map(Eprp_var& var) {
       *var.cover_refusal = result.reason.empty() ? "mapping refused" : std::move(result.reason);
       return;
     }
+    // Preserve the mapper's specific error (and source span) in the result.
+    if (!over_memory && livehd::diag::sink().has_halting_errors()) {
+      return;
+    }
     auto error = livehd::diag::err("pass.bsyn", over_memory ? "memory-exhausted" : "mapping-refused", "unsupported");
     error.msg("technology mapping failed: {}", result.reason);
     if (over_memory) {

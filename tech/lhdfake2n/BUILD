@@ -92,10 +92,10 @@ cc_test(
             "//:without_abc": [],
             "//conditions:default": ["abc"],
         }),
-        data = [":base", ":mixed", ":renamed", ":single", ":tall", ":tracks", "//lhd"],
+        data = [":base", ":sized", "//lhd"] if case == "icg" else [":base", ":mixed", ":renamed", ":single", ":tall", ":tracks", "//lhd"],
         deps = [":catalog"] if case == "row_access" else [],
     )
-    for case in ["rows", "row_access", "clocks", "startup", "supplies", "capacity"]
+    for case in ["rows", "row_access", "clocks", "icg", "startup", "supplies", "capacity"]
 ]
 
 py_library(

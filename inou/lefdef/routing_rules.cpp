@@ -858,7 +858,7 @@ double Signal_metal_rules::boundary_inset(const std::string& name, double distan
   }
   return distance;
 }
-Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
+Rule_check Signal_metal_rules::check_rectangle(const Shape& shape, bool pin_pad) const {
   const auto it = extensions_.find(shape.layer);
   if (it == extensions_.end()) {
     return reject("unknown metal layer");
@@ -928,7 +928,7 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
   if (extension.right_way && crosswise) {
     return reject("LEF58 right-way routing required");
   }
-  if (extension.explicit_tracks) {
+  if (extension.explicit_tracks && (!pin_pad || extension.right_way)) {
     const auto axis = horizontal ? "Y" : "X";
     const auto center_twice = std::llround(horizontal ? shape.rect.yl + shape.rect.yh : shape.rect.xl + shape.rect.xh);
     bool on_track = false;

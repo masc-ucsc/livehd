@@ -1,10 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -100,6 +102,8 @@ std::vector<Output_drive> scan_output_drives(const std::string& lib_files);
 std::optional<uint64_t> cell_truth(const Comb_cell& cell);
 std::optional<Clock_gate_form> clock_gate_form(const Comb_cell& cell);
 std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files);
+// The unary `dont_use` cells (Cell_library::clock_only): clock tree synthesis may instantiate them.
+std::vector<Comb_cell> scan_clock_only_cells(const std::string& lib_files);
 // Positive-polarity buffers, including clock cells a mapper may omit from its logic cover.
 std::vector<Comb_cell> scan_buffer_cells(const std::string& lib_files);
 // Parse an owned content snapshot so a cost table and its cache digest cannot
@@ -192,7 +196,8 @@ struct Icg_cell {
 // Every non-dont_use `latch_posedge*` ICG cell whose pins are exactly one
 // clock, one enable, at most one test input and one gated-clock output whose
 // (state_)function is `CLK & <state>`. File order; unranked.
-std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files);
+// Physical clock selection also needs the restricted candidates to match against LEF.
+std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files, bool include_dont_use = false);
 std::vector<Icg_cell> scan_icg_cells_text(const std::string& contents);
 
 // Smallest usable single-bit ff area, including scan/enable and either edge.
@@ -309,7 +314,9 @@ struct Dff_selection {
     return false;
   }
 };
-Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer = "");
+// With a physical inventory, rank only gates with matching LEF and fall back to
+// a restricted gate if no ordinary gate has a physical implementation.
+Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer = "", const std::set<std::string>* physical_icgs = nullptr);
 
 // Every transparent data-latch cell (Dff_cell::latch) in the Liberty that
 // qualifies for latch_ladder (see there), in file order; unranked.
@@ -380,6 +387,8 @@ struct Cell_library {
   std::vector<std::string> dont_use;
   std::vector<Icg_cell> icgs;
   std::vector<Comb_cell> combinational;
+  std::vector<Comb_cell> clock_only;  // dont_use unary models, kept out of data mapping and repair
+  auto clock_models() const { return std::array{std::span(combinational), std::span(clock_only)} | std::views::join; }
   std::vector<Constant_cell> constants;
   std::vector<Memory_cell> memories;
   std::vector<Output_drive> drives;

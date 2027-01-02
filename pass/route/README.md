@@ -78,8 +78,13 @@ normal wire cost.
 On wide pads a legal via can still have no path to the next layer. The
 router retries covered pin edges and can reroute a single blocking signal
 along with the trapped net. The two-net repair must reconnect both nets.
-Only the part of a supply pin covered by a row rail is represented by the
-row. Other supply shapes occupy the cell's own location.
+The router infers continuous rails from cells one placement row high.
+Supply shapes outside those rails occupy only the cell's own location.
+
+If no wire or fully covered via reaches a rectangular row pin on routed
+metal, the via pad can extend the end of that pin. The cut must fit on the
+pin, the joined bar must pass the metal rules and the pad must clear fixed
+metal and neighboring tracks. Wire tracks stay on the specified grid.
 
 For a standalone recovery run on an already routed DEF, use
 `--set route.recovery_only=true --set route.adopt=true`. Adopted wires

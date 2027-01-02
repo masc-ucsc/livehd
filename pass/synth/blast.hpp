@@ -73,6 +73,7 @@ struct Blast_options {
   // Why `icg` is off, for the derived-clock-native report: false = the flow may
   // reshape latches, true = the Liberty has no ICG cell (or no DFF cell).
   bool icg_flow_ok = true;
+  bool missing_icg_lef = false;
   // synth.clock.derived: a register clocked by region-internal logic that is
   // not a recognized clock gate (a derived/gated clock, e.g. `clk & latch` with
   // no integrated clock-gate cell in the Liberty) still crosses as a latch, and

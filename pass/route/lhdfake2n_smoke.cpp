@@ -242,20 +242,80 @@ TEST(LhdFake2n, CutSelectionAndDetailedRoute) {
   }
 }
 
-std::string lane(const std::string& body) {
-  std::ifstream in(root("base") + "lane.def");
+std::string lane(const std::string& body, const std::string& profile = "base") {
+  std::ifstream in(root(profile) + "lane.def");
   std::string def(std::istreambuf_iterator<char>(in), {});
   const auto first = def.find("COMPONENTS 5"), last = def.find("END DESIGN");
   def.replace(first, last - first, body);
   return def;
 }
-rt::Frame lane_frame(const std::string& name, const std::string& body) {
+rt::Frame lane_frame(const std::string& name, const std::string& body, const std::string& profile = "base") {
   rt::Frame frame;
-  frame.lefs = lefs("base");
+  frame.lefs = lefs(profile);
   frame.input_def = testing::TempDir() + "/" + name + ".def";
   frame.output_def = testing::TempDir() + "/" + name + "_routed.def";
-  std::ofstream(frame.input_def) << lane(body);
+  std::ofstream(frame.input_def) << lane(body, profile);
   return frame;
+}
+
+// Y can only leave on the M2 track 14 above the row edge. The two-row spacer's ground
+// strip blocks that track alongside the spacer, never along the whole row.
+TEST(LhdFake2n, RowEdgePinBesideLocalSupply) {
+  for (const bool placed : {false, true}) {
+    SCOPED_TRACE(placed);
+    const auto frame = lane_frame("row_edge", std::string(placed ? "COMPONENTS 3 ;\n- fill STRIP2 + FIXED ( 336 0 ) N ;\n" : "COMPONENTS 2 ;\n")
+                                                  + "- a I32 + FIXED ( 192 336 ) N ;\n- b B17 + FIXED ( 672 336 ) N ;\nEND COMPONENTS\n"
+                                                    "NETS 1 ;\n- n ( a Y ) ( b A ) ;\nEND NETS\n");
+    const auto result = rt::route_frame(frame, rt::parse_settings({"--verify"}));
+    EXPECT_TRUE(result.findings.empty()) << result.stats;
+    ASSERT_EQ(result.access.size(), 1u);
+    const auto& pins = result.access.front().pins;
+    const auto y = std::ranges::find(pins, "a:Y", &rt::Pin_access::pin);
+    ASSERT_NE(y, pins.end());
+    EXPECT_EQ(y->layer, "M2");
+    EXPECT_EQ(y->y, 350);
+  }
+}
+
+TEST(LhdFake2n, ViaAtEndOfOffTrackPin) {
+  const auto tech = ph::read_lef(lefs("mixed"));
+  const auto fp = ph::read_def(root("mixed") + "lane.def");
+  const auto& m = tech.macros.at("I32");
+  const auto stack = rt::derive_tech_stack(tech, fp.dbu, [](const auto&, bool) { return true; });
+  const ph::Signal_metal_rules rules(tech, fp);
+  rt::Row_pin_port port(tech, rules, m, m.pins.at("Y"), 0, {}, fp.dbu);
+  const std::vector<int> tracks{16, 48, 80};
+  const auto& via = stack.cuts[1];
+  // M2 has no wire track at 14. The cut fits on the pin, but its pad adds one DBU at the end.
+  const auto at_end = [](int x, int y) { return x == 80 && y == 14; };
+  const ph::Shape bar{
+      "M2", ph::Rect{57, 8, 88, 20}
+  };
+  EXPECT_FALSE(rules.rectangle(bar).legal);
+  EXPECT_FALSE(port.visit("M2", "M3", &via, tracks, {}, at_end));
+  EXPECT_TRUE(port.visit("M2", "M3", &via, tracks, {}, at_end, nullptr, true));
+  auto blocked = m;
+  blocked.obstructions.push_back({
+      "M2", ph::Rect{.095, .008, .096, .020}
+  });  // gap 8 to the pin, only 7 to the pad
+  rt::Row_pin_port obstructed(tech, rules, blocked, blocked.pins.at("Y"), 0, {}, fp.dbu);
+  EXPECT_FALSE(obstructed.visit("M2", "M3", &via, tracks, {}, at_end, nullptr, true));
+}
+
+// A DEF blockage is unknown when the cell's via candidates are cached. Check the
+// actual frame too. The original pin ends at 279, its landing pad at 280.
+TEST(LhdFake2n, OffTrackPadClearsBlockage) {
+  for (int gap : {7, 8}) {
+    SCOPED_TRACE(gap);
+    const auto frame = lane_frame("edge_block", "COMPONENTS 2 ;\n- a I32 + FIXED ( 192 336 ) N ;\n- b B17 + FIXED ( 672 336 ) N ;\nEND COMPONENTS\n"
+                                                 "BLOCKAGES 1 ;\n- LAYER M2 RECT ( " + std::to_string(280 + gap) + " 344 ) ( 295 356 ) ;\nEND BLOCKAGES\n"
+                                                 "NETS 1 ;\n- n ( a Y ) ( b A ) ;\nEND NETS\n", "mixed");
+    const auto result = rt::route_frame(frame, rt::parse_settings({"--verify"}));
+    const auto routed = ph::read_def_snapshot(frame.output_def);
+    ASSERT_EQ(routed.nets.size(), 1u);
+    EXPECT_EQ(routed.nets.front().wires.empty(), gap < 8);
+    EXPECT_EQ(result.findings.empty(), gap >= 8) << result.stats;
+  }
 }
 
 // The guide was made before a cell moved. When no edge near the way from the guide to the pin has a free track, the net is searched without it.

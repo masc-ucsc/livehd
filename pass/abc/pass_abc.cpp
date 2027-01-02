@@ -1202,19 +1202,24 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // even on an all-hit run that never starts ABC. The mapper takes it as-is.
   livehd::liberty::Dff_selection dff_sel;
   if (map_register) {
-    dff_sel = livehd::liberty::resolve_dff_cells(opts.library, opts.dff_cell);
+    const auto* gates = var.ware_wire ? var.ware_wire->physical_icgs.get() : nullptr;
+    opts.missing_icg_lef = gates && gates->empty();
+    dff_sel = livehd::liberty::resolve_dff_cells(opts.library, opts.dff_cell, gates);
   }
   // Leave these new banks alone when a top-level input must stay on D.
   if (!dff_sel.icg_ladder.empty() && var.get("clock_gate", "false") == "true" && var.get("clock_data_input", "").empty()
       && !livehd::synth::gate_memory_modules(memory_modules, clock_gate_min_bits, clock_gate_depth, "pass.abc")) {
     return;
   }
-  // Liberty cells marked `dont_use : true` never reach ABC (its reader skips
-  // them, and the register pick above never names one). Say so once per
+  // ABC skips dont_use cells. The physical ICG ladder is materialized
+  // separately at read-back, so report only unused models. Say so once per
   // synthesis -- a drive strength or buffer class missing from the netlist is
   // otherwise a puzzle -- without listing the whole set.
   {
     std::vector<std::string> skipped = map_register ? dff_sel.dont_use : livehd::liberty::scan_dont_use_cells(opts.library);
+    for (const auto& gate : dff_sel.icg_ladder) {
+      std::erase(skipped, gate.name);
+    }
     if (!skipped.empty()) {
       std::string eg;
       for (size_t i = 0; i < skipped.size() && i < 3; ++i) {

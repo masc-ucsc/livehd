@@ -1241,7 +1241,12 @@ struct Cell_scan {
   std::vector<Dff_cell> latches;      // the transparent data-latch cells, dont_use ones excluded
   std::vector<std::string> dont_use;  // every cell marked `dont_use : true`, in file order
 
-  std::vector<Icg_cell> take_icgs() {
+  std::vector<Icg_candidate> restricted_icgs;
+
+  std::vector<Icg_cell> take_icgs(bool include_dont_use = false) {
+    if (include_dont_use) {
+      std::ranges::move(restricted_icgs, std::back_inserter(icgs));
+    }
     std::vector<Icg_cell> cells;
     cells.reserve(icgs.size());
     for (auto& gate : icgs) {
@@ -1335,6 +1340,9 @@ public:
     const std::string name = unquote_trim(args);
     if (cell_is_dont_use(body)) {
       out.dont_use.push_back(name);
+      if (auto gate = parse_icg_cell(name, body, at.libraries)) {
+        out.restricted_icgs.push_back(std::move(*gate));
+      }
       return;
     }
     if (auto dff = parse_cell(name, body, unit_ps)) {
@@ -1882,11 +1890,13 @@ class Comb_visitor : public Liberty_visitor {
 public:
   std::vector<Comb_cell> cells;
   unsigned max_inputs = 6;
+  std::vector<Comb_cell>* clock_only = nullptr;
 
   void library_close(const Liberty_cursor& at) override { units_.of(at); }
   void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
     std::string ignored;
-    if (cell_is_dont_use(body) || find_group(body, "ff", 0, ignored) != std::string::npos || find_group(body, "latch", 0, ignored) != std::string::npos
+    const bool restricted = cell_is_dont_use(body);
+    if ((restricted && !clock_only) || find_group(body, "ff", 0, ignored) != std::string::npos || find_group(body, "latch", 0, ignored) != std::string::npos
         || find_group(body, "ff_bank", 0, ignored) != std::string::npos || find_group(body, "latch_bank", 0, ignored) != std::string::npos
         || find_group(body, "statetable", 0, ignored) != std::string::npos) {
       return;
@@ -1959,7 +1969,11 @@ public:
     if (legal && !cell.inputs.empty() && cell.inputs.size() <= max_inputs && !cell.output.empty() && !cell.function.empty()) {
       cell.clock_buffer = cell.inputs.size() == 1 && (clock || clock_buffer_family(cell.footprint) || clock_buffer_family(cell.name))
                           && cell_truth(cell) == 0xaaaaaaaaaaaaaaaaULL;
-      cells.push_back(std::move(cell));
+      if (!restricted) {
+        cells.push_back(std::move(cell));
+      } else if (cell.inputs.size() == 1) {
+        clock_only->push_back(std::move(cell));
+      }
     }
   }
 
@@ -1985,6 +1999,14 @@ std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
   Comb_visitor scan;
   scan_liberty_files(lib_files, scan);
   return std::move(scan.cells);
+}
+
+std::vector<Comb_cell> scan_clock_only_cells(const std::string& lib_files) {
+  Comb_visitor scan;
+  std::vector<Comb_cell> restricted;
+  scan.clock_only = &restricted;
+  scan_liberty_files(lib_files, scan);
+  return restricted;
 }
 
 std::vector<Comb_cell> scan_buffer_cells(const std::string& lib_files) {
@@ -2127,13 +2149,14 @@ Cell_library::Cell_library(const std::string& lib_files, const std::set<std::str
   // ONE pass over the owned snapshot fills every inventory.
   Each<Cell_scan_visitor, Comb_visitor, Constant_visitor, Drive_visitor> scan{Cell_scan_visitor{}, Comb_visitor{}, Constant_visitor{physical_ties},
                                                                               Drive_visitor{}};
+  scan.get<Comb_visitor>().clock_only = &clock_only;
   scan_liberty_text(contents, scan);
   auto& state = scan.get<Cell_scan_visitor>().out;
   dont_use = std::move(state.dont_use);
   dffs = std::move(state.dffs);
   async_dffs = std::move(state.async);
   latches = std::move(state.latches);
-  icgs = state.take_icgs();
+  icgs = state.take_icgs(true);
   combinational = std::move(scan.get<Comb_visitor>().cells);
   constants = std::move(scan.get<Constant_visitor>().result);
   memories = std::move(scan.get<Drive_visitor>().rams.cells);
@@ -2219,7 +2242,7 @@ std::vector<Dff_cell> scan_async_dff_cells(const std::string& lib_files) { retur
 
 std::vector<std::string> scan_dont_use_cells(const std::string& lib_files) { return scan_cells(lib_files).dont_use; }
 
-std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files) { return scan_cells(lib_files).take_icgs(); }
+std::vector<Icg_cell> scan_icg_cells(const std::string& lib_files, bool include_dont_use) { return scan_cells(lib_files).take_icgs(include_dont_use); }
 std::vector<Icg_cell> scan_icg_cells_text(const std::string& contents) { return scan_cells_text(contents).take_icgs(); }
 
 std::vector<Dff_cell> scan_latch_cells(const std::string& lib_files) { return scan_cells(lib_files).latches; }
@@ -2346,7 +2369,18 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
 }
 }  // namespace
 
-Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer) { return select_cells(scan_cells(lib_files), prefer); }
+Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer, const std::set<std::string>* physical_icgs) {
+  auto scan = scan_cells(lib_files);
+  if (physical_icgs) {
+    const auto missing = [&](const auto& gate) { return !physical_icgs->contains(gate.cell.name); };
+    std::erase_if(scan.icgs, missing);
+    if (scan.icgs.empty()) {
+      scan.icgs = std::move(scan.restricted_icgs);
+      std::erase_if(scan.icgs, missing);
+    }
+  }
+  return select_cells(std::move(scan), prefer);
+}
 
 std::vector<Dff_cell> selection_cells(const Dff_selection& sel) {
   std::vector<Dff_cell> out;

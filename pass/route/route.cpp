@@ -225,6 +225,7 @@ struct Layer {
   // ... or pointing the same way, one `apart` farther than the other.
   bool step_ok(int64_t apart) const { return apart == 0 ? level : std::abs(apart) >= step; }
   int bump = 0;  // how far the widest via pad sticks out beside a wire of this layer
+  bool row_pins = false;                                        // a row pin can take a via between this layer's tracks
   livehd::routing::Pad_gap pad_end, pad_pad;                    // such pads against line ends and pads of the next track (Tech_layer)
   std::function<bool(const ph::Rect&, const ph::Rect&)> legal;  // ... and against fixed metal; may be empty
   // When a via pad extends into the spacing of a neighbouring track, the via needs that track clear over the pad's width.
@@ -840,7 +841,7 @@ struct Router {
   }
   // R5. Two via pads wider than their wires can violate spacing on neighbouring tracks even when each pad clears a wire.
   // Track those pads on their metal layer and enforce spacing between nets.
-  std::vector<std::unordered_map<uint64_t, Cut_bin>> pads;           // per routed layer; unused where bump is 0
+  std::vector<std::unordered_map<uint64_t, Cut_bin>> pads;           // wide pads and off-track metal, per routed layer
   static constexpr int provisional = -9;                             // owner of the vias of a path while it is being committed
   static constexpr int row_rail = -3;                                // owner of the supply rails of the rows: legal beside the metal of any cell
   static constexpr int frame_wire = -2;                              // owner of the wires that are in the frame already: supply and nets routed before
@@ -1311,7 +1312,7 @@ struct Router {
       // Ends near an off-track corner violate the corner spacing. Where via pads are wider than the wire, the shape
       // is also kept with the pads, so that a pad on a nearby track keeps its distance (R5): the track itself stays
       // open to wires, which is what a pin with one track to land on needs.
-      if (ly.bump > 0) {
+      if (ly.bump > 0 || ly.row_pins) {
         pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net <= -10 ? net : -1, as_wide}, true);
       }
       const int reach = std::max(clear, ly.cs);
@@ -1557,7 +1558,7 @@ struct Router {
       }
     }
     for (size_t l = 0; l < pads.size(); ++l) {
-      if (L[l].bump == 0) {
+      if (L[l].bump == 0 && !L[l].row_pins) {
         continue;
       }
       for (int bx = xl / bucket - 1; bx <= xh / bucket + 1; ++bx) {
@@ -2264,6 +2265,27 @@ struct Router {
       nstates += int64_t(ly.tc.size()) * int64_t(ly.stops.size());
     }
 
+    std::set<std::string_view> used_masters;
+    for (const auto& cell : fp.components) {
+      const auto& name = cell.macro.str();
+      if (!used_masters.insert(name).second) {
+        continue;
+      }
+      const auto& macro = tech.macros.at(name);
+      if (!macro.klass.starts_with("CORE")) {
+        continue;
+      }
+      for (const auto& [pn, pin] : macro.pins) {
+        if (supply_pin(pin)) {
+          continue;
+        }
+        for (const auto& sh : pin.shapes) {
+          if (auto layer = std::ranges::find(L, sh.layer, &Layer::name); layer != L.end()) {
+            layer->row_pins = true;
+          }
+        }
+      }
+    }
     // obstacles: power grid, routed nets, cell obstructions and foreign-layer pins
     if (opt.exclusions_block_routing) {
       reserve_worker_edges();
@@ -2403,7 +2425,7 @@ struct Router {
       row_ys.push_back(y);
     }
     find_foreign_rows();
-    tiles_init();
+    tiles_init(used_masters);
     for (size_t i = 0; i < fp.components.size(); ++i) {
       const auto& c = fp.components[i];
       const auto& m = tech.macros.at(c.macro.str());
@@ -2517,7 +2539,7 @@ struct Router {
         }
       }
     }
-    insert_row_rails();
+    insert_row_rails(used_masters);
     for (size_t i = 0; i < cinfo.size(); ++i) {
       if (cinfo[i].settled) {
         comp_obstacles(int(i), true);
@@ -2616,7 +2638,7 @@ struct Router {
               // via pad is wider than the wire the bar itself stays with the pads, as an off-track cell pin does: a
               // via of another net on the next track keeps its distance to the real edge (a pad ended 125 nm under a
               // port bar whose last band started 15 nm inside it).
-              if (ly.bump > 0 && !(phi - plo == ly.w && find(ly.tc, (plo + phi) / 2) >= 0)) {
+              if ((ly.bump > 0 || ly.row_pins) && !(phi - plo == ly.w && find(ly.tc, (plo + phi) / 2) >= 0)) {
                 pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), int(ni)}, true);
               }
               const auto first_track = std::lower_bound(ly.tc.begin(), ly.tc.end(), int64_t(plo) + ly.w / 2);
@@ -3329,7 +3351,7 @@ struct Router {
           const int t2 = find(ly.tc, (plo + phi) / 2);
           if (t2 < 0 || phi - plo != ly.w) {
             // Extra pin rectangles are not routed segments. Reserve their clearance for both vias and track wires.
-            if (ly.bump > 0) {
+            if (ly.bump > 0 || ly.row_pins) {
               pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), ni}, add);
             }
             guard_pin_metal(ly, plo, phi, alo, ahi, ni, add);
@@ -3519,7 +3541,7 @@ struct Router {
     }
     return !m.clock_gate && clock && data_in && data_out;
   }
-  void size_gcells() {
+  void size_gcells(const std::set<std::string_view>& used) {
     const auto& row_site = tech.sites.at(fp.rows.front().site);
     int single_h = row_h;
     std::set<std::string_view> row_sites;
@@ -3537,10 +3559,6 @@ struct Router {
     }
     tile_h = 4 * single_h;
     const auto flops = opt.rc_liberty.empty() ? std::set<std::string>{} : livehd::liberty::single_bit_flop_names(opt.rc_liberty);
-    std::set<std::string_view> used;
-    for (const auto& c : fp.components) {
-      used.insert(c.macro.str());
-    }
     // Prefer instantiated masters, then the fewest whole rows, then the narrowest footprint.
     std::optional<std::tuple<bool, int, int>> reference;
     for (const auto& [name, m] : tech.macros) {
@@ -3579,8 +3597,8 @@ struct Router {
     stat["gcell_width_dbu"] = tile_w;
     stat["gcell_height_dbu"] = tile_h;
   }
-  void tiles_init() {
-    size_gcells();
+  void tiles_init(const std::set<std::string_view>& used) {
+    size_gcells(used);
     tile_x0 = int(fp.die.xl);
     tile_y0 = int(fp.die.yl);
     const auto columns = std::max<int64_t>(1, (int64_t(fp.die.xh) - tile_x0 + tile_w - 1) / tile_w);
@@ -4385,29 +4403,31 @@ struct Router {
   // The supply rails of a row, on the routed layers: where a standard cell of the library puts them, along every
   // row. They are metal of the row before any cell is in it, so a cell that floats and settles later finds the wires
   // already kept clear of them (and the power grid in the DEF carries the same metal).
-  void insert_row_rails() {
-    // The rails of a single-row cell: the shortest cell with edge rails (the first by name among those), not
-    // whichever cell comes first, which may span several rows.
+  void insert_row_rails(const std::set<std::string_view>& used) {
+    // Use the actual row height. Even the shortest master with supply metal on a
+    // routed layer might span several rows. A frame of only tall cells still uses
+    // the library's single-row rail pattern at each of their internal boundaries.
     row_rails.clear();
     rail_height = 0;
+    const auto single = [&](const ph::Macro& m) { return row_rail_cell(m) && std::llround(m.height * fp.dbu) == row_h; };
+    const bool has_single = std::ranges::any_of(tech.macros, [&](const auto& entry) { return used.contains(entry.first) && single(entry.second); });
     for (const auto& [name, m] : tech.macros) {
-      if (!row_rail_cell(m) || m.height <= 0 || (rail_height > 0 && m.height >= rail_height)) {
+      if (!single(m) || (has_single && !used.contains(name))) {
         continue;
       }
-      std::vector<ph::Shape> rails;
       for (const auto& [pn, pin] : m.pins) {
         if (!supply_pin(pin)) {
           continue;
         }
         for (const auto& sh : pin.shapes) {
           if (above_pins(sh.layer) && sh.rect.xh - sh.rect.xl >= m.width * 0.99 && (sh.rect.yl <= 0 || sh.rect.yh >= m.height)) {
-            rails.push_back(sh);
+            row_rails.push_back(sh);
           }
         }
       }
-      if (!rails.empty()) {
-        row_rails = std::move(rails);
+      if (!row_rails.empty()) {
         rail_height = m.height;
+        break;
       }
     }
     if (row_rails.empty()) {
@@ -6730,7 +6750,7 @@ struct Router {
     const int x0 = int(cell.place.x), y0 = int(cell.place.y);
     std::optional<livehd::routing::Row_pin_port> geometry;
     std::vector<Cand> extra;
-    const auto collect = [&](int source, int dest, int cut) {
+    const auto collect = [&](int source, int dest, int cut, bool extend) {
       const auto& wire = L[dest];
       if (wire.tc.empty() || wire.stops.empty()) {
         return;
@@ -6746,7 +6766,7 @@ struct Router {
           over = over.expanded(std::max({0., -pad.xl, -pad.yl, pad.xh, pad.yh}));
         }
       }
-      std::vector<int> view{source, dest, x0 % grid, y0 % grid};
+      std::vector<int> view{source, dest, extend, x0 % grid, y0 % grid};
       const auto lines = [&](const std::vector<int>& at, double lo, double hi, int origin) {
         const auto first = std::lower_bound(at.begin(), at.end(), lo), last = std::upper_bound(first, at.end(), hi);
         view.push_back(int(last - first));
@@ -6763,13 +6783,32 @@ struct Router {
         if (!geometry) {
           geometry.emplace(tech, *row_pin_rules, macro, pin, p.port, cell.place, fp.dbu);
         }
-        geometry->visit(L[source].name, wire.name, cut < 0 ? nullptr : &CL[cut], wire.tc, wire.stops, [&](int x, int y) {
-          places.emplace_back(x - x0, y - y0);
-          return false;
-        });
+        geometry->visit(
+            L[source].name, wire.name, cut < 0 ? nullptr : &CL[cut], wire.tc, wire.stops,
+            [&](int x, int y) {
+              places.emplace_back(x - x0, y - y0);
+              return false;
+            },
+            nullptr, extend);
       }
       for (const auto& [dx, dy] : places) {
         const int x = x0 + dx, y = y0 + dy;
+        if (extend) {
+          // A pad projecting beyond an off-track pin must clear the fixed metal in
+          // this frame and stay beyond the reach of future wires and their pads.
+          const auto& ly = L[source];
+          const auto pad = pad_rect(cut, source, x, y, -1);
+          const auto owner = pin_net.find(p.name);
+          const auto gap = row_pin_rules->clearance(ly.name);
+          if (owner == pin_net.end() || !gap) {
+            continue;
+          }
+          const int reach = ly.w / 2 + ly.bump + int(*gap);
+          const auto track = std::lower_bound(ly.tc.begin(), ly.tc.end(), (ly.horiz ? pad.yl : pad.xl) - reach + 1);
+          if ((track != ly.tc.end() && *track < (ly.horiz ? pad.yh : pad.xh) + reach) || !rect_clear(source, pad, owner->second)) {
+            continue;
+          }
+        }
         const int t = find(wire.tc, wire.horiz ? y : x);
         const int along = wire.horiz ? x : y;
         const auto next = std::lower_bound(wire.stops.begin(), wire.stops.end(), along);
@@ -6784,14 +6823,22 @@ struct Router {
         }
       }
     };
-    for (int l = 0; l < int(L.size()); ++l) {
-      if (std::ranges::any_of(shapes, [&](const auto& sh) { return sh.layer == L[l].name; })) {
-        collect(l, l, -1);
+    for (bool extend : {false, true}) {
+      if (extend && (!p.cands.empty() || !extra.empty() || !macro.klass.starts_with("CORE"))) {
+        break;
+      }
+      for (int l = 0; l < int(L.size()); ++l) {
+        if (std::ranges::find(shapes, L[l].name, &ph::Shape::layer) == shapes.end()) {
+          continue;
+        }
+        if (!extend) {
+          collect(l, l, -1, false);
+        }
         if (l > 0) {
-          collect(l, l - 1, l);
+          collect(l, l - 1, l, extend);
         }
         if (l + 1 < int(L.size())) {
-          collect(l, l + 1, l + 1);
+          collect(l, l + 1, l + 1, extend);
         }
       }
     }

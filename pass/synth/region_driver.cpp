@@ -1584,6 +1584,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   recipe += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
   // The clock tree is written after mapping and cached with the body.
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min ? 1 : 0);
+  if (opts_.missing_icg_lef) {
+    recipe += "|missing-icg-lef";
+  }
   for (const auto& name : opts_.lef_clock_buffers) {
     recipe += std::format("|clkbuf={}:{}", name.size(), name);
   }
@@ -1888,6 +1891,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // per-latch attribution reason as the async cells.
   blast_options.icg = dff_.has_value() && plan.preserves_latches && !icg_ladder_.empty();
   blast_options.icg_flow_ok = plan.preserves_latches;
+  blast_options.missing_icg_lef = opts_.missing_icg_lef;
   // synth.clock.derived: a register on any other derived clock maps to a DFF cell too (needs a DFF cell
   // and the same latch-preserving flow as the ICG/async cells).
   blast_options.derived_clock = opts_.derived_clock && dff_.has_value() && plan.preserves_latches;

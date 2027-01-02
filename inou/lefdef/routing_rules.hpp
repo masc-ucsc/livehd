@@ -77,6 +77,7 @@ class Signal_metal_rules {
   };
   std::map<std::string, Query> queries_;
   Query query_of(const std::string& layer) const;
+  Rule_check check_rectangle(const Shape&, bool pin_pad) const;
   Rule_check spacing_context(const Shape&, const Shape&, std::span<const Shape>, std::span<const Shape>, const std::function<bool(const Rect&)>&,
                              bool steps_are_ends = true) const;
 
@@ -84,7 +85,10 @@ public:
   // Distances between two database units round up. OpenROAD's checker rounds to the nearest unit, so a keepout written to
   // reach a fraction of a unit past the next wire does not bind that wire there; `nearest_windows` reads keepouts like that.
   Signal_metal_rules(const Technology&, const Floorplan&, bool nearest_windows = false);
-  Rule_check             rectangle(const Shape&) const;
+  Rule_check rectangle(const Shape& s) const { return check_rectangle(s, false); }
+  // A pin and its via pad can form one rectangle between the FIRSTLASTPITCH
+  // wire tracks. RIGHTWAYONGRIDONLY, where present, still requires a track.
+  Rule_check pin_landing(const Shape& s) const { return check_rectangle(s, true); }
   // Every rule of the layer that cannot be read, separated by "; ". Empty when all of them are.
   const std::string& property_error(const std::string& layer) const { return extensions_.at(layer).error; }
   // Why clearance() has no answer for a layer; empty when it has one.

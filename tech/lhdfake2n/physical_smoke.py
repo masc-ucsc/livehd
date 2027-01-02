@@ -13,7 +13,7 @@ mapped = ["synth.input_mapped=true", "compile.slang.liberty_cells=true"]
 legal = ["synth.place.legalize=true", "synth.place.buffer_cleanup=false"]
 
 
-def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None, grid=False, verilog=None):
+def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None, grid=False, verilog=None, liberty=None):
     lib = tech / profile
     work = root / label
     report = root / (label + ".json")
@@ -39,10 +39,10 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None,
         "-q",
     ]
     for option in [
-        f"synth.liberty={lib}/cells.lib",
+        f"synth.liberty={liberty or lib / 'cells.lib'}",
         "synth.rcx_rules=",
         f"synth.lef={lib}/tech.lef,{cells}" + (f",{lib}/grid.lef" if grid else ""),
-        f"synth.sdc={lib}/lane.sdc",
+        f"synth.sdc={tech / 'base' if profile == 'sized' else lib}/lane.sdc",
         "synth.place=true",
         *settings,
     ]:
@@ -355,14 +355,53 @@ def clocks():
                     count += node in branches
                     assert count <= len(branches)
                 assert count > 0 and count % 2 == 0
-    err = run(
-        "empty",
-        "tall",
-        tree(),
-        cts + [key + "B06,B00"],
-        reject="B06: incompatible rows",
+    # B00 is dont_use in Liberty. A named clock driver must survive through detail route.
+    result, _ = run("restricted", "tall", tree(), cts + [key + "B00", "synth.route=true"])
+    route = result["qor"]["place"]["route"]
+    assert route["complete"] and not route["findings"] and not route["unrouted"], route
+    layout = Path(route["routed_def"]).read_text()
+    assert set(re.findall(r"^- __pcrs_clk_\S+ (\w+) ", layout, re.MULTILINE)) == {"B00"}
+
+    lef = re.sub(r"(?ms)^MACRO B00$.*?^END B00$", "", (tech / "tall/cells.lef").read_text())
+    _, layout = run("alternate", "tall", tree(), cts + [key + "B00,B17"], lef=lef)
+    assert set(re.findall(r"^- __pcrs_clk_\S+ (\w+) ", layout, re.MULTILINE)) == {"B17"}
+    assert any(
+        d["severity"] == "warning" and d["code"] == "clock-buffer-lef" and "B00" in d["message"]
+        for d in map(json.loads, (root / "alternate.diag").read_text().splitlines())
     )
-    assert "B00: dont_use" in err["message"]
+    err = run("empty", "tall", tree(), cts + [key + "B06,B00"], lef=lef, reject="B06: incompatible rows")
+    assert "B00: missing LEF CORE master" in err["message"]
+
+
+def icg():
+    rtl = """module gated(input clk, input en, input [3:0] a, output reg [3:0] q);
+    reg held;
+    always @* if (!clk) held = en;
+    wire gated_clk = clk & held;
+    always @(posedge gated_clk) q <= a;
+    endmodule"""
+    # Leave only a restricted strength with usable geometry. The ordinary
+    # minimum-size gate has its clock pin declaration but no metal.
+    lib = tech / "sized"
+    restricted = root / "restricted.lib"
+    restricted.write_text((lib / "cells.lib").read_text().replace("cell(CG_X2) {", "cell(CG_X2) { dont_use : true;"))
+    pattern = r"(?ms)^MACRO (CGT?_X\d+)\n.*?^END \1$"
+    lef = (lib / "cells.lef").read_text()
+    alt = re.sub(pattern, lambda m: m[0] if m[1] in ("CG_X1", "CG_X2") else "", lef)
+    alt = re.sub(r"(?ms)(^MACRO CG_X1\n.*?^  PIN K\n.*?USE CLOCK ;\n).*?(^  END K)", r"\1\2", alt)
+    missing = re.sub(pattern, "", lef)
+    for mapper in sys.argv[2:]:
+        settings = [f"synth.mapper={mapper}", "synth.place.utilization=0.40", "synth.place.area_restarts=0"]
+        result, _ = run(mapper, "sized", rtl, settings + ["synth.route=true"], lef=alt, liberty=restricted)
+        route = result["qor"]["place"]["route"]
+        assert route["complete"] and not route["findings"] and not route["unrouted"], route
+        assert " CG_X2 " in Path(route["routed_def"]).read_text()
+        assert any(
+            d["severity"] == "warning" and d["code"] == "icg-lef" and "CG_X1: missing LEF geometry for K" in d["message"]
+            for d in map(json.loads, (root / f"{mapper}.diag").read_text().splitlines())
+        )
+        run(mapper + "_missing", "sized", rtl, settings, lef=missing, reject="no integrated clock gate has a usable LEF master")
+    run("ungated", "sized", rtl.replace("posedge gated_clk", "posedge clk"), [], lef=missing)
 
 
 def startup():
@@ -596,6 +635,6 @@ def capacity():
                 assert verdict["overflow_edges"] == 1, route
 
 
-{"rows": rows, "row_access": row_access, "clocks": clocks, "startup": startup, "supplies": supplies, "capacity": capacity}[
+{"rows": rows, "row_access": row_access, "clocks": clocks, "icg": icg, "startup": startup, "supplies": supplies, "capacity": capacity}[
     sys.argv[1]
 ]()

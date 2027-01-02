@@ -615,7 +615,7 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
   controls.core_origins = first_core_rows(fp);
   std::vector<pcrs::Clock_driver> clocks, drivers, pairs;
   std::string rejected;
-  for (const auto& cell : tech.cells.combinational) {
+  for (const auto& cell : tech.cells.clock_models()) {
     if (cell.inputs.size() != 1) {
       continue;
     }
@@ -625,22 +625,26 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       continue;
     }
     const auto reject = [&](std::string_view why) { rejected += std::format("; {}: {}", cell.name, why); };
+    const bool dedicated = cell.clock_buffer || options.clock_tree_cells.contains(cell.name);
+    if (!dedicated && std::ranges::contains(tech.cells.dont_use, cell.name)) {
+      reject("dont_use");
+      continue;
+    }
     if (cell.physical_barrier || detail::matches_dont_use(cell.name, options)
         || (!options.clock_tree_cells.empty() && !options.clock_tree_cells.contains(cell.name))) {
       reject("usage restriction");
       continue;
     }
-    const auto master = tech.lef.macros.find(cell.name);
-    if (master == tech.lef.macros.end() || !master->second.klass.starts_with("CORE")) {
-      reject("missing LEF CORE master");
+    const std::array<std::string_view, 2> pins{cell.output, cell.inputs.front()};
+    if (const auto why = clock_cell_refusal(tech.lef, access, cell.name, pins); !why.empty()) {
+      if (dedicated || options.clock_unmarked_cells) {
+        diag::warn("pass.place", "clock-buffer-lef", "unsupported").msg("Skipping clock driver {}: {}", cell.name, why).emit();
+      }
+      reject(why);
       continue;
     }
     if (!fp.rows.empty() && !has_compatible_rows(tech.lef, fp, cell.name, controls)) {
-      reject("incompatible rows for site " + master->second.site);
-      continue;
-    }
-    if (const auto why = access.refusal(master->second, std::array<std::string_view, 2>{cell.inputs.front(), cell.output}); !why.empty()) {
-      reject("inaccessible LEF pins, " + why);
+      reject("incompatible rows for site " + tech.lef.macros.at(cell.name).site);
       continue;
     }
     const auto model = timing.cells.find(cell.name);
@@ -664,11 +668,10 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
       continue;
     }
     if (!invert) {
-      const bool clock = cell.clock_buffer || options.clock_tree_cells.contains(cell.name);
-      if (!clock && options.clock_unmarked_cells) {
+      if (!dedicated && options.clock_unmarked_cells) {
         clocks.push_back(driver);  // and it stays one for the data paths
       }
-      (clock ? clocks : drivers).push_back(std::move(driver));
+      (dedicated ? clocks : drivers).push_back(std::move(driver));
       continue;
     }
     // A fallback stage is a pair. Charge the first inverter for driving the second, then
@@ -699,9 +702,6 @@ std::vector<pcrs::Clock_driver> clock_drivers(const Options& options, const libe
     return clocks;
   }
   if (drivers.empty() && pairs.empty() && options.clock_tree) {
-    for (const auto& name : tech.cells.dont_use) {
-      rejected += "; " + name + ": dont_use";
-    }
     for (const auto& name : options.clock_tree_cells) {
       if (!timing.cells.contains(name)) {
         rejected += "; " + name + ": absent from Liberty";
@@ -1135,7 +1135,7 @@ Clock_buffers synthesis_clock_buffers(const Result& placed, const Options& optio
   const auto& tech = options.technology();
   const auto& fp = placed.floorplan;
   std::set<std::string_view> masters;
-  for (const auto& cell : tech.cells.combinational) {
+  for (const auto& cell : tech.cells.clock_models()) {
     if (!cell.physical_barrier && detail::identity(cell)) {
       masters.insert(cell.name);
     }
@@ -1238,6 +1238,12 @@ pcrs::Clock_driver source_cell(const Technology& tech, const liberty::timing::Ce
   return model;
 }
 
+// A Liberty `dont_use` gate takes the place of another one only: synthesis falls back to these when no ordinary gate
+// has a physical view.
+bool may_replace_gate(const liberty::Cell_library& cells, const std::string& from, const std::string& to) {
+  return !std::ranges::contains(cells.dont_use, to) || std::ranges::contains(cells.dont_use, from);
+}
+
 // The cells that sizing may put in the place of one in the clock network, that one among them: the same function on the same pins, in a cell
 // of the same kind. Each as the driver of `output` behind the clock at `input`, with its area.
 std::vector<pcrs::Clock_driver> equal_cells(const Options& options, const liberty::timing::Library& timing, const Prects_library& roles,
@@ -1253,10 +1259,10 @@ std::vector<pcrs::Clock_driver> equal_cells(const Options& options, const libert
     const routing::Row_pin_access access(tech.lef, options.legroute_options.route_layers);
     for (const auto& other : tech.cells.icgs) {
       const auto macro = tech.lef.macros.find(other.name);
-      const bool same
-          = other.name == master
-            || (!other.state_model.empty() && kind(other) == kind(*gate) && !detail::matches_dont_use(other.name, options) && macro != tech.lef.macros.end()
-                && macro->second.klass == frame.klass && macro->second.site == frame.site && macro->second.height == frame.height);
+      const bool same = other.name == master
+                        || (!other.state_model.empty() && kind(other) == kind(*gate) && may_replace_gate(tech.cells, master, other.name)
+                            && !detail::matches_dont_use(other.name, options) && macro != tech.lef.macros.end() && macro->second.klass == frame.klass
+                            && macro->second.site == frame.site && macro->second.height == frame.height);
       std::vector<std::string_view> pins{other.clk_pin, other.en_pin, other.out_pin};
       if (!other.test_pin.empty()) {
         pins.push_back(other.test_pin);
@@ -1725,7 +1731,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         }
         const bool explicit_cell = node->second.attr(attrs::user_cell).has();
         if (explicit_cell && footprints.empty()) {
-          for (const auto& cell : tech.cells.combinational) {
+          for (const auto& cell : tech.cells.clock_models()) {
             if (cell.inputs.size() == 1) {
               footprints.emplace(cell.name, cell.footprint);
             }
@@ -2586,7 +2592,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     if (inserted && !policy.no_sizing && !g.state_model.empty()) {
       for (const auto& other : tech.cells.icgs) {
         if (other.name == g.name || other.state_model != g.state_model || other.clk_pin != g.clk_pin || other.en_pin != g.en_pin || other.out_pin != g.out_pin
-            || other.test_pin != g.test_pin || detail::matches_dont_use(other.name, options)) {
+            || other.test_pin != g.test_pin || detail::matches_dont_use(other.name, options) || !may_replace_gate(tech.cells, g.name, other.name)) {
           continue;
         }
         const auto macro = tech.lef.macros.find(other.name);
@@ -3559,7 +3565,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         if (integrated && !icg->state_model.empty()) {
           for (const auto& alt : tech.cells.icgs) {
             if (alt.state_model == icg->state_model && alt.clk_pin == pin && alt.out_pin == icg->out_pin && alt.en_pin == icg->en_pin
-                && alt.test_pin == icg->test_pin) {
+                && alt.test_pin == icg->test_pin && may_replace_gate(tech.cells, master, alt.name)) {
               consider(alt.name, [&] { return liberty::create_icg_io(lib, alt); });
             }
           }
@@ -3792,7 +3798,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       const std::array inputs{gate->clk_pin, gate->en_pin, gate->test_pin};
       detail::change_master(node, std::span(inputs).first(gate->test_pin.empty() ? 2 : 3), output, liberty::create_icg_io(models, *gate));
     } else {
-      const auto& model = *std::ranges::find(tech.cells.combinational, master, &liberty::Comb_cell::name);
+      auto models_by_name = tech.cells.clock_models();
+      const auto& model = *std::ranges::find(models_by_name, master, &liberty::Comb_cell::name);
       detail::change_master(node, model.inputs, output, liberty::create_comb_io(models, master, model.inputs, output));
     }
     node.attr(attrs::place).set(cell.place);

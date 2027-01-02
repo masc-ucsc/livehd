@@ -57,7 +57,7 @@ Prects_library prects_library(const liberty::Cell_library& library, const std::s
       }
     }
   }
-  for (const auto& cell : library.combinational) {
+  for (const auto& cell : library.clock_models()) {
     if (cell.inputs.size() == 1) {
       const auto truth = liberty::cell_truth(cell);
       if (truth && (*truth == 0xaaaaaaaaaaaaaaaaULL || *truth == 0x5555555555555555ULL)) {

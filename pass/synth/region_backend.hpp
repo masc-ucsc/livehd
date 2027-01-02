@@ -54,6 +54,7 @@ struct Driver_options {
   // thousands of flops is unbuffered and dominates every gate-level timing report
   // (minion: a 1.5-2.5 ns ICG output as the whole critical path). 0 disables.
   uint32_t icg_fanout = 8;
+  bool missing_icg_lef = false;             // Liberty has gates but none with a physical implementation
   std::set<std::string> lef_clock_buffers;  // unary masters carrying LEF USE CLOCK on a pin
   // synth.fanout.trees=post: a mapped region's data nets past this many loads are dealt out through a balanced tree of the
   // library's smallest buffer after mapping (fanout_trees.hpp), and the mapper builds none. 0: the mapper's own buffering.

@@ -142,13 +142,15 @@ struct Pin_refusal {
 struct Row_pin_port {
   Row_pin_port(const physical::Technology&, const physical::Signal_metal_rules&, const physical::Macro&, const physical::Pin&, size_t port, const Ann_place&,
                int64_t dbu);
+  // On routed metal a via pad may lengthen a rectangular pin. The cut must still fit inside the original pin.
   bool visit(const std::string& pin_layer, const std::string& wire_layer, const Tech_cut* via, std::span<const int> tracks, std::span<const int> stops,
-             const std::function<bool(int, int)>& visitor, Pin_refusal* refusal = nullptr) const;
+             const std::function<bool(int, int)>& visitor, Pin_refusal* refusal = nullptr, bool extend = false) const;
 
 private:
   const physical::Technology& tech;
   const physical::Signal_metal_rules& rules;
   int64_t dbu;
+  physical::Rect footprint;
   std::map<std::string, std::vector<physical::Rect>> metal;
   std::map<std::string, std::vector<std::vector<physical::Shape>>> obstacles;  // of the cell, by layer, then by owner: each other pin and the OBS
 };

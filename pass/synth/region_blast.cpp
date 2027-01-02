@@ -1131,6 +1131,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     icg_of_gclk = std::move(clocks.by_output);
     icg_rejected = std::move(clocks.rejected);
     result.icgs = std::move(clocks.gates);
+    // A flow that keeps gates native (!icg_flow_ok) needs no cell.
+    if (options.missing_icg_lef && options.icg_flow_ok && !result.icgs.empty()) {
+      livehd::diag::err("pass.synth", "icg-lef", "unsupported")
+          .at(node_span(rb, result.icgs.front().gclk.get_master_node()))
+          .msg("Region '{}': no integrated clock gate has a usable LEF master", rb.module_name)
+          .hint("provide a LEF CORE master with the clock, enable, output and any test pins for a Liberty ICG")
+          .emit();
+      result.status = Region_blast::Status::refused;
+      return result;
+    }
     if (!options.icg && !result.icgs.empty()) {
       // Recognition only, to say what stays native and why: without a cell
       // (or under a latch-reshaping flow) the gates keep their native latch and

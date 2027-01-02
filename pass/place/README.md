@@ -3373,9 +3373,15 @@ mesh yields to multi-row anchoring and records the reason in diagnostics.
 comma-separated list of Liberty master names, `marked` or `all`. By default
 CTS uses all of them. With `marked` it uses only the buffers that the
 libraries mark for clocks when there are any, however small these are.
-Row eligibility, pin access, characterization and usage restrictions still
-apply. With only inverting drivers available, CTS uses pairs to deliver the
-original polarity.
+CTS can use a Liberty `dont_use` buffer marked for clocks or named in the
+list. Data mapping and sizing still exclude it. The placement exclusions,
+row eligibility, pin access and characterization checks still apply. With
+only inverting drivers available, CTS uses pairs to deliver the original polarity.
+
+For placement, the mapper matches integrated clock gates against LEF before
+ranking strengths. A restricted gate is eligible if no ordinary gate has a
+usable physical view. Missing views produce a warning. A design that needs
+a gate fails if none of the Liberty candidates has a usable LEF.
 
 For a pre-detail checkpoint, use `--set synth.route=true --until global_router`.
 In `--result-json`, `steps.stopped_after` records the completed stage.

@@ -1413,6 +1413,12 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
       wire.clock_buffers.insert(name);
     }
   }
+  if (!files.empty() && truthy(synth_set(opts, "place", "false")) && !liberty.empty()) {
+    const auto gates = livehd::liberty::scan_icg_cells(liberty, true);
+    if (!gates.empty()) {
+      wire.physical_icgs = std::make_shared<const std::set<std::string>>(livehd::placement::physical_icgs(tech, gates, synth_set(opts, "route.layers", "")));
+    }
+  }
   const auto setting = wire_rc_setting(opts);
   if (setting.res_ohm_um == 0 && setting.cap_ff_um == 0) {
     wire.length_source = wire.rc_source = "disabled";
@@ -7399,6 +7405,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool realize_input_trees = !virtual_data && !placer_trees && realize_trees;
   const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
   const auto lef_clock_buffers = synth_set(opts, "lef", "").empty() || input_mapped ? std::set<std::string>{} : wire_estimate().clock_buffers;
+  const auto* physical_icgs = run_place && !input_mapped && !synth_set(opts, "lef", "").empty() ? wire_estimate().physical_icgs.get() : nullptr;
+  // Gates are inferred only when a cell can implement them; a gate written in the design still fails without a LEF view.
+  const auto has_icg = [&] { return !livehd::liberty::resolve_dff_cells(liberty, "", physical_icgs).icg_ladder.empty(); };
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
     if (realize_input_trees || trees_built || fanout < 2 || liberty.empty()) {
@@ -7770,7 +7779,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool hierarchical = var.graphs.size() > 1;
     if (!bits.empty() || (hierarchical && !input.empty())) {
       if (!input_mapped && synth_set(opts, "clock.gate", "true") == "true" && synth_set(opts, "clock.gate_depth", "1") == "1" && !liberty.empty()
-          && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
+          && has_icg()) {
         clock_trial = input_clock_trial(opts, *top_g, bits, hierarchical);
         if (clock_trial) {
           var.graphs.assign(1, clock_trial->root);
@@ -8449,8 +8458,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // logic and the registers would stay native flops (no mapped DFF, no timing). The library decides, the user can still say
     // false.
     // A mixed trial already contains the selected gate. Running inference again could re-gate the restored bits.
-    const bool infer_gates
-        = !clock_trial && synth_set(opts, "clock.gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty();
+    const bool infer_gates = !clock_trial && synth_set(opts, "clock.gate", "true") == "true" && has_icg();
     labels["clock_gate"] = infer_gates ? "true" : "false";
     labels["clock_gate_min_bits"] = synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits);
     labels["clock_gate_depth"] = synth_set(opts, "clock.gate_depth", "1");
@@ -8490,7 +8498,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       auto cells = livehd::tmap::shared_match_library(liberty, why, true, lef_clock_buffers);
       return cells && (livehd::ware::find_stage(cells->pairs(), 3).cell || livehd::ware::find_stage(cells->pairs(), 2).cell);
     };
-    if (bsyn || !lef_clock_buffers.empty()) {
+    if (bsyn || physical_icgs || !lef_clock_buffers.empty()) {
       var.ware_wire = std::make_shared<const livehd::physical::Unplaced_wire>(wire_estimate());
     }
     if (bsyn) {
@@ -11934,7 +11942,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       return {};
     }
     const auto io = library.find_io(top);
-    const auto selection = livehd::liberty::resolve_dff_cells(liberty, "");
+    const auto selection = livehd::liberty::resolve_dff_cells(liberty, "", physical_icgs);
     if (!io || !io->get_graph() || selection.icg_ladder.empty()) {
       return {};
     }

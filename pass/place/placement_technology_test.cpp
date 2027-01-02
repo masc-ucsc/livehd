@@ -175,7 +175,7 @@ END LIBRARY
   }
 }
 
-TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
+static void check_clock_drivers(bool restricted) {
   const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   Options options;
   options.lefs = {(root / "drivers.lef").string()};
@@ -188,7 +188,7 @@ TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
     lef << "MACRO " << name << " CLASS CORE ; SIZE 1 BY 1 ;\n"
         << " PIN A DIRECTION INPUT ; USE " << (name == "Pulse" ? "CLOCK" : "SIGNAL") << " ; END A\n"
         << " PIN Y DIRECTION OUTPUT ; USE SIGNAL ; END Y\nEND " << name << "\n";
-    lib << "cell(" << name << ") { area : " << (name == "Pulse" ? 4 : 1) << R"(;
+    lib << "cell(" << name << ") { " << (restricted && name == "Pulse" ? "dont_use : true; " : "") << "area : " << (name == "Pulse" ? 4 : 1) << R"(;
       pin(A) { direction : input; capacitance : 1; }
       pin(Y) { direction : output; function : "A";
         timing() { related_pin : "A"; timing_sense : positive_unate;
@@ -203,6 +203,9 @@ TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
   lef.close();
   lib.close();
   const auto timing = options.technology().clock_library();
+  const auto& data = options.technology().cells.combinational;
+  ASSERT_EQ(data.size(), restricted ? 1u : 2u);
+  EXPECT_EQ(data.front().name, "Wire");
   const auto model = clock_planning_model(options, *timing, {}, {});
   ASSERT_EQ(model.drivers.size(), 1u);
   EXPECT_EQ(model.drivers.front().master, "Pulse");
@@ -221,6 +224,9 @@ TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) {
   options.clock_tree_cells.insert("Pulse");
   EXPECT_EQ(clock_planning_model(options, *timing, {}, {}).drivers.size(), 2u);
 }
+
+TEST(PlacementTechnology, PreferAllowedClockDriversAndKeepDataBuffersForHold) { check_clock_drivers(false); }
+TEST(PlacementTechnology, RestrictedClockBufferStaysOutOfDataRepair) { check_clock_drivers(true); }
 
 TEST(PlacementTechnology, InputChangesDoNotMutateOtherSnapshots) {
   Options options;

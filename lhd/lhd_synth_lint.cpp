@@ -301,7 +301,7 @@ struct Clock_gating {
     if (!library) {
       library.emplace();
       try {
-        *library = livehd::liberty::scan_icg_cells(resolve_liberty(opts));
+        *library = livehd::liberty::scan_icg_cells(resolve_liberty(opts), true);
       } catch (const Lhd_error&) {  // mapping reports a missing or unreadable library
       } catch (const std::exception&) {
       }

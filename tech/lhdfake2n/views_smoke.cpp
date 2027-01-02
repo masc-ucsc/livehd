@@ -36,7 +36,15 @@ TEST(LhdFake2n, MatchingFootprintsAndPins) {
     EXPECT_DOUBLE_EQ(tech.vias.at("hop23_pad").resistance, 12.0);
     EXPECT_DOUBLE_EQ(tech.vias.at("hop34_bar").resistance, 6.0);
     const auto library = timing(profile);
-    ASSERT_EQ(tech.macros.size(), library.cells.size());
+    // The detailed lane libraries also contain one physical-only filler.
+    const bool has_spacer = profile != "sized";
+    ASSERT_EQ(tech.macros.size(), library.cells.size() + has_spacer);
+    if (has_spacer) {
+      const auto& spacer = tech.macros.at("STRIP2");
+      EXPECT_EQ(spacer.klass, "CORE SPACER");
+      EXPECT_EQ(spacer.pins.at("VSS").use, "GROUND");
+      EXPECT_FALSE(library.cells.contains("STRIP2"));
+    }
     for (const auto& [name, cell] : library.cells) {
       SCOPED_TRACE(name);
       const auto& m = tech.macros.at(name);

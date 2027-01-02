@@ -115,8 +115,10 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   if (!memory_mode) {
     return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
   }
-  const auto cells = liberty::resolve_dff_cells(request.library, {});
+  const auto* gates = request.ware_env.wire ? request.ware_env.wire->physical_icgs.get() : nullptr;
+  const auto cells = liberty::resolve_dff_cells(request.library, {}, gates);
   Backend_options options;
+  options.missing_icg_lef = gates && gates->empty();
   options.library = request.library;
   if (request.ware_env.wire) {
     options.lef_clock_buffers = request.ware_env.wire->clock_buffers;
@@ -241,6 +243,12 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
     }
     if (request.seed_prefix) {
       recipe += "|chains=prefix";
+    }
+    if (options.missing_icg_lef) {
+      recipe += "|missing-icg-lef";
+    }
+    for (const auto& gate : cells.icg_ladder) {
+      recipe += std::format("|icg={}:{}", gate.name.size(), gate.name);
     }
     for (const auto& name : options.lef_clock_buffers) {
       recipe += std::format("|clkbuf={}:{}", name.size(), name);

@@ -542,6 +542,9 @@ def abstract(cell, *, wireframe=False):
             if row == ROW and cell.name == "HA" and pin == "A":
                 spans = [(60, 80)]
             shapes = [rect(x - 6, lo, x + 6, hi) for lo, hi in spans]
+            if row == ROW and cell.name == "I32" and pin == "Y":
+                # Short pin on the M2 track next to the row edge, out of reach of any M3 track.
+                lines[-1], shapes = "      LAYER M2 ;", [rect(57, 8, 87, 20)]
         lines += ["        " + shape for shape in shapes]
         lines += ["    END", f"  END {pin}"]
     for pin, use, positions in [
@@ -722,6 +725,25 @@ def supply_grid():
     return "\n".join([*lines, "END WT", "END LIBRARY", ""])
 
 
+# A filler that no example uses. Its ground strips on M2 run along both of its edges.
+STRIP2 = f"""MACRO STRIP2
+  CLASS CORE SPACER ;
+  ORIGIN 0 0 ;
+  SIZE {um(4 * SITE)} BY {um(2 * ROW)} ;
+  SYMMETRY X Y ;
+  SITE reed ;
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    PORT
+      LAYER M2 ;
+        {rect(0, -6, 4 * SITE, 6)}
+        {rect(0, 2 * ROW - 6, 4 * SITE, 2 * ROW + 6)}
+    END
+  END VSS
+END STRIP2"""
+
+
 def wireframe_lef(cells):
     return "\n".join([LEF, *(abstract(c, wireframe=True) for c in cells), "END LIBRARY", ""])
 
@@ -739,7 +761,7 @@ def generate(directory, profile, seed=None):
         ("cells.lib", "\n".join([HEADER, *map(liberty, cells), "}", ""])),
         ("cells.v", "\n".join(map(verilog, cells)) + "\n"),
         ("tech.lef", technology(mixed or profile == "tall", cells[0].pitch, mixed)),
-        ("cells.lef", "\n".join([LEF, *map(abstract, cells), "END LIBRARY", ""])),
+        ("cells.lef", "\n".join([LEF, *map(abstract, cells), STRIP2, "END LIBRARY", ""])),
         ("wireframe.tech.lef", technology(mixed or profile == "tall", cells[0].pitch, wireframe=True)),
         ("wireframe.lef", wireframe_lef(cells)),
         ("lane.def", floorplan(mixed, cells[0].pitch)),

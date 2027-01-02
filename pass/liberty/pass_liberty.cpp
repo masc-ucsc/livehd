@@ -403,6 +403,16 @@ void Pass_liberty::gensim(Eprp_var& var) {
       ++skipped;
     }
   }
+  // Clock tree synthesis may instantiate a `dont_use` clock buffer or inverter.
+  for (const auto& cell : livehd::liberty::scan_clock_only_cells(files)) {
+    livehd::liberty::Function_cell model;
+    model.name = cell.name;
+    model.inputs = cell.inputs;
+    model.outputs.emplace_back(cell.output, cell.function);
+    if (model_cell(outlib, model)) {
+      ++modeled;
+    }
+  }
 
   // The loop above models combinational cells only. Scan the Liberty text for the plain posedge D-flop pass.abc picks and
   // emit a `q = Flop(clk, d)` model -- `Flop(Not(d))` for a QN cell, the state IS the pin (see emit_dff_model) -- so its
@@ -423,7 +433,8 @@ void Pass_liberty::gensim(Eprp_var& var) {
   }
   // The ladder is what the mapper picks; a design may still instantiate any other recognized gate by name. Model those too,
   // or the LEC sees a body-less ICG instance and cannot encode the registers it clocks.
-  for (const auto& icg : livehd::liberty::scan_icg_cells(files)) {
+  // A `dont_use` gate too: synthesis falls back to one when no ordinary gate has a physical view.
+  for (const auto& icg : livehd::liberty::scan_icg_cells(files, true)) {
     if (outlib.find_io(icg.name)) {
       continue;
     }

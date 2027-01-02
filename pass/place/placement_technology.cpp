@@ -7,8 +7,10 @@
 #include <set>
 #include <stdexcept>
 
+#include "diag.hpp"
 #include "hash_util.hpp"
 #include "pass/liberty/timing_model.hpp"
+#include "pass/route/route_tech.hpp"
 #include "place.hpp"
 #include "rcx.hpp"
 
@@ -49,17 +51,59 @@ std::optional<double> plan_load_limit_ff(const liberty::timing::Pin& output) {
   return limit;
 }
 
+std::string clock_cell_refusal(const physical::Technology& tech, const routing::Row_pin_access& access, const std::string& name,
+                               std::span<const std::string_view> pins) {
+  const auto master = tech.macros.find(name);
+  if (master == tech.macros.end() || !master->second.klass.starts_with("CORE") || master->second.width <= 0 || master->second.height <= 0) {
+    return "missing LEF CORE master";
+  }
+  const auto& macro = master->second;
+  for (auto pin : pins) {
+    const auto port = macro.pins.find(std::string(pin));
+    const std::string_view wanted = pin == pins.front() ? "OUTPUT" : "INPUT";
+    // A pin without a DIRECTION statement is an input (the LEF default).
+    if (port == macro.pins.end() || (port->second.direction.empty() ? std::string_view{"INPUT"} : port->second.direction) != wanted) {
+      return "missing or mismatched LEF pin " + std::string(pin);
+    }
+    // A logical-only view may omit all metal. In a routing technology every
+    // signal pin needs geometry, even if the other pins have legal landings.
+    if (!tech.routing_layers.empty() && port->second.shapes.empty()) {
+      return "missing LEF geometry for " + std::string(pin);
+    }
+  }
+  return access.refusal(macro, pins);
+}
+
+std::set<std::string> physical_icgs(const physical::Technology& tech, std::span<const liberty::Icg_cell> gates, std::string_view route_layers) {
+  std::set<std::string> names;
+  const routing::Row_pin_access access(tech, route_layers);
+  for (const auto& gate : gates) {
+    const std::array<std::string_view, 4> pins{gate.out_pin, gate.clk_pin, gate.en_pin, gate.test_pin};
+    const auto why = clock_cell_refusal(tech, access, gate.name, std::span(pins).first(gate.test_pin.empty() ? 3 : 4));
+    if (why.empty()) {
+      names.insert(gate.name);
+    } else {
+      diag::warn("pass.place", "icg-lef", "unsupported").msg("Skipping integrated clock gate {}: {}", gate.name, why).emit();
+    }
+  }
+  return names;
+}
+
 Technology::Technology(const std::vector<std::string>& paths, const std::string& lib, const std::array<std::string, 2>& ties)
     : lefs(paths)
     , liberty_path(lib)
     , tie_masters(ties)
     , lef(paths.empty() ? physical::Technology{} : physical::read_lef(paths))
     , cells(lib, {ties[0], ties[1]}) {
-  for (auto& cell : cells.combinational) {
+  for (auto& cell : std::array{std::span(cells.combinational), std::span(cells.clock_only)} | std::views::join) {
     if (cell.inputs.size() == 1 && !cell.clock_buffer) {
       const auto master = lef.macros.find(cell.name);
       cell.clock_buffer = master != lef.macros.end() && master->second.clock_buffer_candidate() && liberty::cell_truth(cell) == 0xaaaaaaaaaaaaaaaaULL;
     }
+  }
+  if (!paths.empty() && !cells.icgs.empty()) {
+    const auto available = physical_icgs(lef, cells.icgs, {});
+    std::erase_if(cells.icgs, [&](const auto& gate) { return !available.contains(gate.name); });
   }
   for (const auto& gate : cells.icgs) {
     if (const auto macro = lef.macros.find(gate.name); macro != lef.macros.end()) {
@@ -144,7 +188,7 @@ std::map<std::string, std::set<std::string>> Technology::macro_clock_pins(std::s
 void Technology::check_clock_sinks(const std::map<std::string, std::string>& instances, std::string extra_liberty) const {
   const auto lib = clock_library(std::move(extra_liberty));
   std::set<std::string> buffers;
-  for (const auto& cell : cells.combinational) {
+  for (const auto& cell : cells.clock_models()) {
     if (cell.clock_buffer) {
       buffers.insert(cell.name);
     }

@@ -71,6 +71,7 @@ Row_pin_port::Row_pin_port(const ph::Technology& t, const ph::Signal_metal_rules
     const auto p = ph::placed_rect(macro, pose, dbu, r);
     return Rect{std::round(p.xl), std::round(p.yl), std::round(p.xh), std::round(p.yh)};
   };
+  footprint = placed({-macro.origin_x, -macro.origin_y, macro.width - macro.origin_x, macro.height - macro.origin_y});
   for (const auto& s : pin.access_shapes(port)) {
     const auto rect = placed(s.rect);
     if (!rect.empty()) {
@@ -100,7 +101,7 @@ Row_pin_port::Row_pin_port(const ph::Technology& t, const ph::Signal_metal_rules
 }
 
 bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_layer, const Tech_cut* via, std::span<const int> tracks,
-                         std::span<const int> stops, const std::function<bool(int, int)>& visitor, Pin_refusal* refusal) const {
+                         std::span<const int> stops, const std::function<bool(int, int)>& visitor, Pin_refusal* refusal, bool extend) const {
   const auto pins = metal.find(pin_layer);
   const auto wire = tech.layers.find(wire_layer);
   if (pins == metal.end() || wire == tech.layers.end()) {
@@ -188,7 +189,20 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
     }
     return false;
   };
-  const Rect centers = via ? Rect{bounds.xl - landing.xl, bounds.yl - landing.yl, bounds.xh - landing.xh, bounds.yh - landing.yh} : bounds;
+  // A via's own metal can continue the end of a single bar on a routed layer. Search
+  // only centres with the whole cut on the pin, keeping the full pad across the bar.
+  Rect fit_pad = landing;
+  const bool pin_horizontal = tech.layers.at(pin_layer).direction == "HORIZONTAL";
+  if (extend && via && shapes.size() == 1) {
+    if (pin_horizontal) {
+      fit_pad.xl = -via->hx;
+      fit_pad.xh = via->hx;
+    } else {
+      fit_pad.yl = -via->hy;
+      fit_pad.yh = via->hy;
+    }
+  }
+  const Rect centers = via ? Rect{bounds.xl - fit_pad.xl, bounds.yl - fit_pad.yl, bounds.xh - fit_pad.xh, bounds.yh - fit_pad.yh} : bounds;
   if (centers.xl > centers.xh || centers.yl > centers.yh) {
     return refuse(fit);
   }
@@ -228,10 +242,19 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
       return false;
     }
     const Rect patch = landing.translated(x, y);
-    // The wire centerline can enter a pin narrower than a routing wire. A via needs its entire pin-side pad enclosed.
-    if (via ? !ph::rect_union_covers(patch, shapes)
-            : !std::ranges::any_of(shapes, [&](const auto& r) { return r.contains({double(x), double(y), double(x), double(y)}); })) {
+    // The wire centerline can enter a pin narrower than a routing wire.
+    if (!via && !std::ranges::any_of(shapes, [&](const auto& r) { return r.contains({double(x), double(y), double(x), double(y)}); })) {
       return refuse(fit);
+    }
+    const bool covered = ph::rect_union_covers(patch, shapes);
+    const bool longer = via && !covered;
+    if (longer) {
+      const auto gap = rules.clearance(pin_layer);
+      const bool flush = pin_horizontal ? patch.yl == bounds.yl && patch.yh == bounds.yh : patch.xl == bounds.xl && patch.xh == bounds.xh;
+      const Rect joined = bounds.hull(patch);
+      if (!extend || shapes.size() != 1 || !flush || !gap || !footprint.contains(joined.expanded(*gap)) || !rules.pin_landing({pin_layer, joined}).legal) {
+        return refuse(fit);
+      }
     }
     // Metal inside the pin adds no line end and no corner: the cell is as its library has it.
     const auto conflict = [&](const Keepout& k, const Rect& occupied, bool existing) {
@@ -239,7 +262,8 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
              || (k.modeled && !existing && !rules.spacing_with_union({k.obstacle.layer, occupied}, k.obstacle, {}, k.outline).legal);
     };
     if (std::ranges::any_of(keepouts, [&](const auto& k) {
-          return conflict(k, k.pad.translated(x, y), k.obstacle.layer == pin_layer && (via || ph::rect_union_covers(patch, shapes)));
+          const bool on_pin = k.obstacle.layer == pin_layer;
+          return conflict(k, on_pin && longer ? bounds.hull(patch) : k.pad.translated(x, y), on_pin && covered);
         })) {
       return refuse(clear);
     }
@@ -268,7 +292,7 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
       if (enclosure && !via->enclosed(tech, dbu, !lower, shapes, x, y, beside, end_overhang_only)) {
         return refuse(enclose);
       }
-      const double pin_width = ph::pin_width_through(shapes, tech.layers.at(pin_layer).direction == "HORIZONTAL", x, y) / dbu;
+      const double pin_width = ph::pin_width_through(shapes, pin_horizontal, x, y) / dbu;
       const double lw = lower ? pin_width : layer.width, uw = lower ? layer.width : pin_width;
       if (!ph::mapped_via(tech, via->name, lw, uw, false, via->via).value_or(tech.vias.at(via->via).is_default)
           || ph::minimum_cuts(tech, via->lower, via->upper, lw, uw, via->cut_class) > via->cuts) {
@@ -388,7 +412,8 @@ std::string Row_pin_access::refusal(const ph::Macro& macro, std::span<const std:
         return false;
       }
       const auto tracks = positions(seen, wire, (horizontal ? macro.height : macro.width) * double(tech.dbu));
-      return (!tracks.empty() || !seen.contains(wire)) && geometry.visit(from, wire, via, tracks, {}, [](int, int) { return true; }, &why);
+      const bool extend = via && !tracks.empty() && std::ranges::contains(wires, from);
+      return (!tracks.empty() || !seen.contains(wire)) && geometry.visit(from, wire, via, tracks, {}, [](int, int) { return true; }, &why, extend);
     };
     return std::ranges::any_of(wires, [&](const auto& wire) { return visit(wire, wire, nullptr); }) || std::ranges::any_of(cuts, [&](const auto& c) {
              return visit(c.lower, c.upper, &c) || (std::ranges::find(wires, c.lower) != wires.end() && visit(c.upper, c.lower, &c));

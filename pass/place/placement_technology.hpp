@@ -5,7 +5,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 
 #include "inou/lefdef/physical.hpp"
 #include "pass/liberty/liberty_dff.hpp"
@@ -15,10 +17,20 @@ struct Library;
 struct Pin;
 }
 
+namespace livehd::routing {
+class Row_pin_access;
+}
+
 namespace livehd::placement {
 // Load ceiling for a routed signal stage, constrained by both Liberty
 // capacitance and the first transition limit reached on any driving arc.
 std::optional<double> plan_load_limit_ff(const liberty::timing::Pin& output);
+
+// The output followed by all the inputs of a clock buffer, inverter or gate.
+std::string clock_cell_refusal(const physical::Technology&, const routing::Row_pin_access&, const std::string& master, std::span<const std::string_view> pins);
+
+// Match the whole Liberty inventory before choosing a gate family or a drive strength.
+std::set<std::string> physical_icgs(const physical::Technology& tech, std::span<const liberty::Icg_cell> gates, std::string_view route_layers);
 
 struct Technology {
   std::vector<std::string> lefs;
