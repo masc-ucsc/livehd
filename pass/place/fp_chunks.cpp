@@ -2657,9 +2657,9 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
       .AddMember("budget_bytes", p.budget, a)
       .AddMember("input_key", p.input_key, a);
   if (!p.fine_tiles.empty()) {
-    d.AddMember("congested_merges", p.congested_merges, a)
-        .AddMember("contact_extensions", p.contact_extensions, a)
-        .AddMember("congested_boundaries", p.congested_boundaries, a)
+    d.AddMember("congested_merges", uint64_t(p.congested_merges), a)
+        .AddMember("contact_extensions", uint64_t(p.contact_extensions), a)
+        .AddMember("congested_boundaries", uint64_t(p.congested_boundaries), a)
         .AddMember("initial_contact_pressure", p.initial_contact_pressure, a)
         .AddMember("final_contact_pressure", p.final_contact_pressure, a);
     if (!p.tile_trials.empty()) {
@@ -2668,8 +2668,8 @@ rapidjson::Document Chunk_model::record(const Chunk_plan& p, const std::string& 
         rapidjson::Value stats(rapidjson::kObjectType);
         using Order = Chunk_plan::Merge_order;
         const auto* order = t.order == Order::matching ? "matching" : t.order == Order::crossings ? "crossings" : "compact";
-        stats.AddMember("chunks", t.homes, a)
-            .AddMember("peak_cells", t.peak_cells, a)
+        stats.AddMember("chunks", uint64_t(t.homes), a)
+            .AddMember("peak_cells", uint64_t(t.peak_cells), a)
             .AddMember("merge_order", rapidjson::StringRef(order), a)
             .AddMember("weighted_pins", t.terminals, a)
             .AddMember("minimum_crossings", t.terminals / 2, a)

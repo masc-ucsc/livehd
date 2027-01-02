@@ -24,7 +24,7 @@ sdc = root / "priority.sdc"
 # The later clock of the plain trunk needs that much repair.
 # In the other one the late input must have the worst path, by a clear margin,
 # or the search has nothing to compare the gate with.
-early_delay, late_delay = ("0.18", "1.95") if sys.argv[1:] == ["policy"] else ("0.30", "1.85")
+early_delay, late_delay = ("0.14", "1.95") if sys.argv[1:] == ["policy"] else ("0.30", "1.85")
 sdc.write_text(
     "create_clock -period 2.9 -name clk [get_ports clk]\n"
     f"set_input_delay -clock clk {early_delay} [get_ports {{early lane request decision d rst}}]\n"
@@ -70,7 +70,13 @@ def search(rtl, work, limit, *args, success=True):
     assert proc.stdout.strip(), proc.stderr
     path = Path(proc.stdout.strip())
     result = json.loads(path.read_text())
-    assert proc.returncode == int(not success), (proc.stderr, result.get("error"))
+    assert proc.returncode == int(not success), (
+        work.name,
+        proc.returncode,
+        proc.stderr,
+        result.get("error"),
+        [{key: t.get(key) for key in ("mode", "setup_ps", "hold_ps", "reject")} for t in result.get("trials", [])],
+    )
     assert result["reader"] == "slang"
     assert result["selected"] == ("keep" if success else None)
     assert link.resolve() == (path.parent / "keep" if success else prior)
