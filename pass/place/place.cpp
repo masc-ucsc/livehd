@@ -8236,9 +8236,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   dp::Design macro_report_design;
   std::vector<mp::NodeInfo> macro_report_info;
   bool macro_solved = false;
-  // Coordinate-only workdir seeds still need a metal shape from the current technology and die edge.
+  // Resynthesis and workdir restarts both restore coordinates only. A pin can
+  // change edges on the same die, where the resized-core track pass won't run.
   std::optional<std::pair<std::string, std::string>> seed_layers;
-  if (options.legroute_options.history && options.restart_seed && options.io_layers.empty()) {
+  if (options.restart_seed && options.io_layers.empty() && (options.route_handoff || options.legroute_options.history)) {
     seed_layers = automatic_io_layers(tech, options);
   }
   size_t macro_seeded_ios = 0;  // restart-seed IOs kept before macro planning
@@ -10331,7 +10332,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         }
       };
     }
-    if (defer_macro_cells && options.after_stage && control.checkpoint) {
+    const bool measure_macro_gp = defer_macro_cells && options.after_stage && control.checkpoint;
+    if (measure_macro_gp) {
       control.before_legalize = [&](dp::Design& physical) {
         // GP can restore an earlier selected iterate. Measure that exact frame
         // before macro snap, and retain it for the resynthesis callback only.
@@ -13460,12 +13462,21 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         ph::write_def(frame, options.output_dir + "/start.def");
       }
       if (macro_plan) {
-        diag::outcome("pass.place", "chunk-macro", "progress")
-            .msg("macro_plan runs {} independent chunk placements", macro_plan->plan.chunks.size())
-            .emit();
+        diag::outcome("pass.place", "chunk-macro", "progress").msg("macro_plan runs {} independent chunk placements", macro_plan->plan.chunks.size()).emit();
         std::function<void(const dp::Design&)> observe;
-        if (trace_macro_poses) {
-          observe = [&](const dp::Design& physical) { trace_macros(physical, "gp"); };
+        if (trace_macro_poses || measure_macro_gp) {
+          observe = [&](const dp::Design& physical) {
+            // Workers legalize independently. Their assembled pre-snap pose is the
+            // one frame where boundary nets and all their pins can be timed together.
+            if (measure_macro_gp) {
+              save_macro_gp_timing = true;
+              control.checkpoint(physical, control.max_iterations);
+              save_macro_gp_timing = false;
+            }
+            if (trace_macro_poses) {
+              trace_macros(physical, "gp");
+            }
+          };
         }
         auto placed = macro_plan->place(v.design, control, observe);
         diag::stat("pass.place", "chunk-macro", "progress")

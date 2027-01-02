@@ -1693,6 +1693,29 @@ TEST(Placement, ResynthesisRestartSeedsCoordinatesWithoutLockingCellsOrMacros) {
         << terminal.name << " at " << coordinate;
   }
 
+  // Resynthesis can restart on exactly the same die with only the coordinates
+  // of the assigned pins. The initial left/right layers do not describe a
+  // bottom-edge pin, even if its coordinate is already on the correct track.
+  auto same_die = std::make_shared<physical::Floorplan>(snapped.floorplan);
+  for (auto& terminal : same_die->terminals) {
+    terminal.shapes.clear();
+  }
+  routed.restart_seed = same_die;
+  routed.output_dir = (root / "same_die").string();
+  hhds::GraphLibrary same_library;
+  const auto restarted = place(*graph, same_library, routed);
+  ASSERT_EQ(restarted.floorplan.die, same_die->die);
+  ASSERT_EQ(restarted.floorplan.terminals.size(), snapped.floorplan.terminals.size());
+  for (size_t i = 0; i < same_die->terminals.size(); ++i) {
+    const auto& pin = restarted.floorplan.terminals[i];
+    const auto& old = snapped.floorplan.terminals[i];
+    EXPECT_EQ(pin.name, old.name);
+    EXPECT_EQ(pin.x, old.x);
+    EXPECT_EQ(pin.y, old.y);
+    ASSERT_EQ(pin.shapes.size(), 1U);
+    EXPECT_EQ(pin.shapes.front().layer, old.shapes.front().layer);
+  }
+
   // A macro solve supersedes the seed's cells but keeps its IOs (taken before
   // planning): the report counts them.
   options.restart_seed = std::make_shared<physical::Floorplan>(frame);
@@ -6236,6 +6259,67 @@ TEST(Placement, HardBlockageRowIndexKeepsExactVerticalGeometryAndNestedIntervals
   fp.blockages.front().soft = false;
   fp.components.front().place.status = Ann_place::Status::FIXED;
   EXPECT_NO_THROW(check_legality(tech, fp));
+}
+
+TEST(Placement, ChunkMacroHandoffMeasuresTheAssembledGpOnce) {
+  const auto root = std::filesystem::path(testing::TempDir()) / "chunk_macro_timing";
+  hhds::GraphLibrary source, placed;
+  auto io = source.create_io("chunk_macro_timing");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  auto driver = graph->get_input_pin("a");
+  gu::set_bits(driver, 1);
+  for (int i = 0; i < 128; ++i) {
+    const char* master = i % 64 == 32 ? "ram" : "B17";
+    auto type = source.find_io(master);
+    if (!type) {
+      type = source.create_io(master);
+      type->add_input("A", 0);
+      type->add_output("Y", 0);
+    }
+    auto cell = gu::create_typed_node(*graph, Ntype_op::Sub);
+    cell.set_subnode(type);
+    cell.set_name("cell" + std::to_string(i));
+    gu::Color_group::set(cell, i < 64 ? "left" : "right");
+    cell.create_sink_pin("A").connect_driver(driver);
+    driver = cell.create_driver_pin("Y");
+    gu::set_bits(driver, 1);
+  }
+  graph->get_output_pin("y").connect_driver(driver);
+  auto options = plain_options();
+  options.lefs = lefs_with_ram(root, 2.4, 2.016);
+  options.output_dir = root.string();
+  options.fp_chunks = true;
+  options.chunk_target = 2;
+  options.macro_legalize_cells = false;
+  options.macro_timing_interval = 0;
+  options.bins = 8;
+  options.iterations = 20;
+  unsigned measurements = 0, handoffs = 0;
+  options.fp_evaluate = [&](const Result& frame) {
+    ++measurements;
+    EXPECT_NE(frame.parasitics, nullptr);
+    return Timing_feedback{};
+  };
+  options.after_stage = [&](Placement_stage stage, const Result& result) {
+    if (stage == Placement_stage::macro) {
+      ++handoffs;
+      EXPECT_TRUE(result.macro_gp_timing.has_value());
+    }
+    return false;
+  };
+  const auto result = place(*graph, placed, options);
+  EXPECT_EQ(measurements, 1u);
+  EXPECT_EQ(handoffs, 1u);
+  ASSERT_TRUE(result.macro_gp_timing);
+  EXPECT_NE(result.macro_gp_timing->parasitics, nullptr);
+  EXPECT_FALSE(result.macro_gp_timing->pin_locations.empty());
+  std::ifstream input(root / "chunk_refinement.json");
+  const std::string text{std::istreambuf_iterator<char>(input), {}};
+  EXPECT_NE(text.find(R"("placement_scope":"per_chunk")"), std::string::npos);
 }
 
 TEST(Placement, ChangingChunkTargetInvalidatesPlacementCache) {
