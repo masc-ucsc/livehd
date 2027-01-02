@@ -4691,6 +4691,13 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "lhd_tool_pipe_smoke",
+    size = "small",
+    srcs = ["lhd_tool_pipe_smoke.py"],
+    data = ["//lhd"],
+)
+
 # The memory inventory of sources and of mapped netlists.
 sh_test(
     name = "lhd_tool_memory_smoke",

@@ -67,8 +67,13 @@ void validate_emits(const Options& opts) {
   if (opts.command != "synth") {
     reject_emit_kind(opts, "synth-lg", {"usage", "--emit-dir synth-lg: is the sized synthesis netlist of lhd synth", ""});
   }
-  // Kinds with no implementation yet anywhere:
-  reject_emit_kind(opts, "graphviz", {"unsupported", "--emit graphviz: is not implemented yet", ""});
+  const bool pipe = opts.is_tool_pipe();
+  if (pipe && (find_slot(opts.emit_dirs, "graphviz") || std::ranges::count(opts.emits, "graphviz", &Typed_path::kind) > 1)) {
+    throw Lhd_error{"usage", "tool pipe writes a single DOT file", "use --emit graphviz:FILE once"};
+  }
+  if (!pipe) {
+    reject_emit_kind(opts, "graphviz", {"unsupported", "graphviz: is a single file output of lhd tool pipe", "use lhd tool pipe lg:DIR --emit graphviz:FILE"});
+  }
   reject_emit_kind(opts, "metadata", {"unsupported", "--emit metadata: is not implemented yet (needs [3c] hashes)", ""});
 
   // ln:/lg:/lnast-dump:/isabelle:/lean: outputs are directory containers (a Forest dir, a
@@ -159,7 +164,7 @@ void validate_emits(const Options& opts) {
   }
   if (opts.command == "tool") {
     for (const char* k : {"lg", "verilog", "ln", "pyrope", "lnast-dump", "isabelle", "lean"}) {
-      reject_emit_kind(opts, k, {"usage", "tool prints to stdout (redirect with `>`); it has no --emit outputs", "use compile for declared artifacts"});
+      reject_emit_kind(opts, k, {"usage", std::format("tool does not emit {}:", k), pipe ? "use --emit graphviz:FILE" : "redirect stdout with >"});
     }
   }
 }
@@ -622,7 +627,7 @@ bool emits_need_lnast(const Options& opts) {
   // too (emit_pyrope_single_file runs prp_writer over var.lnasts): without it a
   // warm graph-cache hit would skip upass and emit from raw parse-stage trees.
   return find_slot(opts.emit_dirs, "ln") != nullptr || find_slot(opts.emit_dirs, "pyrope") != nullptr || find_slot(opts.emit_dirs, "lnast-dump") != nullptr
-         || find_slot(opts.emits, "pyrope") != nullptr || wants_dump(opts, "lnast") || opts.command == "tool";
+         || find_slot(opts.emits, "pyrope") != nullptr || wants_dump(opts, "lnast") || (opts.command == "tool" && !opts.is_tool_pipe());
 }
 
 // A *bare* `lhd compile FILE` (no --emit/--emit-dir at all) is the
@@ -2419,7 +2424,7 @@ void publish_source_ln(Options& opts, Result& res, Eprp_var& var, size_t n_impor
 // dirs are re-lowered (lnastfmt + upass + tolg); a single lg: dir is loaded.
 // Then the shared graph pipeline (recipe + emits) runs. (The ln: + lg: linker
 // has its own path — see compile_link_ir.)
-void compile_ir(Options& opts, Result& res, const Ir_inputs& ir) {
+Eprp_var compile_ir(Options& opts, Result& res, const Ir_inputs& ir, bool need_design) {
   if (ir.lg_dirs.size() > 1) {
     throw Lhd_error{"unsupported", "multiple lg: inputs are not supported yet (gids are library-scoped)",
                     "aggregate upstream from ln: units, or merge into one library"};
@@ -2436,13 +2441,19 @@ void compile_ir(Options& opts, Result& res, const Ir_inputs& ir) {
     for (const auto& d : ir.ln_dirs) {
       res.inputs.push_back(d);
       for (auto& ln : dedup.load(d)) {
+        // Pipe inspects the saved, post-uPass bodies. Rewriting them again
+        // would re-version private names and reinterpret lowered tuple fields.
+        // Keep templates registered for specialization of a generic top.
+        if (opts.is_tool_pipe() && !ln->io_meta().empty()) {
+          ln->set_upass_converged(true);
+        }
         var.add(ln);
       }
     }
     lib_path = lg_out ? lg_out->path : workdir(opts) + "/lgdb";
     // Force the tolg lowering for diagnostics even with no lg: emit (bare
     // `lhd compile ln:DIR`) — see force_diag_graphs.
-    lower_lnasts(opts, res, var, lib_path, emits_need_graphs(opts) || force_diag_graphs(opts));
+    lower_lnasts(opts, res, var, lib_path, need_design || emits_need_graphs(opts) || force_diag_graphs(opts));
     if (ln_out != nullptr) {  // re-publish the post-upass forest (the loaded units are the design)
       emit_ln_outputs(var.lnasts, opts, res);
     }
@@ -2479,6 +2490,7 @@ void compile_ir(Options& opts, Result& res, const Ir_inputs& ir) {
   }
 
   graph_pipeline_and_emits(opts, res, var, lib_path);
+  return var;
 }
 
 // Absorb each lg: INPUT library into the working library at lib_path, in

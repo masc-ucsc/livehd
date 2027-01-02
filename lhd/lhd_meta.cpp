@@ -418,7 +418,8 @@ const Help_doc* tool_help_doc(std::string_view name) {
         {"tree", "lg: instance hierarchy or LNAST structural skeleton"},
         {"sta", "query saved module-local timing annotations"},
         {"memory", "inventory of the memories of a design, one record per instance"},
-        {"register", "inventory of the registers of a design, one record per instance"}},
+        {"register", "inventory of the registers of a design, one record per instance"},
+        {"pipe", "Graphviz connections between registers and memories"}},
       {"lhd tool cat lg:dir --top m", "lhd tool grep color=nil lg:dir", "lhd tool diff lg:before lg:after", "lhd tool tree ln:dir"},
       {},
       {},
@@ -574,6 +575,27 @@ const Help_doc* tool_help_doc(std::string_view name) {
       {"lg", "pyrope", "verilog"},
       {"stdout"}
   };
+  static const Help_doc pipe{
+      "tool pipe",
+      "draw register and memory dependencies in Graphviz DOT",
+      "tool pipe <lg:DIR|ln:DIR> [--top M] [--target NAME [--depth N]] [--emit graphviz:FILE]",
+      {"An arrow goes from the state supplying a value to the next state that reads it, across combinational logic and "
+       "module boundaries. Includes addresses and enables. Dedicated clock and reset pins are excluded. "
+       "Split bits of a register share one node. The src attribute and SVG tooltip carry the declaration location when available.",
+       "By default, show all state under every root. With --target, follow both incoming and outgoing arrows up to --depth state hops."},
+      {help_positional("input", "lg:DIR|ln:DIR", "one graph library or LNAST forest"),
+        help_flag("top", "--top M", "string", "start at this module"),
+        help_flag("target", "--target NAME", "string", "full state path or unique dotted suffix, including a leaf name"),
+        help_flag("depth", "--depth N", "int", "state hops from --target (default 1, 0 shows just the target)"),
+        help_flag("emit", "--emit graphviz:FILE", "path", "write DOT to FILE (default stdout)")},
+      {},
+      {"lhd tools pipe lg:design --top cpu > pipe.dot", "lhd tools pipe ln:units --top cpu --target fetch.pc --depth 2 --emit graphviz:pc.dot"},
+      {"lg", "ln"},
+      {"stdout", "graphviz"}
+  };
+  if (name == "tool pipe") {
+    return &pipe;
+  }
   if (name == "tool memory") {
     return &memory;
   }
@@ -620,10 +642,20 @@ int describe_command(const Options& opts) {
     name += " " + opts.files[1];
   }
 
+  if (name == "tools" || name.starts_with("tools ")) {
+    name.erase(4, 1);
+  }
+  if (name == "tool" && opts.files.size() == 2) {
+    name += " " + opts.files[1];
+  }
   if (int rc = describe_tool(name); rc >= 0) {
     return rc;
   }
 
+  if (name == "graphviz") {
+    print_json_line(R"json({"schema_version":1,"name":"graphviz","description":"Graphviz DOT file of register and memory dependencies from lhd tool pipe","direction":"out"})json");
+    return 0;
+  }
   if (name == "pyrope") {
     print_json_line(
         R"json({"schema_version":1,"name":"pyrope","description":"Pyrope source; as --emit-dir a per-unit .prp re-emission via pass.prp_writer (needs ln:/pyrope inputs)","direction":"in/out"})json");
@@ -895,10 +927,11 @@ void print_general_help() {
       "               lhd formal verify foo.prp --top foo --set formal.bound=12\n"
       "  scan       report each .prp file's import strings (the result's \"scan\" member)\n"
       "               lhd scan x.prp y.prp\n"
-      "  tool       inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register (stdout; --diag-fmt json)\n"
+      "  tool       inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register | pipe (stdout; --diag-fmt json)\n"
       "               lhd tool cat lg:dir --top m       # structured dump + attributes\n"
       "               lhd tool grep get_mask lg:dir     # filtered search (bare term -> any field)\n"
       "               lhd tool diff lg:before lg:after --attr color\n"
+      "               lhd tools pipe lg:dir --target pc --depth 2 > pc.dot\n"
       "               lhd tool cat x.prp                # LNAST cat (was ln.cat)\n"
       "  pyrope     Pyrope developer tools: style (repeated blocks) | fmt (formatter) | lsp (language server)\n"
       "               lhd pyrope style foo.prp          # suggest loops for repeated blocks\n"
@@ -1053,7 +1086,7 @@ int help_tool(const std::string& sub) {
   const std::string name = sub.empty() ? "tool" : "tool " + sub;
   const auto* doc = tool_help_doc(name);
   if (doc == nullptr) {
-    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register)\n", sub);
+    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register | pipe)\n", sub);
     return 1;
   }
   render_help_pretty(*doc);
@@ -1451,13 +1484,13 @@ int help_pass(const std::string& sub) {
 // truth, no drift. The topics describe has no entry for get their own records
 // here: the general overview, the pyrope/pass sub-command pages, the `sim`
 // COMMAND (distinct from the `sim` emit-kind describe returns), and list/
-// describe/version. An emit-kind describe lacks a record for (e.g. graphviz)
+// describe/version. An emit-kind describe lacks a record for (e.g. metadata)
 // falls through to the same "unknown name" error in either format — a pre-
 // existing describe gap, consistent across pretty/jsonl, not a help defect.
 
 std::string json_general() {
   return std::format(
-      R"json({{"schema_version":1,"name":"lhd","version":"{}","description":"LiveHD stateless CLI kernel: one hermetic invocation per flow (declared inputs + config -> declared outputs + exit code); drives the registered pass/inou (EPRP) methods via argv","commands":[{{"name":"compile","summary":"sources and/or ln:/lg: IR -> ln:/lg:/verilog/pyrope (front-end + elaborate + synth)"}},{{"name":"synth","summary":"one-shot synthesis: compile -> color synth -> tech-map -> STA; QoR + timing report"}},{{"name":"sim","summary":"build + run a C++ simulation of a Pyrope design's test blocks (dynamic verify)"}},{{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl); --set formal.solver = cvc5|bitwuzla|lgyosys"}},{{"name":"formal","summary":"formal verification family: verify (assert/assume BMC) | lec (= lhd lec)"}},{{"name":"scan","summary":"report each .prp file's import strings"}},{{"name":"tool","summary":"inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register"}},{{"name":"pyrope","summary":"Pyrope developer tools: fmt | lsp"}},{{"name":"pass","summary":"run one graph pass over lg: inputs: {}"}},{{"name":"list","summary":"enumerate the CLI vocabulary: steps|emit-kinds|error-classes|options|log-channels"}},{{"name":"describe","summary":"one item's full record as JSON"}},{{"name":"version","summary":"print the tool version"}},{{"name":"help","summary":"per-command help: lhd help <command> (== lhd <command> --help)"}}],"examples":["lhd compile x.prp --emit verilog:net.v","lhd lec --impl impl.prp --ref ref.v","lhd help compile"]}})json", kVersion,
+      R"json({{"schema_version":1,"name":"lhd","version":"{}","description":"LiveHD stateless CLI kernel: one hermetic invocation per flow (declared inputs + config -> declared outputs + exit code); drives the registered pass/inou (EPRP) methods via argv","commands":[{{"name":"compile","summary":"sources and/or ln:/lg: IR -> ln:/lg:/verilog/pyrope (front-end + elaborate + synth)"}},{{"name":"synth","summary":"one-shot synthesis: compile -> color synth -> tech-map -> STA; QoR + timing report"}},{{"name":"sim","summary":"build + run a C++ simulation of a Pyrope design's test blocks (dynamic verify)"}},{{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl); --set formal.solver = cvc5|bitwuzla|lgyosys"}},{{"name":"formal","summary":"formal verification family: verify (assert/assume BMC) | lec (= lhd lec)"}},{{"name":"scan","summary":"report each .prp file's import strings"}},{{"name":"tool","summary":"inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register | pipe"}},{{"name":"pyrope","summary":"Pyrope developer tools: fmt | lsp"}},{{"name":"pass","summary":"run one graph pass over lg: inputs: {}"}},{{"name":"list","summary":"enumerate the CLI vocabulary: steps|emit-kinds|error-classes|options|log-channels"}},{{"name":"describe","summary":"one item's full record as JSON"}},{{"name":"version","summary":"print the tool version"}},{{"name":"help","summary":"per-command help: lhd help <command> (== lhd <command> --help)"}}],"examples":["lhd compile x.prp --emit verilog:net.v","lhd lec --impl impl.prp --ref ref.v","lhd help compile"]}})json", kVersion,
       kPassSubcommands);
 }
 
@@ -1565,10 +1598,10 @@ int help_json_dispatch(const std::string& topic, const std::string& sub, const O
     if (sub.empty()) {
       return describe_as("tool");
     }
-    if (sub == "cat" || sub == "grep" || sub == "diff" || sub == "tree" || sub == "sta" || sub == "memory" || sub == "register") {
+    if (tool_help_doc("tool " + sub) != nullptr) {
       return describe_as("tool " + sub);
     }
-    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register)\n", sub);
+    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register | pipe)\n", sub);
     return 1;
   }
   if (topic == "pass") {

@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Unified LNAST/LGraph inspection tools: cat, grep, diff, tree, and sta (lhd_tool_memory.cpp: memory).
+// Unified LNAST/LGraph inspection tools. The state tools live in lhd_tool_*.cpp.
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,7 @@
 namespace lhd {
 
 // ===========================================================================
-// `lhd tool`: unified ln/lg inspector — cat / grep / diff / tree / sta / memory.
+// `lhd tool`: unified ln/lg inspector.
 // Replaces the former ln.cat / ln.diff. Verbs are polymorphic over ln:/lg:.
 // ===========================================================================
 
@@ -1835,18 +1835,22 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
 void tool_command(Options& opts, Result& res) {
   setup_diag(opts, "tool");
   if (opts.files.empty()) {
-    throw Lhd_error{"usage", "tool requires a verb: cat | grep | diff | tree | sta | memory | register",
+    throw Lhd_error{"usage", "tool requires a verb: cat | grep | diff | tree | sta | memory | register | pipe",
                     "e.g. `lhd tool cat lg:dir` or `lhd tool grep color:nil lg:dir`"};
   }
   const std::string verb = opts.files[0];
-  if (verb != "cat" && verb != "grep" && verb != "diff" && verb != "tree" && verb != "sta" && verb != "memory" && verb != "register") {
-    throw Lhd_error{"usage", std::format("unknown tool verb '{}'", verb), "use: cat | grep | diff | tree | sta | memory | register"};
+  if (verb != "cat" && verb != "grep" && verb != "diff" && verb != "tree" && verb != "sta" && verb != "memory" && verb != "register" && verb != "pipe") {
+    throw Lhd_error{"usage", std::format("unknown tool verb '{}'", verb), "use: cat | grep | diff | tree | sta | memory | register | pipe"};
   }
   const std::vector<std::string> operands{opts.files.begin() + 1, opts.files.end()};
   const bool state_diff = opts.tool_diff_memory || opts.tool_diff_register;
   if (state_diff && verb != "diff") {
     throw Lhd_error{"usage", std::format("tool {} does not take --memory or --register", verb),
                     "list them with `lhd tool memory` or `lhd tool register`, compare them with `lhd tool diff A B --memory --register`"};
+  }
+  if (verb == "pipe") {
+    tool_pipe(opts, res);
+    return;
   }
   if (verb == "memory") {
     tool_memory(opts, res, operands);

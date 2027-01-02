@@ -115,6 +115,56 @@ A mapped cell hides what the logic around it does, so `reset`, `initial` and
 `enable` are often `null` in a netlist. The storage of a memory lowered to
 registers belongs to the memory inventory and is not listed here.
 
+## Pipeline connectivity
+
+`lhd tools pipe` writes a Graphviz DOT graph of registers and memories.
+An arrow `A -> B` means that B reads a value from A, directly or through
+combinational logic. The walk crosses instance ports and stops at the next
+register or memory. It keeps feedback loops and draws one arrow per pair,
+even when several paths connect them.
+
+```sh
+lhd compile core.sv --top core --emit-dir lg:graphs --emit-dir ln:units
+lhd tools pipe lg:graphs --top core > core.dot
+lhd tools pipe ln:units --top core --target fetch.pc --depth 2 --emit graphviz:pc.dot
+dot -Tsvg pc.dot -o pc.svg
+```
+
+Use either a compiled `lg:` library or a saved `ln:` forest. The tool lowers
+the forest in memory. Without `--top`, the graph includes every module that
+no other module instantiates and the state below each one.
+
+For multi-file Pyrope designs, save the whole forest and select the top
+when drawing. A compile-time `--top` can leave imported definitions out
+of the forest. Requesting both outputs also saves the specializations of
+a generic top with default parameters.
+
+```sh
+lhd compile Core.prp --emit-dir lg:graphs --emit-dir ln:units
+lhd tools pipe ln:units --top Core.Core --target pc > pc.dot
+```
+
+- `--target` accepts a full path or a unique suffix such as `fetch.pc` or `pc`.
+  An ambiguous name produces an error with example paths.
+- The default target view shows its immediate readers and suppliers. Each
+  additional hop expands both directions by one state element. `--depth 0`
+  shows only the target. Hops count state boundaries, not clock cycles.
+- Boxes represent flops, fluid flops and latches. Cylinders represent memories.
+  A combinational array holds no state, so it has no node and paths cross it.
+  A register bus is one box. Split one-bit registers such as `data[0]` and
+  `data[1]` in the same instance share a `data` box and all its connections,
+  unless that name already belongs to a separate register. Selecting a split
+  bit also selects the entire bus.
+  The DOT node ID is the full path. With one root, labels omit the root.
+  Hover over a node in the SVG to see the path and declaration location.
+  DOT also records `kind` and `src` (`file:line[:column]`, empty if unavailable).
+
+The graph shows structural dependencies, including addresses, enables and
+mux selects. It skips dedicated clock and reset pins. A reset used in data
+or enable logic can still contribute an edge. Use the compiled design before
+technology mapping, since a cell without a body hides its internal state and
+dependencies.
+
 ## State comparison
 
 `lhd tool diff A B --memory` and `--register` compare the state of two designs.

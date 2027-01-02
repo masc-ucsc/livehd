@@ -105,9 +105,9 @@ struct Options {
   // `lhd tool` inspector: target = node|pin|edge|all ("" => all);
   // attr = explicit display column CSV ("" => per-target defaults); max = row
   // cap (0 = unlimited); hier = -1 unset (flat for cat/grep/diff, full for
-  // tree), INT_MAX = bare --hier (all levels), else an explicit depth; hops =
-  // focus radius around filter matches (reserved).
+  // tree), INT_MAX = bare --hier (all levels), else an explicit depth.
   std::string              tool_target;
+  long                     tool_depth = -1;  // tool pipe: state hops around --target (-1 = unspecified)
   // `tool tree --target kind:<X>` (repeatable): node kinds to list inside each
   // module of the hierarchy — registers/memories that ride the same instance
   // tree. Empty => the bare instance tree (default). `kind:register` aliases
@@ -286,6 +286,8 @@ struct Options {
   } sim_tune;
 
   Diag_fmt diag_fmt = default_diag_fmt();
+
+  [[nodiscard]] bool is_tool_pipe() const { return command == "tool" && !files.empty() && files.front() == "pipe"; }
 };
 
 // Process exit code for an error class. 0 is success and EVERY failure stays

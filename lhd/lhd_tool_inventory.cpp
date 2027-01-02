@@ -125,6 +125,11 @@ std::optional<int64_t> Instance_names::loop_index(const hhds::Occurrence_pin& pi
   return loop && loop->index_input && *loop->index_input == pin.get_port_id() ? std::optional{loop->index_at(*steps.back().ordinal)} : std::nullopt;
 }
 
+bool is_memory_instance(const hhds::Node_class& site) {
+  const auto body = site.get_subnode_gid() == hhds::Gid_invalid ? nullptr : site.get_subnode_graph();
+  return body && body->get_input_node().attr(livehd::attrs::memory_module).has();
+}
+
 Tool_graphs tool_roots(const Tool_graphs& graphs) {
   std::set<hhds::Gid> children;
   for (const auto& graph : graphs) {

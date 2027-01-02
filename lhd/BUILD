@@ -269,6 +269,7 @@ cc_library(
         "lhd_tool_inventory.cpp",
         "lhd_tool_inventory.hpp",
         "lhd_tool_memory.cpp",
+        "lhd_tool_pipe.cpp",
         "lhd_tool_register.cpp",
         "lhd_tool_state_diff.cpp",
         "state_names.hpp",

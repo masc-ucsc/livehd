@@ -720,11 +720,18 @@ std::string compute_run_id(const Options& opts) {
     std::string top;
   };
   std::vector<Run_input> inputs;
-  for (const auto& f : opts.files) {
-    inputs.push_back({f, "", "", ""});
-  }
-  for (const auto& in : opts.ins) {
-    inputs.push_back({in.path, "", "", ""});
+  if (opts.is_tool_pipe()) {
+    buf += std::format("|pipe:target={}|depth={}", opts.tool_target, opts.tool_depth < 0 ? 1 : opts.tool_depth);
+    for (const auto& in : opts.ins) {
+      inputs.push_back({in.path, in.kind, in.kind, opts.top});
+    }
+  } else {
+    for (const auto& f : opts.files) {
+      inputs.push_back({f, "", "", ""});
+    }
+    for (const auto& in : opts.ins) {
+      inputs.push_back({in.path, "", "", ""});
+    }
   }
   for (const auto& in : opts.in_dirs) {
     inputs.push_back({in.path, "", "", ""});

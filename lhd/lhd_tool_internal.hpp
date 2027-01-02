@@ -56,4 +56,5 @@ std::vector<std::shared_ptr<hhds::Graph>> tool_select_graphs(const std::string& 
 
 // `lhd tool memory` (lhd_tool_memory.cpp). `args` are the positionals after the verb.
 void tool_memory(Options& opts, Result& res, const std::vector<std::string>& args);
+void tool_pipe(Options& opts, Result& res);
 }  // namespace lhd

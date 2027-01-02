@@ -957,6 +957,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
 // a pre-compile to lg: just to resolve its imports).
 void parse_pyrope_sources(Eprp_var& var, Result& res, const std::vector<std::string>& seeds);
 void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const std::string& lib_path, bool already_final = false);
+Eprp_var compile_ir(Options& opts, Result& res, const Ir_inputs& inputs, bool need_design = false);
 Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& inputs, bool need_design = false,
                          const std::function<bool()>& reuse_duts = {});
 void compile_command(Options& opts, Result& res);

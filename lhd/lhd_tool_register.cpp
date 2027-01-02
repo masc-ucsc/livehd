@@ -48,7 +48,7 @@ public:
     // lowered array are its content.
     auto policy = [&](const hhds::Instance_site& site) {
       const auto node = site.base_node();
-      return is_storage(node) || models_.contains(node.get_subnode_gid()) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
+      return is_memory_instance(node) || models_.contains(node.get_subnode_gid()) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
     };
     for (const auto& root : roots) {
       root_ = root.get();
@@ -98,11 +98,6 @@ private:
   absl::flat_hash_map<hhds::Gid, std::optional<lc::Icg_def_match>> gates_;
   absl::flat_hash_map<hhds::Gid, std::unique_ptr<lc::Design_clocks>> clocks_;
   absl::flat_hash_map<Pin, Net> clock_nets_, reset_nets_;
-
-  static bool is_storage(const hhds::Node_class& site) {
-    const auto body = site.get_subnode_gid() == hhds::Gid_invalid ? nullptr : site.get_subnode_graph();
-    return body && body->get_input_node().attr(livehd::attrs::memory_module).has();
-  }
 
   static bool constant(const hhds::Node_class& node, std::string_view sink, bool missing) {
     const auto pin = gu::get_driver_of_sink_name(node, sink);

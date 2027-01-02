@@ -546,8 +546,13 @@ Options parse_args(int argc, char** argv) {
       }
     } else if (a == "--top") {
       opts.top = need_value(a, i, argc, argv, inl);
-    } else if (a == "--target") {  // `lhd tool`: node|pin|edge|all, or tree's kind:<X>
+    } else if (a == "--depth") {
+      opts.tool_depth = parse_nonneg(a, need_value(a, i, argc, argv, inl));
+    } else if (a == "--target") {  // `lhd tool`: node|pin|edge|all, tree's kind:<X>, or pipe's state name
       auto v = std::string{need_value(a, i, argc, argv, inl)};
+      if (opts.is_tool_pipe() && (v.empty() || !opts.tool_target.empty())) {
+        throw Lhd_error{"usage", "tool pipe --target expects one nonempty state name", ""};
+      }
       // `tool tree --target kind:register --target kind:memory` (repeatable):
       // a kind:<X> / kind=<X> value selects node kinds to surface in the tree;
       // anything else is the cat/grep/diff node|pin|edge|all target.
@@ -910,7 +915,7 @@ Options parse_args(int argc, char** argv) {
       }
       if (a == "compile" || a == "lec" || a == "scan" || a == "pyrope" || a == "list" || a == "describe" || a == "version" || a == "help" || a == "tool"
           || a == "tools" || a == "pass" || a == "sim" || a == "synth" || a == "route" || a == "formal") {
-        // tool keeps its positionals raw and ORDERED in opts.files: the verb
+        // Except for pipe, tool keeps its positionals raw and ORDERED in opts.files: the verb
         // (cat/grep/diff/tree), the filter terms (name:/color:/from:…), and the
         // ln:/lg: inputs all keep their place — tool_command classifies them.
         // `tools` is silently accepted as an alias for `tool` (common typo).
@@ -926,6 +931,9 @@ Options parse_args(int argc, char** argv) {
       } else {
         throw Lhd_error{"usage", std::format("unknown command '{}'", a), "run `lhd help` for the command list"};
       }
+    } else if (opts.is_tool_pipe()) {
+      // Pipe has no positional filters. Keep its artifact typed for the run ID and the shared IR loader.
+      opts.ins.emplace_back(parse_typed("tool pipe", a, false));
     } else if (opts.command == "route" && a.find(':') != std::string_view::npos) {
       opts.ins.emplace_back(parse_typed("--in", a, false));
     } else if (opts.command == "compile" && opts.language.empty() && opts.files.empty() && opts.ins.empty() && opts.in_dirs.empty()
@@ -1002,6 +1010,9 @@ Options parse_args(int argc, char** argv) {
   if (opts.command != "synth" && opts.command != "help" && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
     throw Lhd_error{"usage", "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
                     "e.g. `lhd synth --workdir W --only signoff.timing` (or `lhd step signoff.timing --workdir W`)"};
+  }
+  if (opts.command != "help" && opts.tool_depth >= 0 && !opts.is_tool_pipe()) {
+    throw Lhd_error{"usage", "--depth belongs to lhd tool pipe", ""};
   }
   if (opts.command != "help" && opts.tool_keep_hierarchy && !(opts.tool_diff_memory || opts.tool_diff_register)) {
     throw Lhd_error{"usage", "--keep-hierarchy requires tool diff --memory or --register", ""};

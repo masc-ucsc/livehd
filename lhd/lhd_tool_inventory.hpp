@@ -161,6 +161,9 @@ std::vector<Memory_record> memory_inventory(const Options& opts, const Tool_grap
 std::vector<Register_record> register_inventory(const Options& opts, const Tool_graphs& roots, const Tool_graphs& models, bool scopes);
 Tool_graphs load_cell_models(const Options& opts);
 
+// A memory implementation module hides its internal registers.
+bool is_memory_instance(const hhds::Node_class& site);
+
 // The definitions nobody instantiates.
 Tool_graphs tool_roots(const Tool_graphs& graphs);
 
